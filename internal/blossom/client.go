@@ -3,10 +3,19 @@ package blossom
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 )
+
+// ErrNotFound is returned only when Blossom says it does not have the blob
+// (404 or 410). Any other failure says nothing about whether the blob exists.
+var ErrNotFound = errors.New("blob not found")
+
+func isGone(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusGone
+}
 
 // Client is an HTTP client for communicating with a Blossom server
 type Client struct {
@@ -96,9 +105,9 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 		return nil, nil, fmt.Errorf("failed to download: %w", err)
 	}
 
-	if resp.StatusCode == http.StatusNotFound {
+	if isGone(resp.StatusCode) {
 		_ = resp.Body.Close()
-		return nil, nil, fmt.Errorf("file not found: %s", sha256)
+		return nil, nil, fmt.Errorf("%w: %s", ErrNotFound, sha256)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -116,7 +125,8 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 	return resp.Body, info, nil
 }
 
-// Exists checks if a file exists on the Blossom server
+// Exists reports whether the Blossom server has a file. An answer other than
+// "yes" or "gone" is an error, never "no".
 func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.baseURL+"/"+sha256, nil)
 	if err != nil {
@@ -129,7 +139,13 @@ func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	return resp.StatusCode == http.StatusOK, nil
+	if isGone(resp.StatusCode) {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("existence check failed with status %d", resp.StatusCode)
+	}
+	return true, nil
 }
 
 // Delete removes a file from the Blossom server
