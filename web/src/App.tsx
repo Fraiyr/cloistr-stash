@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { Header, Footer, Spinner, useSharedSession } from '@cloistr/ui/components'
+import { Header, Footer, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
 import { AppShell, AppShellToggle } from '@cloistr/ui/components'
 import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
 import { SignerRecovery } from '@cloistr/ui/components'
+import { signInScreen } from './state/signInScreen'
 import { useStash } from './state/useStash'
 import { FileBrowser } from './components/FileBrowser'
 import { Sidebar } from './components/Sidebar'
@@ -93,7 +94,7 @@ export default function App() {
   // runs, but that gate ends when `isResolving` clears; the NIP-46 handshake
   // itself happens afterwards under `isConnecting`. Both windows need the same
   // affordance, so treat them as one "connecting" state.
-  const { isResolving } = useSharedSession()
+  const { isResolving, signerUnreachable, retrySignerConnect, hasSharedSession } = useSharedSession()
   const isConnecting = !!authState?.isConnecting || !!authState?.isSwitching || isResolving
 
   /**
@@ -123,6 +124,16 @@ export default function App() {
       setConnectFailed(true)
     }
   }, [isConnecting, isConnected])
+  const screen = signInScreen({ isConnected, isConnecting, connectFailed, signerUnreachable, hasSharedSession })
+  // A failed connect with no session returns to the sign-in screen; say why.
+  const toast = useToast()
+  const lastToldError = useRef<unknown>(null)
+  useEffect(() => {
+    if (!connectFailed || screen !== 'signin' || !authState?.error || lastToldError.current === authState.error) return
+    lastToldError.current = authState.error
+    const e = authState.error as { message?: string } | string
+    toast.error(`Could not sign in: ${typeof e === 'string' ? e : (e.message ?? 'your signer did not connect')}`)
+  }, [connectFailed, screen, authState?.error, toast])
   const { loadFiles, loadFolderTree, syncSearchIndex, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
   // DESKTOP only: persisted preference for the sidebar rail width.
   // AppShell owns the mobile drawer; this controls the desktop aside only.
@@ -229,7 +240,7 @@ export default function App() {
     <div className="stash-app">
       <Header activeServiceId="files" signerUrl={SIGNER_URL} />
       <main className="stash-main">
-        {isConnected ? (
+        {screen === 'app' ? (
           <AppShell
             serviceId="stash"
             // The shell's toggle drives STASH's collapse state, not a second
@@ -358,7 +369,7 @@ export default function App() {
               onClose={() => setNotificationsOpen(false)}
             />
           </AppShell>
-        ) : isConnecting ? (
+        ) : screen === 'connecting' ? (
           /* Connecting: plain-language status, no protocol jargon. The
              technical detail (method, key, error) is available behind a
              disclosure for when something goes wrong. */
@@ -392,7 +403,7 @@ export default function App() {
               </dl>
             </details>
           </div>
-        ) : connectFailed ? (
+        ) : screen === 'recovery' ? (
           /* Reaching your signer failed. Offer a way forward and a way back,
              and NEVER a credential prompt: the session is still valid, so
              sending the user to sign in again would be both wrong and the exact
@@ -402,7 +413,9 @@ export default function App() {
             retrying={isConnecting}
             onRetry={() => {
               setConnectFailed(false)
-              window.location.reload()
+              void retrySignerConnect().then((ok) => {
+                if (!ok) setConnectFailed(true)
+              })
             }}
             onGoBack={() => setConnectFailed(false)}
           />
