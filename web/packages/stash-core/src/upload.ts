@@ -28,6 +28,8 @@ export type UploadStatus =
   | 'success'
   | 'duplicate'
   | 'error'
+  /** Cancelled by the user before its encrypted bytes were sent. */
+  | 'cancelled'
 
 export interface UploadItem {
   id: string
@@ -46,9 +48,37 @@ export interface UploadOptions {
   /** Existing files in scope, for content-dedup (plaintext hash). */
   existing?: StashFile[]
   onItem?: (item: UploadItem) => void
+  /**
+   * True once the user has cancelled this item. Checked before a file starts
+   * and again just before its encrypted bytes are sent, so a cancel never
+   * leaves a stored blob without its file record (spec R17).
+   */
+  isCancelled?: (itemId: string) => boolean
 }
 
 const RELAY_UPLOAD_DELAY_MS = 500
+
+/** The target folder is not one of this account's folders (review on !276). */
+export class FolderNotHeldError extends Error {
+  constructor(readonly folderId: string) {
+    super('That folder is not in your Stash, so nothing was uploaded to it. Open My Files and try again.')
+    this.name = 'FolderNotHeldError'
+  }
+}
+
+/**
+ * Refuse before anything is encrypted or sent when the account holds no
+ * folder event for `folderId`. Without this, a stale address or another
+ * account's folder id made the upload store the blob, skip the folder's key
+ * ring with a warning, and publish a file into a folder nobody holds: the
+ * file never showed in My Files.
+ */
+export async function assertFolderHeld(folderId: string): Promise<void> {
+  const pubkey = authPort.pubkey
+  if (!pubkey) throw new Error('Not connected')
+  const events = await Relay.subscribe({ kinds: [30079], authors: [pubkey], '#d': [folderId], limit: 1 }, 5000)
+  if (events.length === 0) throw new FolderNotHeldError(folderId)
+}
 
 function makeItem(file: File): UploadItem & { file: File } {
   return {
@@ -68,7 +98,14 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   await Crypto.init()
 
   const items = fileList.map(makeItem)
-  const { folderId, existing = [], onItem } = opts
+  const { folderId, existing = [], onItem, isCancelled } = opts
+  const cancelled = (it: UploadItem) => {
+    if (!isCancelled?.(it.id)) return false
+    it.status = 'cancelled'
+    it.error = null
+    emit(it)
+    return true
+  }
   const emit = (it: UploadItem) => onItem?.({ ...it })
   // The account this queue is for: every signature, key store and publish
   // below refuses once it changes (an account switch mid-upload).
@@ -77,6 +114,11 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   let sealed = false
   try {
     sealed = authPort.isConnected ? await writesSealed() : false
+    // Key first: an unverifiable key must be named as that, not as "not in your Stash".
+    if (folderId && !sealed) {
+      Keys.assertFolderKeyUsable(folderId)
+      await assertFolderHeld(folderId)
+    }
   } catch (err) {
     for (const item of items) {
       item.status = 'error'
@@ -90,6 +132,7 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
     const item = items[i]
     if (i > 0) await new Promise((r) => setTimeout(r, RELAY_UPLOAD_DELAY_MS))
 
+    if (cancelled(item)) continue
     try {
       if (folderId && !sealed) Keys.assertFolderKeyUsable(folderId)
       const fileBuffer = await item.file.arrayBuffer()
@@ -97,12 +140,17 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
 
       const plaintextHash = await Crypto.hash(fileData)
 
+      // Skip only the same name AND the same contents. The same contents under
+      // a new name is a new file the user asked for (R43): it uploads with its
+      // own key, like Copy to…, so the two entries never share a key.
       const dup = existing.find(
-        (f) => f.plaintext_hash === plaintextHash || f.plaintextHash === plaintextHash,
+        (f) =>
+          (f.plaintext_hash === plaintextHash || f.plaintextHash === plaintextHash) &&
+          f.name === item.file.name,
       )
       if (dup) {
         item.status = 'duplicate'
-        item.error = `Duplicate of "${(dup.name as string) || dup.sha256}"`
+        item.error = `Skipped: "${item.file.name}" is already in this folder`
         emit(item)
         continue
       }
@@ -123,6 +171,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
         emit(item)
         const encryptedHash = await Crypto.hash(encryptedData)
 
+        if (cancelled(item)) continue
+
         item.status = 'uploading'
         emit(item)
         let authHeader: string | null = null
@@ -133,7 +183,13 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
         }
 
         const encryptedFile = new Blob([encryptedData as BlobPart], { type: 'application/octet-stream' })
-        const result = await API.uploadFile(encryptedFile, authHeader, 'e2e')
+        // Sending is the long part for a large file: report it as 50-95%.
+        const result = await API.uploadFile(encryptedFile, authHeader, 'e2e', {
+          onProgress: (f) => {
+            item.progress = 50 + Math.round(f * 45)
+            emit(item)
+          },
+        })
         const sha256 = (result.sha256 as string) || encryptedHash
 
         if (authPort.isConnected && sealed) {
@@ -241,7 +297,10 @@ export async function uploadEncryptedBytes(
   await Crypto.init()
   const fence = Keys.accountFence() ?? undefined
   const sealed = authPort.isConnected ? await writesSealed() : false
-  if (folderId && !sealed) Keys.assertFolderKeyUsable(folderId)
+  if (folderId && !sealed) {
+    Keys.assertFolderKeyUsable(folderId)
+    await assertFolderHeld(folderId)
+  }
 
   const fileId = Crypto.generateFileId()
   const plaintextHash = await Crypto.hash(data)
@@ -342,8 +401,9 @@ export async function addWrappedKeyToFolder(
   let encryptedFolderKey: string | undefined
 
   if (events.length === 0) {
-    console.warn('addWrappedKeyToFolder: no folder event found for', folderId, '— skipping to avoid blank overwrite')
-    return
+    // Never publish a file into a folder the account does not hold (the
+    // up-front assertFolderHeld normally stops this before any upload).
+    throw new FolderNotHeldError(folderId)
   }
 
   const event = events[0]

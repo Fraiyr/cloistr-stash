@@ -77,3 +77,12 @@ describe('Search.syncIndex', () => {
     expect((await Search.search('fineword')).map((h) => h.fileId)).toEqual(['ok'])
   })
 })
+
+describe('Search.search with allTerms', () => {
+  it('lists only files that contain every word of the query', async () => {
+    await Search.indexFile(textFile('both', 'alpha.txt'), 'alpha bravo')
+    await Search.indexFile(textFile('one', 'other.txt'), 'alpha only')
+    expect((await Search.search('alpha bravo', { allTerms: true })).map((h) => h.fileId)).toEqual(['both'])
+    expect((await Search.search('alpha bravo')).map((h) => h.fileId).sort()).toEqual(['both', 'one'])
+  })
+})

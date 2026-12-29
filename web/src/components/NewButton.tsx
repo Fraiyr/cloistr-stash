@@ -7,6 +7,7 @@
 // The collaborative-document types (docs/sheets/whiteboard/slides) were removed:
 // those apps are leaving production, so Stash no longer offers to create them.
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useEffect, useRef, useState } from 'react'
 
 interface NewButtonProps {
@@ -16,6 +17,7 @@ interface NewButtonProps {
 export function NewButton({ onNewFolder }: NewButtonProps) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  useEscapeToClose(open, () => setOpen(false))
 
   // Close the dropdown when the user clicks outside of it.
   useEffect(() => {

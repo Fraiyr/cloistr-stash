@@ -1,12 +1,12 @@
 // Encrypted search box. Queries the local encrypted index (search.ts) as you
 // type; results render in FileBrowser when searchResults != null.
 
-import { useState } from 'react'
 import { useStash } from '../state/useStash'
 
 export function SearchBar() {
-  const { runSearch, clearSearch, searchResults } = useStash()
-  const [q, setQ] = useState('')
+  // The text is the app's search, not a copy kept here, so moving to another
+  // section (which drops the search) also empties the box.
+  const { runSearch, clearSearch, searchResults, searchQuery } = useStash()
 
   return (
     <div className="search-bar">
@@ -14,10 +14,9 @@ export function SearchBar() {
         type="search"
         className="search-input"
         placeholder="Search files…"
-        value={q}
+        value={searchQuery}
         aria-label="Search files"
         onChange={(e) => {
-          setQ(e.target.value)
           void runSearch(e.target.value)
         }}
       />
@@ -27,7 +26,6 @@ export function SearchBar() {
           className="search-clear"
           aria-label="Clear search"
           onClick={() => {
-            setQ('')
             clearSearch()
           }}
         >

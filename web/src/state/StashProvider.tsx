@@ -42,6 +42,7 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { Search } from '@cloistr/stash-core/search'
@@ -79,6 +80,8 @@ export interface StashContextValue {
   // Selection
   selectedFiles: ReadonlySet<string>
   selectedFolders: ReadonlySet<string>
+  /** Names of the selected files and folders, for the delete confirmation. */
+  selectedNames: string[]
   selectionMode: boolean
   starredFiles: ReadonlySet<string>
   // Status
@@ -124,6 +127,8 @@ export interface StashContextValue {
   uploadFiles: (files: File[]) => Promise<void>
   /** Clear the Uploads panel. */
   dismissUploads: () => void
+  /** Cancel an upload that has not started sending (spec R17). */
+  cancelUpload: (id: string) => void
   searchResults: StashFile[] | null
   /** Plain-words reason the last search failed (null when it ran). */
   searchError: string | null
@@ -131,6 +136,10 @@ export interface StashContextValue {
   /** Index any of the drive's files this browser has not indexed yet. */
   syncSearchIndex: () => Promise<void>
   clearSearch: () => void
+  /** Load the view on screen again (the Retry on a failed load, spec R12). */
+  reloadCurrentView: () => Promise<void>
+  /** Show the section or folder a page address names (spec R45). */
+  openAddress: (pathname: string) => Promise<void>
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -247,6 +256,15 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const [starredFiles, setStarredFiles] = useState<ReadonlySet<string>>(() => loadStarred())
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
   const dismissUploads = useCallback(() => setUploadItems([]), [])
+  // Upload ids the user cancelled; the upload loop checks it before each file
+  // starts and before its bytes are sent (spec R17).
+  const cancelledUploadsRef = useRef(new Set<string>())
+  const cancelUpload = useCallback((id: string) => {
+    cancelledUploadsRef.current.add(id)
+    // A file still waiting shows Cancelled at once; the queue skips it when it
+    // gets there (review on !279: a waiting file showed nothing until then).
+    setUploadItems((items) => items.map((it) => (it.id === id && it.status === 'pending' ? { ...it, status: 'cancelled' } : it)))
+  }, [])
   const [searchResults, setSearchResults] = useState<StashFile[] | null>(null)
   // A failed action (rename, move, delete…) is told in a toast; the file list
   // stays on screen. Only a failed LOAD replaces the list with an error.
@@ -257,6 +275,27 @@ export function StashProvider({ children }: { children: ReactNode }) {
     toastRef.current.error(message)
   }, [])
   const [searchError, setSearchError] = useState<string | null>(null)
+  // Moving to another section or folder drops the search: results from one
+  // place must not stand in for another (Trash said "No files match your
+  // search" for a search typed in My Files; card #612).
+  const dropSearch = useCallback(() => {
+    searchRunRef.current++
+    setSearchQuery('')
+    setSearchResults(null)
+    setSearchError(null)
+    // A selection made among results that are no longer on screen must not
+    // survive: Delete would remove files the user cannot see (card #612).
+    setSelectedFiles(new Set())
+    setSelectedFolders(new Set())
+  }, [])
+  // Page addresses (spec R45). Push only when the address differs: Back,
+  // Forward and opening an address already show the target address, so they
+  // push nothing, and a click made while one of them loads still records its
+  // own address (review on !276).
+  const recordAddress = useCallback((view: StashView, folderId: string | null) => {
+    const path = pathFor(view, folderId)
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
+  }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
   const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
@@ -330,7 +369,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('loadFiles: Failed -', err)
       if (authPort.pubkey !== pubkey) return
-      setError('Failed to load files')
+      setError('Could not load your files: the relay did not answer. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
@@ -371,7 +410,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error(`load ${which}: Failed -`, err)
       if (authPort.pubkey !== pubkey) return
-      setError(`Failed to load ${which}`)
+      setError(`Could not load ${which}: the relay did not answer. Check your connection and try again.`)
     } finally {
       setLoading(false)
     }
@@ -389,7 +428,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('loadShared failed', err)
       if (authPort.pubkey !== pubkey) return
-      setError('Failed to load shares')
+      setError('Could not load files shared with you: the relay did not answer. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
@@ -397,8 +436,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   const setView = useCallback(
     async (next: StashView) => {
+      dropSearch()
       viewRef.current = next
       setViewState(next)
+      recordAddress(next, next === 'my-files' ? folderIdRef.current || null : null)
       if (next === 'my-files') {
         await loadFilesFor(folderIdRef.current)
       } else if (next === 'starred' || next === 'recent' || next === 'trash') {
@@ -407,9 +448,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await loadShared()
       }
     },
-    [loadFilesFor, loadSpecialView, loadShared],
+    [loadFilesFor, loadSpecialView, loadShared, dropSearch, recordAddress],
   )
 
+  // True when the last folder-tree load failed: a folder address cannot be
+  // checked, so it is not opened (review on !276).
+  const treeFailedRef = useRef(false)
   const loadFolderTree = useCallback(async () => {
     const pubkey = authPort.pubkey
     if (!authPort.isConnected || !pubkey) return
@@ -423,10 +467,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const tree = (await fetchDrive(pubkey)).folders
       if (authPort.pubkey !== pubkey) return // switched account while this loaded
       treeRef.current = tree
+      treeFailedRef.current = false
       setFolderTreeData(tree)
       await restoreFolderKeys(tree)
       setUnverifiedFolders(snapshotUnverified())
     } catch (err) {
+      treeFailedRef.current = true
       console.error('loadFolderTree: Failed -', (err as Error).message)
     }
   }, [])
@@ -447,6 +493,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   const navigateToFolder = useCallback(
     async (folderId: string, folderName: string) => {
+      dropSearch()
       viewRef.current = 'my-files'
       setViewState('my-files')
       if (folderId === '') {
@@ -458,23 +505,52 @@ export function StashProvider({ children }: { children: ReactNode }) {
         folderIdRef.current = folderId
         setCurrentFolderId(folderId)
       }
+      recordAddress('my-files', folderIdRef.current || null)
       await loadFilesFor(folderIdRef.current)
     },
-    [loadFilesFor],
+    [loadFilesFor, dropSearch, recordAddress],
   )
 
   const navigateToRoot = useCallback(() => navigateToFolder('', 'My Stash'), [navigateToFolder])
 
   const navigateToFolderAbsolute = useCallback(
     async (folderId: string) => {
+      dropSearch()
       viewRef.current = 'my-files'
       setViewState('my-files')
       folderIdRef.current = folderId
       setCurrentFolderId(folderId)
       setFolderPath(folderId === '' ? [] : getPathToFolder(folderId))
+      recordAddress('my-files', folderId || null)
       await loadFilesFor(folderId)
     },
-    [getPathToFolder, loadFilesFor],
+    [getPathToFolder, loadFilesFor, dropSearch, recordAddress],
+  )
+
+  /**
+   * Show the section or folder an address names, without pushing it again.
+   * A folder address opens only a folder in THIS account's loaded tree: a
+   * stale or foreign id (after sign-out, an account switch or a deletion)
+   * opens My Files and replaces the address, so nobody lands in, or uploads
+   * into, a folder that is not theirs (review on !276).
+   */
+  const openAddress = useCallback(
+    async (pathname: string) => {
+      const { view: v, folderId } = parsePath(pathname)
+      if (v !== 'my-files') return setView(v)
+      if (folderId) {
+        if (treeFailedRef.current) {
+          setError('Could not load your folders: the relay did not answer. Check your connection and try again.')
+          return
+        }
+        if (!treeRef.current.some((f) => f.id === folderId)) {
+          window.history.replaceState(null, '', '/files')
+          return navigateToFolderAbsolute('')
+        }
+      }
+      return navigateToFolderAbsolute(folderId ?? '')
+    },
+    [navigateToFolderAbsolute, setView],
   )
 
   const toggleStar = useCallback((sha256: string) => {
@@ -524,6 +600,16 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSelectedFiles(new Set())
     setSelectedFolders(new Set())
   }, [])
+
+  const selectedNames = useMemo(() => {
+    const byHash = new Map<string, string>()
+    for (const f of [...files, ...specialFiles, ...(searchResults ?? [])]) byHash.set(f.sha256, f.name || f.sha256.slice(0, 16) + '...')
+    const folderNames = new Map(folders.map((f) => [f.id, f.name]))
+    return [
+      ...[...selectedFolders].map((id) => folderNames.get(id) ?? 'a folder'),
+      ...[...selectedFiles].map((sha) => byHash.get(sha) ?? 'a file'),
+    ]
+  }, [files, specialFiles, searchResults, folders, selectedFiles, selectedFolders])
 
   const selectAll = useCallback(() => {
     if (view === 'my-files') {
@@ -809,7 +895,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
           console.warn('uploadFiles: fresh listing failed, checking duplicates against the list on screen -', (err as Error).message)
         }
       }
-      const results = await libUploadFiles(list, { folderId: folderIdRef.current || null, existing, onItem: upsert })
+      const results = await libUploadFiles(list, {
+        folderId: folderIdRef.current || null,
+        existing,
+        onItem: upsert,
+        isCancelled: (id) => cancelledUploadsRef.current.has(id),
+      })
       recordFilesAccess(results.filter((r) => r.status === 'success' && r.sha256).map((r) => r.sha256!))
       for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       await Promise.all([reloadCurrentView(), loadFolderTree()])
@@ -820,6 +911,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const runSearch = useCallback(async (query: string) => {
     const run = ++searchRunRef.current
     setSearchQuery(query)
+    // New results replace what was on screen, so the selection goes with it.
+    setSelectedFiles(new Set())
+    setSelectedFolders(new Set())
     if (!query.trim()) {
       setSearchResults(null)
       setSearchError(null)
@@ -829,7 +923,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const pubkey = authPort.pubkey
       if (!pubkey) return
       // Content hits are best-effort: a broken index still leaves name search.
-      const hits = await Search.search(query).catch((err) => {
+      const hits = await Search.search(query, { allTerms: true }).catch((err) => {
         console.warn('search index unavailable', err)
         return []
       })
@@ -1057,13 +1151,33 @@ export function StashProvider({ children }: { children: ReactNode }) {
   // and drop the previous account's, and its Shared listing, on a switch or sign-out.
   const { authState } = useNostrAuth()
   const account = authState?.isConnected ? (authState.pubkey ?? null) : null
+  const previousAccountRef = useRef<string | null>(null)
   useEffect(() => {
     notificationOwnerRef.current = account
     const list = loadNotifications(account)
     notificationsRef.current = list
     setNotifications(list)
     setSharedItems([])
-  }, [account])
+    // The previous account's files, search and selection go too.
+    setFiles([])
+    setFolders([])
+    setSpecialFiles([])
+    dropSearch()
+    // A switch or sign-out (not the first sign-in) goes back to My Files: the
+    // previous account's section or folder address must not carry over.
+    const previous = previousAccountRef.current
+    previousAccountRef.current = account
+    if (previous !== null && previous !== account) {
+      viewRef.current = 'my-files'
+      setViewState('my-files')
+      folderIdRef.current = ''
+      setCurrentFolderId('')
+      setFolderPath([])
+      if (window.location.pathname !== '/' && window.location.pathname !== '/files') {
+        window.history.replaceState(null, '', '/files')
+      }
+    }
+  }, [account, dropSearch])
 
   const checkForNewShares = useCallback(async () => {
     const pubkey = authPort.pubkey
@@ -1194,6 +1308,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       searchQuery,
       selectedFiles,
       selectedFolders,
+      selectedNames,
       selectionMode,
       starredFiles,
       loading,
@@ -1226,12 +1341,15 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFileTags,
       uploadItems,
       dismissUploads,
+      cancelUpload,
       uploadFiles: busyWhileRunning(uploadFiles),
       searchResults,
       searchError,
       runSearch,
       syncSearchIndex,
       clearSearch,
+      reloadCurrentView,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1263,6 +1381,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       searchQuery,
       selectedFiles,
       selectedFolders,
+      selectedNames,
       selectionMode,
       starredFiles,
       loading,
@@ -1293,12 +1412,15 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFileTags,
       uploadItems,
       dismissUploads,
+      cancelUpload,
       uploadFiles,
       searchResults,
       searchError,
       runSearch,
       syncSearchIndex,
       clearSearch,
+      reloadCurrentView,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,
