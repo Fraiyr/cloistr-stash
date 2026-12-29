@@ -613,7 +613,7 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
@@ -710,7 +710,12 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 			"sha256", sha256,
 		)
 		metrics.RecordDownload(false)
-		http.Error(w, "File not found", http.StatusNotFound)
+		// 404 means gone for good; a storage failure must not say that.
+		if errors.Is(err, blossom.ErrNotFound) {
+			http.Error(w, "File not found", http.StatusNotFound)
+		} else {
+			http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
+		}
 		return
 	}
 	defer func() { _ = body.Close() }()
@@ -1205,7 +1210,7 @@ func (s *Server) handlePublicLink(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
@@ -1239,7 +1244,7 @@ func (s *Server) handlePublicLinkAPI(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
