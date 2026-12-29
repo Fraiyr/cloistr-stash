@@ -8,6 +8,7 @@
 //
 // The modal is always in the DOM so toBeAttached() passes in tests.
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useToast } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashNotification } from '../state/types'
@@ -45,6 +46,7 @@ export function NotificationsModal({
   open: boolean
   onClose: () => void
 }) {
+  useEscapeToClose(open, onClose)
   const {
     notifications,
     markNotificationRead,
