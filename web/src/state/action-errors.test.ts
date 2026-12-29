@@ -36,6 +36,6 @@ describe('a failed action keeps the file list on screen', () => {
   })
 
   it('a failed load still shows its error in place of the list', () => {
-    expect(PROVIDER).toContain("setError('Failed to load files')")
+    expect(PROVIDER).toContain("setError('Could not load your files: ")
   })
 })

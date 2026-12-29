@@ -64,6 +64,7 @@ export function FileBrowser() {
     specialFiles,
     loading,
     error,
+    reloadCurrentView,
     searchResults,
     searchError,
     selectedFiles,
@@ -431,7 +432,17 @@ export function FileBrowser() {
   }
 
   if (loading) return <div className="fb-status">Loading…{modals}<ContextMenu {...ctxMenu.menuProps} items={menuItems} /></div>
-  if (error) return <div className="fb-status fb-error">{error}{modals}<ContextMenu {...ctxMenu.menuProps} items={menuItems} /></div>
+  if (error)
+    return (
+      <div className="fb-status fb-error" role="alert">
+        <p>{error}</p>
+        <button type="button" className="selection-btn primary fb-retry" onClick={() => void reloadCurrentView()}>
+          Retry
+        </button>
+        {modals}
+        <ContextMenu {...ctxMenu.menuProps} items={menuItems} />
+      </div>
+    )
 
   // --- Shared (incoming shares) view ---
   if (view === 'shared' && browsingShare) {
