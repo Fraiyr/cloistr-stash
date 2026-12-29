@@ -626,10 +626,17 @@ export function StashProvider({ children }: { children: ReactNode }) {
   }, [view, files, folders, specialFiles])
 
   const reloadCurrentView = useCallback(async () => {
+    // A folder address that could not open because the folder list failed to
+    // load: ask for the list again, then open that folder, not the root.
+    if (treeFailedRef.current) {
+      await loadFolderTree()
+      const { folderId } = parsePath(window.location.pathname)
+      if (folderId && folderId !== folderIdRef.current) return openAddress(window.location.pathname)
+    }
     const current = viewRef.current
     if (current === 'my-files') await loadFilesFor(folderIdRef.current)
     else if (current === 'starred' || current === 'recent' || current === 'trash') await loadSpecialView(current)
-  }, [loadFilesFor, loadSpecialView])
+  }, [loadFilesFor, loadSpecialView, loadFolderTree, openAddress])
 
   const deleteFile = useCallback(
     async (file: StashFile) => {

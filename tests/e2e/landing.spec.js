@@ -12,8 +12,8 @@ test.describe('Landing Page', () => {
   });
 
   test('should show connect buttons', async ({ page }) => {
-    await expect(page.locator('#connect-nip07')).toBeVisible();
-    await expect(page.locator('#connect-nip46')).toBeVisible();
+    await expect(page.locator('#sign-in')).toBeVisible();
+    await expect(page.locator('#sign-in')).toBeVisible();
   });
 
   test('should display feature cards', async ({ page }) => {
@@ -22,13 +22,13 @@ test.describe('Landing Page', () => {
   });
 
   test('NIP-46 button should open modal', async ({ page }) => {
-    await page.click('#connect-nip46');
+    await page.click('#sign-in');
     await expect(page.locator('#nip46-modal')).not.toHaveClass(/hidden/);
     await expect(page.locator('#bunker-url')).toBeVisible();
   });
 
   test('NIP-46 modal should close on cancel', async ({ page }) => {
-    await page.click('#connect-nip46');
+    await page.click('#sign-in');
     await page.click('#nip46-cancel');
     await expect(page.locator('#nip46-modal')).toHaveClass(/hidden/);
   });
@@ -39,7 +39,7 @@ test.describe('Accessibility', () => {
     await page.goto('/');
 
     // Check for basic accessibility
-    const connectBtn = page.locator('#connect-nip07');
+    const connectBtn = page.locator('#sign-in');
     await expect(connectBtn).toBeVisible();
 
     // Buttons should be focusable

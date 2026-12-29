@@ -55,7 +55,8 @@ type NIP46Status =
   | { kind: 'success' }
   | { kind: 'error'; message: string }
 
-export function NIP46Dialog() {
+/** The signed-out landing page. Its Sign In opens the shared LoginModal, which App mounts. */
+export function NIP46Dialog({ onSignIn }: { onSignIn: () => void }) {
   const { connectNip07, connectNip46 } = useNostrAuth()
   const { error: toastError } = useToast()
 
@@ -186,21 +187,16 @@ export function NIP46Dialog() {
 
         {/* Auth buttons */}
         <div className="landing-auth">
+          {/* The shared Cloistr sign-in (extension, remote signer, or account),
+              the same one the header's Sign In opens: Stash no longer runs its
+              own second connect flow (card #612). */}
           <button
-            id="connect-nip07"
+            id="sign-in"
             type="button"
             className="btn btn-primary btn-large"
-            onClick={() => void handleConnectNip07()}
+            onClick={onSignIn}
           >
-            Connect with Extension
-          </button>
-          <button
-            id="connect-nip46"
-            type="button"
-            className="btn btn-secondary btn-large"
-            onClick={openModal}
-          >
-            Connect with Remote Signer
+            Sign In
           </button>
           <p className="auth-help">
             Need a Nostr identity?{' '}

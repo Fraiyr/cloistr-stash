@@ -15,7 +15,7 @@ test.describe('Keyboard Shortcuts', () => {
 
   test('Escape key should close modals', async ({ page }) => {
     // Open NIP-46 modal
-    await page.click('#connect-nip46');
+    await page.click('#sign-in');
     await expect(page.locator('#nip46-modal')).not.toHaveClass(/hidden/);
 
     // Press Escape
