@@ -50,6 +50,28 @@ export interface UploadOptions {
 
 const RELAY_UPLOAD_DELAY_MS = 500
 
+/** The target folder is not one of this account's folders (review on !276). */
+export class FolderNotHeldError extends Error {
+  constructor(readonly folderId: string) {
+    super('That folder is not in your Stash, so nothing was uploaded to it. Open My Files and try again.')
+    this.name = 'FolderNotHeldError'
+  }
+}
+
+/**
+ * Refuse before anything is encrypted or sent when the account holds no
+ * folder event for `folderId`. Without this, a stale address or another
+ * account's folder id made the upload store the blob, skip the folder's key
+ * ring with a warning, and publish a file into a folder nobody holds: the
+ * file never showed in My Files.
+ */
+export async function assertFolderHeld(folderId: string): Promise<void> {
+  const pubkey = authPort.pubkey
+  if (!pubkey) throw new Error('Not connected')
+  const events = await Relay.subscribe({ kinds: [30079], authors: [pubkey], '#d': [folderId], limit: 1 }, 5000)
+  if (events.length === 0) throw new FolderNotHeldError(folderId)
+}
+
 function makeItem(file: File): UploadItem & { file: File } {
   return {
     id: crypto.randomUUID(),
@@ -77,6 +99,7 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   let sealed = false
   try {
     sealed = authPort.isConnected ? await writesSealed() : false
+    if (folderId && !sealed) await assertFolderHeld(folderId)
   } catch (err) {
     for (const item of items) {
       item.status = 'error'
@@ -246,7 +269,10 @@ export async function uploadEncryptedBytes(
   await Crypto.init()
   const fence = Keys.accountFence() ?? undefined
   const sealed = authPort.isConnected ? await writesSealed() : false
-  if (folderId && !sealed) Keys.assertFolderKeyUsable(folderId)
+  if (folderId && !sealed) {
+    Keys.assertFolderKeyUsable(folderId)
+    await assertFolderHeld(folderId)
+  }
 
   const fileId = Crypto.generateFileId()
   const plaintextHash = await Crypto.hash(data)
@@ -347,8 +373,9 @@ export async function addWrappedKeyToFolder(
   let encryptedFolderKey: string | undefined
 
   if (events.length === 0) {
-    console.warn('addWrappedKeyToFolder: no folder event found for', folderId, '— skipping to avoid blank overwrite')
-    return
+    // Never publish a file into a folder the account does not hold (the
+    // up-front assertFolderHeld normally stops this before any upload).
+    throw new FolderNotHeldError(folderId)
   }
 
   const event = events[0]

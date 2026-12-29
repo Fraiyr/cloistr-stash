@@ -30,9 +30,26 @@ describe('wiring', () => {
   it.each(['setView', 'navigateToFolder', 'navigateToFolderAbsolute'])('%s records the address', (n) => {
     expect(cb(n)).toContain('recordAddress(')
   })
-  it('opening an address does not push it again', () => {
-    expect(cb('recordAddress')).toContain('if (fromAddressRef.current) return')
-    expect(cb('openAddress')).toContain('fromAddressRef.current = true')
+  it('an address is pushed only when it differs, so opening one pushes nothing and a click meanwhile still records', () => {
+    expect(cb('recordAddress')).toContain('if (window.location.pathname !== path) window.history.pushState')
+    expect(provider).not.toContain('fromAddressRef')
+  })
+  it('a folder address opens only a folder in this account tree; otherwise My Files, address replaced', () => {
+    const body = cb('openAddress')
+    expect(body).toContain('treeRef.current.some((f) => f.id === folderId)')
+    expect(body).toContain("window.history.replaceState(null, '', '/files')")
+    expect(body).toContain("navigateToFolderAbsolute('')")
+  })
+  it('a failed tree load is said, not opened', () => {
+    expect(cb('openAddress')).toMatch(/if \(treeFailedRef\.current\) \{\s*setError\('Could not load your folders/)
+    expect(cb('loadFolderTree')).toContain('treeFailedRef.current = true')
+  })
+  it('an account switch or sign-out goes back to My Files', () => {
+    const i = provider.indexOf('notificationOwnerRef.current = account')
+    const effect = provider.slice(i, provider.indexOf('}, [account', i))
+    expect(effect).toContain('if (previous !== null && previous !== account)')
+    expect(effect).toContain("folderIdRef.current = ''")
+    expect(effect).toContain("window.history.replaceState(null, '', '/files')")
   })
   it('the app opens the address on sign-in and on Back/Forward', () => {
     expect(app).toContain('openAddressRef.current(window.location.pathname)')
