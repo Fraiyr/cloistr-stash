@@ -18,6 +18,7 @@
 // The ConfirmModal for delete still comes from @cloistr/ui (portal-rendered, not a spec
 // structural target).
 
+import { describeSelection } from '../state/selectionSummary'
 import { useEffect, useState } from 'react'
 import { ConfirmModal } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
@@ -84,6 +85,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
     selectAll,
     clearSelection,
     deleteSelected,
+    selectedNames,
     toggleFileSelection,
     toggleFolderSelection,
   } = useStash()
@@ -328,7 +330,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
           void deleteSelected()
         }}
         title="Delete selection"
-        message={`Delete ${selectionCount} item${selectionCount === 1 ? '' : 's'}? Files move to Trash.`}
+        message={`Delete ${describeSelection(selectedNames)}? Files move to Trash; folders are removed.`}
         confirmText="Delete"
       />
     </>

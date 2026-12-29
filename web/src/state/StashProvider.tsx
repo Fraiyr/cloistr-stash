@@ -79,6 +79,8 @@ export interface StashContextValue {
   // Selection
   selectedFiles: ReadonlySet<string>
   selectedFolders: ReadonlySet<string>
+  /** Names of the selected files and folders, for the delete confirmation. */
+  selectedNames: string[]
   selectionMode: boolean
   starredFiles: ReadonlySet<string>
   // Status
@@ -265,6 +267,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSearchQuery('')
     setSearchResults(null)
     setSearchError(null)
+    // A selection made among results that are no longer on screen must not
+    // survive: Delete would remove files the user cannot see (card #612).
+    setSelectedFiles(new Set())
+    setSelectedFolders(new Set())
   }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
@@ -536,6 +542,16 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSelectedFiles(new Set())
     setSelectedFolders(new Set())
   }, [])
+
+  const selectedNames = useMemo(() => {
+    const byHash = new Map<string, string>()
+    for (const f of [...files, ...specialFiles, ...(searchResults ?? [])]) byHash.set(f.sha256, f.name || f.sha256.slice(0, 16) + '...')
+    const folderNames = new Map(folders.map((f) => [f.id, f.name]))
+    return [
+      ...[...selectedFolders].map((id) => folderNames.get(id) ?? 'a folder'),
+      ...[...selectedFiles].map((sha) => byHash.get(sha) ?? 'a file'),
+    ]
+  }, [files, specialFiles, searchResults, folders, selectedFiles, selectedFolders])
 
   const selectAll = useCallback(() => {
     if (view === 'my-files') {
@@ -832,6 +848,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const runSearch = useCallback(async (query: string) => {
     const run = ++searchRunRef.current
     setSearchQuery(query)
+    // New results replace what was on screen, so the selection goes with it.
+    setSelectedFiles(new Set())
+    setSelectedFolders(new Set())
     if (!query.trim()) {
       setSearchResults(null)
       setSearchError(null)
@@ -1075,7 +1094,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
     notificationsRef.current = list
     setNotifications(list)
     setSharedItems([])
-  }, [account])
+    // The previous account's files, search and selection go too.
+    setFiles([])
+    setFolders([])
+    setSpecialFiles([])
+    dropSearch()
+  }, [account, dropSearch])
 
   const checkForNewShares = useCallback(async () => {
     const pubkey = authPort.pubkey
@@ -1206,6 +1230,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       searchQuery,
       selectedFiles,
       selectedFolders,
+      selectedNames,
       selectionMode,
       starredFiles,
       loading,
@@ -1275,6 +1300,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       searchQuery,
       selectedFiles,
       selectedFolders,
+      selectedNames,
       selectionMode,
       starredFiles,
       loading,

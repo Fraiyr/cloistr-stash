@@ -3,13 +3,14 @@
 // files + batch-deletes folders via the store. Move opens a folder picker and
 // moves all selected files (folders cannot be moved; no folder-move operation).
 
+import { describeSelection } from '../state/selectionSummary'
 import { useState } from 'react'
 import { ConfirmModal } from '@cloistr/ui/components'
 import { MoveModal } from './MoveModal'
 import { useStash } from '../state/useStash'
 
 export function SelectionToolbar() {
-  const { selectedFiles, selectedFolders, clearSelection, deleteSelected, moveSelected } = useStash()
+  const { selectedFiles, selectedFolders, selectedNames, clearSelection, deleteSelected, moveSelected } = useStash()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [moveOpen, setMoveOpen] = useState(false)
 
@@ -54,7 +55,7 @@ export function SelectionToolbar() {
           void deleteSelected()
         }}
         title="Delete selection"
-        message={`Delete ${description}? Files move to Trash; folders are removed.`}
+        message={`Delete ${description}: ${describeSelection(selectedNames)}? Files move to Trash; folders are removed.`}
         confirmText="Delete"
       />
     </div>
