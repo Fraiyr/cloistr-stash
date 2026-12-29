@@ -171,6 +171,9 @@ export const API = {
   async deleteFile(sha256: string, authHeader?: string | null): Promise<unknown> {
     const headers: Record<string, string> = {}
     if (authHeader) headers['X-Blossom-Auth'] = authHeader
+    // Every caller here withdraws or replaces the file's record itself; without
+    // this the server refuses to delete bytes Stash still lists (spec R51).
+    headers['X-Stash-Record-Handled'] = '1'
 
     const response = await fetch(`${this.baseURL}/api/files/${sha256}`, { method: 'DELETE', headers })
     if (!response.ok) {

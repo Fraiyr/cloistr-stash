@@ -17,7 +17,7 @@
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { API } from '@cloistr/stash-core/api'
-import { authPort } from '@cloistr/stash-core/authBridge'
+import { permanentDeleteFile } from '@cloistr/stash-core/operations'
 import { uploadEncryptedBytes } from '@cloistr/stash-core/upload'
 import type { StashFile } from '../state/types'
 
@@ -75,12 +75,9 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
           folderId || null,
         )
 
-        // 3. Delete the original plaintext blob via Blossom delete auth.
-        let deleteAuth: string | null = null
-        if (authPort.isConnected) {
-          deleteAuth = await authPort.createDeleteAuth(file.sha256)
-        }
-        await API.deleteFile(file.sha256, deleteAuth)
+        // 3. Withdraw the old record, then its plaintext bytes. Deleting only
+        // the bytes left a listed file that could never open.
+        await permanentDeleteFile(file)
 
         migrated++
       } catch (err) {

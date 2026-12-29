@@ -1,0 +1,126 @@
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/blossom"
+	"github.com/coder/websocket"
+	"github.com/nbd-wtf/go-nostr"
+)
+
+// relayWith answers every REQ with these events (honouring until), then EOSE.
+func relayWith(t *testing.T, events ...*nostr.Event) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg []json.RawMessage
+			if json.Unmarshal(data, &msg) != nil || len(msg) < 3 || string(msg[0]) != `"REQ"` {
+				continue
+			}
+			for _, ev := range events {
+				b, _ := json.Marshal([]any{"EVENT", msg[1], ev})
+				_ = c.Write(r.Context(), websocket.MessageText, b)
+			}
+			b, _ := json.Marshal([]any{"EOSE", msg[1]})
+			_ = c.Write(r.Context(), websocket.MessageText, b)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http")
+}
+
+// DELETE /api/files/{sha256} removes bytes, not the record that lists them.
+// Space offered it on Stash files, which left files that could not be opened
+// (cloistr-space 2026-12-29, spec R51).
+func TestDeleteRefusesBytesStashStillLists(t *testing.T) {
+	sk := nostr.GeneratePrivateKey()
+	me := pub(sk)
+	other := strings.Repeat("f", 64)
+	ev := func(key string, kind int, at int64, tags ...nostr.Tag) *nostr.Event {
+		e := &nostr.Event{Kind: kind, CreatedAt: nostr.Timestamp(at), Tags: tags, Content: "{}"}
+		if err := e.Sign(key); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	file := func(at int64, tags ...nostr.Tag) *nostr.Event {
+		return ev(sk, 30078, at, append(nostr.Tags{{"d", "f1"}}, tags...)...)
+	}
+	listed := file(100, nostr.Tag{"x", realHash})
+	del := func(at int64) *nostr.Event { return ev(sk, 5, at, nostr.Tag{"a", fmt.Sprintf("30078:%s:f1", me)}) }
+
+	for _, tc := range []struct {
+		name    string
+		relay   func(t *testing.T) string
+		handled bool
+		want    int
+	}{
+		{"no record names it", func(t *testing.T) string { return relayWith(t, file(100, nostr.Tag{"x", other})) }, false, 200},
+		{"a live record names it", func(t *testing.T) string { return relayWith(t, listed) }, false, 409},
+		{"in Trash", func(t *testing.T) string {
+			return relayWith(t, file(100, nostr.Tag{"x", realHash}, nostr.Tag{"deleted_at", "90"}))
+		}, false, 409},
+		{"kept as an earlier version", func(t *testing.T) string {
+			return relayWith(t, file(100, nostr.Tag{"x", other}, nostr.Tag{"v", realHash, "1"}))
+		}, false, 409},
+		{"the record was withdrawn", func(t *testing.T) string { return relayWith(t, listed, del(101)) }, false, 200},
+		{"withdrawn, then written again", func(t *testing.T) string { return relayWith(t, del(99), listed) }, false, 409},
+		{"a newer record no longer names it", func(t *testing.T) string {
+			return relayWith(t, listed, file(105, nostr.Tag{"x", other}))
+		}, false, 200},
+		{"someone else's record", func(t *testing.T) string {
+			return relayWith(t, ev(nostr.GeneratePrivateKey(), 30078, 100, nostr.Tag{"d", "z"}, nostr.Tag{"x", realHash}))
+		}, false, 200},
+		{"a sealed drive: cannot tell", func(t *testing.T) string { return relayWith(t, file(100, nostr.Tag{"q", "abc"})) }, false, 409},
+		{"the relay never answers", func(t *testing.T) string { return newRelayStub(t, "silent").URL }, false, 503},
+		{"stash-core handles the record", func(t *testing.T) string { return relayWith(t, listed) }, true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.want == 503 {
+				t.Parallel() // waits for the query timeout
+			}
+			s := setupTestServer(t)
+			deleted := 0
+			b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					deleted++
+				}
+			}))
+			t.Cleanup(b.Close)
+			s.blossom = blossom.NewClient(b.URL)
+			s.metadata = storeFor(t, tc.relay(t), true)
+			auth := ev(sk, 24242, time.Now().Unix(), nostr.Tag{"t", "delete"}, nostr.Tag{"x", realHash},
+				nostr.Tag{"expiration", fmt.Sprint(time.Now().Unix() + 300)})
+			raw, _ := json.Marshal(auth)
+			r := httptest.NewRequest(http.MethodDelete, "/api/files/"+realHash, nil)
+			r.Header.Set("X-Blossom-Auth", "Nostr "+base64.StdEncoding.EncodeToString(raw))
+			if tc.handled {
+				r.Header.Set("X-Stash-Record-Handled", "1")
+			}
+			w := httptest.NewRecorder()
+			s.mux.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("status %d (%s), want %d", w.Code, strings.TrimSpace(w.Body.String()), tc.want)
+			}
+			if gone := deleted > 0; gone != (tc.want == 200) {
+				t.Errorf("bytes deleted = %v with status %d", gone, w.Code)
+			}
+		})
+	}
+}

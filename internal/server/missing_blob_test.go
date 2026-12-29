@@ -27,6 +27,9 @@ func TestOnlyAMissingBlobIsNotFound(t *testing.T) {
 		for _, p := range []string{"/api/files/" + realHash + "/download", "/public/" + realHash, "/api/public/" + realHash} {
 			w := httptest.NewRecorder()
 			s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+			if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("GET %s = %d with Cache-Control %q, want no-store", p, w.Code, cc)
+			}
 			if w.Code != tc.want {
 				t.Errorf("storage answered %d: GET %s = %d, want %d", tc.blossom, p, w.Code, tc.want)
 			}
