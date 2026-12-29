@@ -19,6 +19,7 @@
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
 import { downloadFile } from './downloadFile'
+import { useEscapeToClose } from './useEscapeToClose'
 import { useEffect, useState } from 'react'
 import type { StashFile } from '../state/types'
 import { formatFileSize } from './format'
@@ -40,6 +41,7 @@ export interface FileInfoModalProps {
 }
 
 export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete }: FileInfoModalProps) {
+  useEscapeToClose(!!file, onClose)
   const [downloading, setDownloading] = useState(false)
 
   const isOpen = !!file

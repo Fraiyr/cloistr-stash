@@ -15,6 +15,7 @@
 //   #clear-activity   → clear history button
 //   #activity-list    → rendered entries
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useCallback } from 'react'
 import {
   type ActivityType,
@@ -33,6 +34,7 @@ interface Props {
 }
 
 export function ActivityModal({ isOpen, onClose }: Props) {
+  useEscapeToClose(isOpen, onClose)
   const [filter, setFilter] = useState<FilterValue>('all')
   // Re-derive entries every render when open so the list reflects fresh state.
   const entries = isOpen ? getActivityEntries(filter) : []

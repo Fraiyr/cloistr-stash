@@ -18,6 +18,7 @@
 // video/audio media controls (minor nice-to-have), full-screen. All are absent
 // in the React port generally and are independent of the markdown feature.
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useEffect, useRef } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -74,6 +75,7 @@ const IDLE: PreviewState = {
 }
 
 export function PreviewModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
+  useEscapeToClose(!!file, onClose)
   const [state, setState] = useState<PreviewState>(IDLE)
   const [mdTab, setMdTab] = useState<MdTab>('preview')
   const [copied, setCopied] = useState(false)

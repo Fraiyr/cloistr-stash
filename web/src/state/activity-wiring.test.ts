@@ -30,11 +30,17 @@ describe('every logged action writes to the activity log', () => {
   })
 
   it.each([
-    ['../components/FileInfoModal.tsx', 'download'],
-    ['../components/KeyboardShortcuts.tsx', 'download'],
+    ['../components/downloadFile.ts', 'download'],
     ['../components/ShareModal.tsx', 'share'],
     ['../components/CommentsModal.tsx', 'comment'],
   ])('%s logs %s', (file, type) => {
     expect(read(file)).toContain(`logActivity('${type}'`)
   })
+
+  it.each(['../components/FileInfoModal.tsx', '../components/KeyboardShortcuts.tsx'])(
+    '%s downloads through downloadFile, which logs the download',
+    (file) => {
+      expect(read(file)).toContain("from './downloadFile'")
+    },
+  )
 })
