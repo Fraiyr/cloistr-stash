@@ -210,8 +210,9 @@ R42. Anything the UI can do with files, a key-holding script SHALL be able to
 ### Added 2026-12-29 from cloistr-tooling's walk (card #612)
 
 R44. THE file menu SHALL be grouped: Open (Preview, Edit, Download), Share
-     (Share with a person…, Public link… [was "Publish publicly…"], Manage
-     access… [was "Manage Shares"]), Organise (Rename, Move to…, Copy to…,
+     (Share with a person…, Publish publicly… [kept: it makes an UNENCRYPTED
+     copy, unlike the encrypted link in the Share dialog], Manage access…
+     [was "Manage Shares"]), Organise (Rename, Move to…, Copy to…,
      Tags…, Star), History (Versions, Comments), Details (Info), and Delete;
      Encryption Info, the E2E badge and the hash SHALL sit behind a Details
      toggle inside Info. Test: GAP. Live: FAIL (14 flat items; card #612)
