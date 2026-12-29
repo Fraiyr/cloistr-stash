@@ -309,7 +309,8 @@ export default function App() {
                   aria-label="Key Backup"
                   onClick={() => setBackupOpen(true)}
                 >
-                  🔑
+                  <span aria-hidden="true">🔑</span>
+                  <span className="backup-trigger-label">Key backup</span>
                 </button>
               </div>
               <RootKeyWarning onOpenBackup={() => setBackupOpen(true)} />

@@ -558,14 +558,33 @@ body {
   font-size: 0.8rem;
 }
 
+/* Upload is the app's main action: an outlined primary button, never the
+   pale grey-on-grey that read as disabled (card #612). */
 .upload-btn {
-  background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
-  border: 1px solid var(--cloistr-primary-dark);
+  background: transparent;
+  color: var(--cloistr-primary);
+  border: 1px solid var(--cloistr-primary);
   border-radius: 6px;
   padding: 0.35rem 0.8rem;
   margin: 0.75rem 1rem 0 0;
+  font-weight: 600;
   cursor: pointer;
+}
+.upload-btn:hover {
+  background: var(--cloistr-primary);
+  color: var(--cloistr-text-on-primary, #fff);
+}
+
+/* Row checkboxes: the browser default is 13 px, too small to hit on a phone. */
+.fb-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--cloistr-primary);
+}
+
+.backup-trigger-label {
+  font-size: 0.85rem;
+  margin-left: 0.3rem;
 }
 
 .upload-progress {
@@ -2674,6 +2693,20 @@ body {
   }
   .search-input {
     width: 100%;
+    /* The desktop cap (40vw) left a 156 px box on a 390 px phone. */
+    max-width: none;
+  }
+
+  /* One even row of actions: the desktop top margins pushed Upload and the
+     search box out of line once the header wrapped (card #612). */
+  .upload-btn,
+  .search-bar {
+    margin: 0;
+  }
+
+  .fb-checkbox {
+    width: 22px;
+    height: 22px;
   }
 
   /* File rows: hide size and date.
