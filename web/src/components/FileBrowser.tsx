@@ -64,6 +64,7 @@ export function FileBrowser() {
     loading,
     error,
     searchResults,
+    searchError,
     selectedFiles,
     selectedFolders,
     starredFiles,
@@ -395,8 +396,10 @@ export function FileBrowser() {
   if (searchResults !== null) {
     return (
       <div className="file-browser">
-        {searchResults.length === 0 ? (
-          <div className="fb-status fb-empty">No matches.</div>
+        {searchError ? (
+          <div className="fb-status fb-error" role="alert">{searchError}</div>
+        ) : searchResults.length === 0 ? (
+          <div className="fb-status fb-empty">No files match your search.</div>
         ) : (
           <div className="fb-list" role="list">
             {searchResults.map((file) => (

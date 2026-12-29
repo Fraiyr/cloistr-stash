@@ -71,3 +71,22 @@ export function filesFound(drive: DriveSnapshot, hits: ReadonlyArray<{ fileId: s
   const live = new Map(drive.files.filter((f) => !f.deleted_at).map((f) => [f.id, f]))
   return hits.flatMap((h) => live.get(h.fileId) ?? [])
 }
+
+/**
+ * Search results for `query`: live files whose current name contains every
+ * word of the query (case ignored), then the index's content hits that are
+ * not already listed. Names come from the drive itself, never the search
+ * index, so a file uploaded on another device, or renamed, is found by its
+ * name even before this browser has indexed it.
+ */
+export function searchDrive(drive: DriveSnapshot, query: string, hits: ReadonlyArray<{ fileId: string }>): StashFile[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const live = drive.files.filter((f) => !f.deleted_at)
+  const byName = live.filter((f) => {
+    const name = (f.name ?? '').toLowerCase()
+    return words.every((w) => name.includes(w))
+  })
+  const seen = new Set(byName.map((f) => f.id))
+  return [...byName, ...filesFound(drive, hits).filter((f) => !seen.has(f.id))]
+}
