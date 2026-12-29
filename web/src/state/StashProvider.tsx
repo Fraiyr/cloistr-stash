@@ -133,6 +133,8 @@ export interface StashContextValue {
   /** Index any of the drive's files this browser has not indexed yet. */
   syncSearchIndex: () => Promise<void>
   clearSearch: () => void
+  /** Load the view on screen again (the Retry on a failed load, spec R12). */
+  reloadCurrentView: () => Promise<void>
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -345,7 +347,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('loadFiles: Failed -', err)
       if (authPort.pubkey !== pubkey) return
-      setError('Failed to load files')
+      setError('Could not load your files: the relay did not answer. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
@@ -386,7 +388,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error(`load ${which}: Failed -`, err)
       if (authPort.pubkey !== pubkey) return
-      setError(`Failed to load ${which}`)
+      setError(`Could not load ${which}: the relay did not answer. Check your connection and try again.`)
     } finally {
       setLoading(false)
     }
@@ -404,7 +406,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('loadShared failed', err)
       if (authPort.pubkey !== pubkey) return
-      setError('Failed to load shares')
+      setError('Could not load files shared with you: the relay did not answer. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
@@ -1269,6 +1271,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       runSearch,
       syncSearchIndex,
       clearSearch,
+      reloadCurrentView,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1337,6 +1340,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       runSearch,
       syncSearchIndex,
       clearSearch,
+      reloadCurrentView,
       sharedItems,
       acceptShare,
       createFolder,
