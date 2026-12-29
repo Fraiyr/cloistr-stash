@@ -10,7 +10,7 @@
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder, SortField } from '../state/types'
@@ -18,7 +18,6 @@ import { formatDate, formatFileSize, getFileIcon } from './format'
 import { FileInfoModal } from './FileInfoModal'
 import { EditorModal } from './EditorModal'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
-import { e2eBadgeTitle } from './metadataNotice'
 import { PreviewModal } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
 import { RenameModal } from './RenameModal'
@@ -42,6 +41,9 @@ function fileDisplayName(file: StashFile): string {
 function isEncrypted(file: StashFile): boolean {
   return !!(file.encrypted || (file as { encryption?: unknown }).encryption)
 }
+
+/** A menu entry tagged with its group (spec R44); the shared menu ignores the tag. */
+type GroupedMenuEntry = ContextMenuEntry & { group?: string }
 
 interface PendingDelete {
   kind: 'file' | 'folder'
@@ -232,6 +234,7 @@ export function FileBrowser() {
           onShare={(f) => setShareTarget(f)}
           onVersions={(f) => setVersionTarget(f)}
           onDelete={(f) => setPendingDelete({ kind: 'file', file: f, name: fileDisplayName(f) })}
+          onEncryptionInfo={(f) => { setInfoFile(null); setEncInfoFile(f) }}
         />
       <EncryptionInfoModal file={encInfoFile} onClose={() => setEncInfoFile(null)} />
       <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
@@ -358,13 +361,17 @@ export function FileBrowser() {
         },
       ]
     }
-    return [
-      { key: 'info', label: 'Info', onClick: () => openInfo(file) },
+    // Grouped (spec R44): Open, Share, Organise, History, Details, Delete.
+    // The row ⋮ menu draws a divider where the group changes; the shared
+    // right-click menu keeps the same order.
+    const starred = starredFiles.has(file.sha256)
+    const items: GroupedMenuEntry[] = [
+      { group: 'open', key: 'preview', label: 'Preview', onClick: () => openPreview(file) },
       ...(Collaboration.isCollaborativeFileType(file.mime_type)
-        ? [{ key: 'edit', label: 'Edit', onClick: () => setEditorTarget(file) }]
+        ? [{ group: 'open', key: 'edit', label: 'Edit', onClick: () => setEditorTarget(file) }]
         : []),
-      { key: 'preview', label: 'Preview', onClick: () => openPreview(file) },
       {
+        group: 'open',
         key: 'download',
         label: 'Download',
         onClick: () => {
@@ -374,26 +381,28 @@ export function FileBrowser() {
           })
         },
       },
-      { key: 'encryption-info', label: 'Encryption Info', onClick: () => setEncInfoFile(file) },
-      { key: 'share', label: 'Share', onClick: () => setShareTarget(file) },
-      { key: 'manage-shares', label: 'Manage Shares', onClick: () => setManageSharesTarget(file) },
-      // Distinct from 'Share' directly above: this one publishes an UNENCRYPTED
-      // copy. The label says 'publicly' because the two actions sound alike and
-      // have opposite privacy properties.
-      { key: 'publish-publicly', label: 'Publish publicly…', onClick: () => setPublishTarget(file) },
-      { key: 'versions', label: 'Versions', onClick: () => setVersionTarget(file) },
-      { key: 'comments', label: 'Comments', onClick: () => setCommentsTarget(file) },
-      { key: 'tags', label: 'Tags…', onClick: () => setTagsTarget(file) },
-      { key: 'rename', label: 'Rename', onClick: () => setRenameTarget({ kind: 'file', file, name: fileDisplayName(file) }) },
-      { key: 'move-to', label: 'Move to…', onClick: () => setMoveTarget(file) },
-      { key: 'copy-to', label: 'Copy to…', onClick: () => setCopyTarget(file) },
+      { group: 'share', key: 'share', label: 'Share with a person…', onClick: () => setShareTarget(file) },
+      // An UNENCRYPTED public copy, unlike the encrypted link in the Share
+      // dialog: the label keeps saying "publicly" so the two are not confused.
+      { group: 'share', key: 'publish-publicly', label: 'Publish publicly…', onClick: () => setPublishTarget(file) },
+      { group: 'share', key: 'manage-shares', label: 'Manage access…', onClick: () => setManageSharesTarget(file) },
+      { group: 'organise', key: 'rename', label: 'Rename', onClick: () => setRenameTarget({ kind: 'file', file, name: fileDisplayName(file) }) },
+      { group: 'organise', key: 'move-to', label: 'Move to…', onClick: () => setMoveTarget(file) },
+      { group: 'organise', key: 'copy-to', label: 'Copy to…', onClick: () => setCopyTarget(file) },
+      { group: 'organise', key: 'tags', label: 'Tags…', onClick: () => setTagsTarget(file) },
+      { group: 'organise', key: 'star', label: starred ? 'Unstar' : 'Star', onClick: () => toggleStar(file.sha256) },
+      { group: 'history', key: 'versions', label: 'Versions', onClick: () => setVersionTarget(file) },
+      { group: 'history', key: 'comments', label: 'Comments', onClick: () => setCommentsTarget(file) },
+      { group: 'details', key: 'info', label: 'Info', onClick: () => openInfo(file) },
       {
+        group: 'delete',
         key: 'delete',
         label: 'Delete',
         onClick: () => setPendingDelete({ kind: 'file', file, name: fileDisplayName(file) }),
         danger: true,
       },
     ]
+    return items
   }
 
   const folderMenuItems = (
@@ -757,8 +766,12 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
         <>
           <button type="button" className="fb-menu-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
           <span className="fb-menu-list" role="menu">
-            {items.map((item) => (
+            {items.map((item, i) => (
               'separator' in item ? null : (
+                <Fragment key={item.key}>
+                {i > 0 && (item as GroupedMenuEntry).group !== (items[i - 1] as GroupedMenuEntry).group && (
+                  <span className="fb-menu-sep" role="separator" />
+                )}
                 <button
                   key={item.key}
                   type="button"
@@ -771,6 +784,7 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
                 >
                   {item.label}
                 </button>
+                </Fragment>
               )
             ))}
           </span>
@@ -897,11 +911,8 @@ function FileRow({
         <button type="button" className="fb-name-text fb-name-btn" onClick={onInfo}>
           {name}
         </button>
-        {enc && (
-          <span className="fb-e2e" title={e2eBadgeTitle(file)}>
-            E2E
-          </span>
-        )}
+        {/* The E2E badge moved into File Info's Details (spec R44); the row's
+            aria-label still says "encrypted". */}
       </span>
       <span className="fb-size">{formatFileSize(file.size)}</span>
       <span className="fb-date">{formatDate(file.created_at as number | undefined)}</span>
