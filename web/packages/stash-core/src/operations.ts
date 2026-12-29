@@ -89,8 +89,15 @@ export async function softDeleteFile(file: StashFile): Promise<void> {
 
 /** Part of the drive could not be read, so a folder's full contents are not known. */
 export class FolderContentsUnknownError extends Error {
-  constructor() {
-    super('Some of your files could not be read just now, and they may be in this folder. Nothing was deleted; try again.')
+  constructor(items: ReadonlyArray<{ d: string }>) {
+    // The name of a sealed file is sealed with it, so its record id stands in.
+    const ids = items.slice(0, 3).map((u) => u.d.slice(0, 8)).join(', ') + (items.length > 3 ? ', …' : '')
+    const [what, name, may] = items.length === 1 ? ['1 file', 'its name is', 'it may'] : [`${items.length} files`, 'their names are', 'they may']
+    super(
+      `Nothing was deleted. ${what} in your Stash cannot be opened (record ${ids}; ${name} locked too), and ${may} be in this folder. ` +
+        'Check that your signer is connected, reload and try again. ' +
+        'If this keeps happening, delete the files in the folder one by one; the empty folder has to stay for now.',
+    )
     this.name = 'FolderContentsUnknownError'
   }
 }
@@ -113,13 +120,13 @@ function withSubfolders(roots: string[], folders: StashFolder[]): Set<string> {
  */
 export async function deleteFolders(
   folderIds: string[],
-  drive: { folders: StashFolder[]; files: StashFile[]; unreadable: readonly unknown[] },
+  drive: { folders: StashFolder[]; files: StashFile[]; unreadable: ReadonlyArray<{ d: string }> },
 ): Promise<void> {
   if (folderIds.length === 0) return
   const fence = Keys.accountFence() ?? undefined
   const doomed = withSubfolders(folderIds, drive.folders)
   // An unreadable sealed item names no folder, so it may be in one of these.
-  if (drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError()
+  if (drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError(drive.unreadable)
   const at = Math.floor(Date.now() / 1000)
   for (const file of drive.files.filter((f) => doomed.has((f.folder_id as string) || ''))) {
     Keys.assertAccount(fence)

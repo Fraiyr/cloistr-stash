@@ -105,6 +105,11 @@ describe('deleting a folder sends its files to Trash', () => {
       unreadable: [{ kind: 30078, d: 'x', reason: 'signer down' }],
     }
     await expect(deleteFolders(['dir'], partial)).rejects.toThrow(/Nothing was deleted/)
+    // Its name is sealed too, so the record's short id stands in for it, with what to do.
+    const said = await deleteFolders(['dir'], { ...partial, unreadable: [{ d: 'abcdef0123456789' }] }).catch((e: Error) => e.message)
+    expect(said).toMatch(/1 file .*record abcdef01/)
+    expect(said).toMatch(/signer.*reload/)
+    expect(said).toMatch(/one by one/)
     expect(calls).toEqual([])
   })
 
