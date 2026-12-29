@@ -861,7 +861,6 @@ export const Sharing = {
                 unconfirmed = signed
               }
               await authPort.publishEvent(signed)
-              if (fileRecord) unconfirmed = undefined
               return signed
             },
           },
@@ -882,6 +881,7 @@ export const Sharing = {
         return await this.completeRevoke(
           {
             stage,
+            newEvent: unconfirmed,
             pubkey: fence?.pubkey ?? '',
             fileId,
             oldSha256: file.sha256,
@@ -912,11 +912,11 @@ export const Sharing = {
       stage = 'old-copy-remains'
       unconfirmed = metadataEvent
       await authPort.publishEvent(metadataEvent)
-      unconfirmed = undefined
 
       return await this.completeRevoke(
         {
           stage,
+          newEvent: unconfirmed,
           pubkey: fence?.pubkey ?? '',
           fileId,
           oldSha256: file.sha256,
@@ -965,10 +965,11 @@ export const Sharing = {
       if (stage === 'old-copy-remains' && newEvent) {
         // Never remove the old copy before the new one's record is on the relay.
         const ev = newEvent
-        const found = await Relay.query([{ ids: [ev.id] }])
-        if (!found.some((e) => e.id === ev.id)) {
+        const onRelay = async () => (await Relay.query([{ ids: [ev.id] }])).some((e) => e.id === ev.id)
+        if (!(await onRelay())) {
           Keys.assertAccount(fence)
           await authPort.publishEvent(ev)
+          if (!(await onRelay())) throw new Error('the relay does not have the new copy yet')
         }
         newEvent = undefined
       }

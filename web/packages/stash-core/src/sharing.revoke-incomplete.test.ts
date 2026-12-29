@@ -26,7 +26,7 @@ const { ME, OTHER, acct, published, calls, gate, holdAt, relay, drive } = vi.hoi
   relay: {
     events: new Map<string, { id: string; kind: number }>(),
     n: 0,
-    metadata: 'ok' as 'ok' | 'lost' | 'dropped',
+    metadata: 'ok' as 'ok' | 'lost' | 'dropped' | 'not-kept',
   },
   drive: {
     sealed: false,
@@ -86,7 +86,8 @@ vi.mock('./authBridge', () => ({
     },
     publishEvent: async (e: { id: string; kind: number; tags?: string[][] }) => {
       if (e.kind === 30078 && relay.metadata === 'dropped') throw new Error('publish timed out')
-      relay.events.set(e.id, e)
+      // 'not-kept': the relay says yes and does not have it afterwards.
+      if (!(e.kind === 30078 && relay.metadata === 'not-kept')) relay.events.set(e.id, e)
       if (e.kind === 30078 && relay.metadata === 'lost') throw new Error('publish timed out')
       const a = (e.tags ?? []).filter((t) => t[0] === 'a').map((t) => t[1])
       if (e.kind === 5 && a.some((x) => x.startsWith('30080:'))) calls.notices++
@@ -402,6 +403,20 @@ describe('a lost answer on the new record publish', () => {
     expect(relay.events.has(id)).toBe(true)
     expect(calls.deleted).toEqual([OLD])
     expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  // Spec R51: the old bytes go only once the new record is read back.
+  it.each([false, true])('accepted but not there when read back: the old blob stays (sealed drive: %s)', async (sealed) => {
+    drive.sealed = sealed
+    relay.metadata = 'not-kept'
+    const out = await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect(calls.del).toBe(0)
+    expect((out as RevokeIncompleteError).pending).toMatchObject({ stage: 'old-copy-remains', newEvent: { kind: 30078 } })
+
+    relay.metadata = 'ok'
+    await Sharing.retryRevoke(FILE)
+    expect(calls.deleted).toEqual([OLD])
   })
 
   it('still not on the relay and the publish fails again: the old blob stays and it stays unfinished', async () => {

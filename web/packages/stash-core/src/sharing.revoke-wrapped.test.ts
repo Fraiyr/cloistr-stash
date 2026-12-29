@@ -55,6 +55,7 @@ vi.mock('./api', () => ({
 vi.mock('./relay', () => ({
   Relay: {
     subscribe: vi.fn(async () => []),
+    query: vi.fn(async (f: Array<{ ids?: string[] }>) => (f[0].ids ?? []).map((id) => ({ id }))), // holds what was published
     queryFolderEvent: vi.fn(async () => ({
       kind: 30079,
       tags: [['d', 'folder-1']],
