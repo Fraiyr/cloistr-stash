@@ -55,6 +55,13 @@ export interface SearchOptions {
   limit?: number
   /** Reserved for future fuzzy matching (default true, currently unused). */
   fuzzy?: boolean
+  /**
+   * Only return files that contain every word of the query (default false:
+   * any word matches, ranked by how often). The app's search box sets this,
+   * so a search for one file's full name does not list every file that
+   * shares one of its words.
+   */
+  allTerms?: boolean
 }
 
 /** Stats returned by `Search.getStats()`. */
@@ -384,7 +391,7 @@ export const Search = {
    * score (highest first), limited to `options.limit` (default 50).
    */
   async search(query: string, options: SearchOptions = {}): Promise<SearchResult[]> {
-    const { limit = 50 } = options
+    const { limit = 50, allTerms = false } = options
 
     if (!this.indexKey) {
       console.warn('Search: Index key not initialized')
@@ -403,10 +410,18 @@ export const Search = {
 
     // Score documents — simple sum of term frequencies (TF-like)
     const scores = new Map<string, number>()
-    for (const docs of termResults) {
+    const termsHit = new Map<string, Set<string>>()
+    termResults.forEach((docs, i) => {
       for (const doc of docs) {
         scores.set(doc.fileId, (scores.get(doc.fileId) ?? 0) + doc.freq)
+        const hit = termsHit.get(doc.fileId) ?? new Set<string>()
+        hit.add(queryTerms[i])
+        termsHit.set(doc.fileId, hit)
       }
+    })
+    if (allTerms) {
+      const wanted = new Set(queryTerms).size
+      for (const id of [...scores.keys()]) if ((termsHit.get(id)?.size ?? 0) < wanted) scores.delete(id)
     }
 
     const sortedResults = Array.from(scores.entries())
