@@ -254,11 +254,11 @@ R48. IF part of a sealed drive cannot be read THEN deleting a folder SHALL be
      be offered while the signer or relay is unreachable, when a retry may be all
      that is needed. Test: operations.folder-delete.test.ts (the refusal); GAP
      (delete anyway). Live: NOT CHECKED
-R49. WHEN a file's bytes are gone from storage THE app SHALL say, in Preview,
-     Edit, Download and File Info, "The contents of this file are no longer
-     stored", and SHALL offer "Remove from list", which withdraws its record. Any
-     other failure SHALL say to try again and SHALL NOT offer that.
-     Test: GAP. Live: NOT CHECKED
+R49. WHEN the file server answers 404 or 410 for a file's bytes, twice some
+     seconds apart, THE app SHALL say, in Preview, Edit, Download and File Info,
+     "The contents of this file are no longer stored", and SHALL offer "Remove
+     from list", which withdraws its record. Any other failure SHALL say to try
+     again and SHALL NOT offer that. Test: GAP. Live: NOT CHECKED
 R50. WHEN a file's contents cannot be loaded THE editor SHALL say so and SHALL
      NOT accept typing or saving. (Before !287 it opened an empty page that Save
      made the current version.) Test: collaboration.failed-load.test.ts;
@@ -267,6 +267,21 @@ R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
      of the caller names those bytes. For a sealed record the server cannot see
      the hash, so every client SHALL delete through `@cloistr/stash-core`, which
      withdraws the record first and then the bytes. Test: GAP. Live: NOT CHECKED
+R52. WHERE an old-shape file names a folder that no longer exists (folder deletes
+     before !284 left files so) THE app SHALL list it in My Files, and SHALL show
+     a note once per account and browser: "N files from deleted folders are back
+     in My Files". Listing it SHALL publish nothing; the record changes only when
+     the user acts on the file. It SHALL NOT do this while the folder list is
+     incomplete (relay or signer unreachable, or unreadable items), when the
+     folder may still exist. Test: GAP. Live: NOT CHECKED
+R53. Editing a text file SHALL keep its byte-order mark and line endings, and a
+     save without an edit SHALL write the same bytes. IF the file is not valid
+     UTF-8 text THEN the editor SHALL refuse it, saying "This file uses a text
+     encoding the editor cannot save safely", and offer Download.
+     Test: collaboration.encoding.test.ts. Live: NOT CHECKED
+R54. A file that is not text SHALL be indexed for search by name only, and
+     indexing SHALL NOT hold an upload at "Publishing". Test: search.binary.test.ts.
+     Live: FAIL (12 MB: stored in 6 s, then 130 s of indexing; fixed in !288)
 
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
