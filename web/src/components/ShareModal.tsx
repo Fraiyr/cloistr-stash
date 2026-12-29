@@ -56,7 +56,7 @@ export function ShareModal({
     setStatus(null)
     try {
       if (folder) await Sharing.shareFolder(folder, pubkey, { expiresAt })
-      else await Sharing.shareFile(file!, pubkey, { expiresAt })
+      else if (file) await Sharing.shareFile(file, pubkey, { expiresAt })
       logActivity('share', { name: name ?? (folder ? 'folder' : 'file') })
       setStatus(`Shared with ${pubkey.slice(0, 12)}…${expiresAt ? ` (expires ${new Date(expiresAt * 1000).toLocaleDateString()})` : ''}`)
     } catch (err) {
@@ -67,10 +67,11 @@ export function ShareModal({
   }
 
   const doPublicLink = async () => {
+    if (!file) return
     setBusy(true)
     setStatus(null)
     try {
-      const result = await Sharing.generatePublicLink(file!, window.location.origin, { expiresAt })
+      const result = await Sharing.generatePublicLink(file, window.location.origin, { expiresAt })
       setLink(result.url)
     } catch (err) {
       setStatus(`Failed: ${(err as Error).message}`)
