@@ -257,6 +257,15 @@ export function StashProvider({ children }: { children: ReactNode }) {
     toastRef.current.error(message)
   }, [])
   const [searchError, setSearchError] = useState<string | null>(null)
+  // Moving to another section or folder drops the search: results from one
+  // place must not stand in for another (Trash said "No files match your
+  // search" for a search typed in My Files; card #612).
+  const dropSearch = useCallback(() => {
+    searchRunRef.current++
+    setSearchQuery('')
+    setSearchResults(null)
+    setSearchError(null)
+  }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
   const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
@@ -397,6 +406,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   const setView = useCallback(
     async (next: StashView) => {
+      dropSearch()
       viewRef.current = next
       setViewState(next)
       if (next === 'my-files') {
@@ -407,7 +417,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await loadShared()
       }
     },
-    [loadFilesFor, loadSpecialView, loadShared],
+    [loadFilesFor, loadSpecialView, loadShared, dropSearch],
   )
 
   const loadFolderTree = useCallback(async () => {
@@ -447,6 +457,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   const navigateToFolder = useCallback(
     async (folderId: string, folderName: string) => {
+      dropSearch()
       viewRef.current = 'my-files'
       setViewState('my-files')
       if (folderId === '') {
@@ -460,13 +471,14 @@ export function StashProvider({ children }: { children: ReactNode }) {
       }
       await loadFilesFor(folderIdRef.current)
     },
-    [loadFilesFor],
+    [loadFilesFor, dropSearch],
   )
 
   const navigateToRoot = useCallback(() => navigateToFolder('', 'My Stash'), [navigateToFolder])
 
   const navigateToFolderAbsolute = useCallback(
     async (folderId: string) => {
+      dropSearch()
       viewRef.current = 'my-files'
       setViewState('my-files')
       folderIdRef.current = folderId
@@ -474,7 +486,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFolderPath(folderId === '' ? [] : getPathToFolder(folderId))
       await loadFilesFor(folderId)
     },
-    [getPathToFolder, loadFilesFor],
+    [getPathToFolder, loadFilesFor, dropSearch],
   )
 
   const toggleStar = useCallback((sha256: string) => {
