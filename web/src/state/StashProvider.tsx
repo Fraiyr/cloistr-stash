@@ -41,7 +41,8 @@ import {
 import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
-import { fetchDrive, filesFound, filesIn, foldersIn } from './driveSource'
+import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
@@ -124,7 +125,11 @@ export interface StashContextValue {
   /** Clear the Uploads panel. */
   dismissUploads: () => void
   searchResults: StashFile[] | null
+  /** Plain-words reason the last search failed (null when it ran). */
+  searchError: string | null
   runSearch: (query: string) => Promise<void>
+  /** Index any of the drive's files this browser has not indexed yet. */
+  syncSearchIndex: () => Promise<void>
   clearSearch: () => void
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
@@ -251,6 +256,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const failAction = useCallback((message: string) => {
     toastRef.current.error(message)
   }, [])
+  const [searchError, setSearchError] = useState<string | null>(null)
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
   const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
@@ -816,16 +822,50 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSearchQuery(query)
     if (!query.trim()) {
       setSearchResults(null)
+      setSearchError(null)
       return
     }
     try {
       const pubkey = authPort.pubkey
-      const hits = await Search.search(query)
-      const found = pubkey && hits.length ? filesFound(await fetchDrive(pubkey), hits) : []
-      if (searchRunRef.current === run && authPort.pubkey === pubkey) setSearchResults(found)
+      if (!pubkey) return
+      // Content hits are best-effort: a broken index still leaves name search.
+      const hits = await Search.search(query).catch((err) => {
+        console.warn('search index unavailable', err)
+        return []
+      })
+      const found = searchDrive(await fetchDrive(pubkey), query, hits)
+      if (searchRunRef.current === run && authPort.pubkey === pubkey) {
+        setSearchResults(found)
+        setSearchError(null)
+      }
     } catch (err) {
       console.error('search failed', err)
-      if (searchRunRef.current === run) setSearchResults([])
+      if (searchRunRef.current === run) {
+        setSearchResults([])
+        setSearchError('Search could not read your files from the relay. Check your connection and try again.')
+      }
+    }
+  }, [])
+
+  const syncSearchIndex = useCallback(async () => {
+    const pubkey = authPort.pubkey
+    if (!pubkey) return
+    try {
+      const drive = await fetchDrive(pubkey)
+      const live = drive.files.filter((f) => !f.deleted_at)
+      const byId = new Map(live.map((f) => [f.id, f]))
+      await Search.syncIndex(
+        live.map((f) => ({ file_id: f.id, sha256: f.sha256, name: f.name, mime_type: f.mime_type, size: f.size })),
+        {
+          getContent: async (f) => {
+            const file = byId.get(f.file_id as string)
+            return file ? readFileBytes(file) : null
+          },
+          isCurrent: () => authPort.pubkey === pubkey,
+        },
+      )
+    } catch (err) {
+      console.warn('search index sync failed', err)
     }
   }, [])
 
@@ -833,6 +873,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     searchRunRef.current++
     setSearchQuery('')
     setSearchResults(null)
+    setSearchError(null)
   }, [])
 
   // Resolves true once the share's key is stored; the caller tells the user
@@ -1187,7 +1228,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       dismissUploads,
       uploadFiles: busyWhileRunning(uploadFiles),
       searchResults,
+      searchError,
       runSearch,
+      syncSearchIndex,
       clearSearch,
       sharedItems,
       acceptShare,
@@ -1252,7 +1295,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       dismissUploads,
       uploadFiles,
       searchResults,
+      searchError,
       runSearch,
+      syncSearchIndex,
       clearSearch,
       sharedItems,
       acceptShare,

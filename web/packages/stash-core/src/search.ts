@@ -101,6 +101,9 @@ interface DocPosting {
 
 // ── Module ───────────────────────────────────────────────────────────────────
 
+/** Largest file whose contents syncIndex downloads to index (by plaintext size). */
+export const SYNC_MAX_CONTENT_BYTES = 2 * 1024 * 1024
+
 export const Search = {
   // ── Constants (BACKWARD-COMPAT: do not rename) ───────────────────────────
 
@@ -628,6 +631,55 @@ export const Search = {
     }
 
     console.log('Search: Index rebuild complete')
+  },
+
+  /**
+   * Bring the index up to date with the drive, without clearing it.
+   *
+   * The index is otherwise filled only by uploads made in this browser, so a
+   * file uploaded elsewhere (another device, the CLI, before this browser was
+   * used) could never be found by its contents. For each live file this adds
+   * what the index lacks, and re-indexes a file whose name or content hash
+   * changed (a rename or a new version). Contents are read only for indexable
+   * types up to `maxContentBytes`; others are indexed by name and type.
+   *
+   * Stops early, indexing nothing more, as soon as `isCurrent()` is false
+   * (sign-out or an account switch: the index key may already be another
+   * account's). Never throws for one bad file.
+   *
+   * @returns how many files were (re)indexed.
+   */
+  async syncIndex(
+    files: ReadonlyArray<IndexableFile>,
+    opts: {
+      getContent?: (file: IndexableFile) => Promise<Uint8Array | null>
+      isCurrent?: () => boolean
+      maxContentBytes?: number
+    } = {},
+  ): Promise<number> {
+    const { getContent, isCurrent = () => true, maxContentBytes = SYNC_MAX_CONTENT_BYTES } = opts
+    if (!this.indexKey) return 0
+    let indexed = 0
+    for (const file of files) {
+      if (!isCurrent() || !this.indexKey) break
+      const fileId = file.file_id ?? file.fileId ?? file.d ?? file.sha256
+      if (!fileId) continue
+      try {
+        const meta = await this.getDocumentMeta(fileId)
+        if (meta && meta.name === (file.name ?? '') && meta.sha256 === (file.sha256 ?? '')) continue
+        let content: Uint8Array | null = null
+        if (getContent && this.isIndexableFile(file) && (file.size ?? 0) <= maxContentBytes) {
+          content = await getContent(file).catch(() => null)
+        }
+        if (!isCurrent()) break
+        if (meta) await this.removeFromIndex(fileId)
+        await this.indexFile({ ...file, file_id: fileId }, content ?? '')
+        indexed++
+      } catch (err) {
+        console.warn(`Search: could not index file ${String(fileId).slice(0, 8)}:`, err)
+      }
+    }
+    return indexed
   },
 
   async clearIndex(): Promise<void> {
