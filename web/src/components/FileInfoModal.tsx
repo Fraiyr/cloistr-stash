@@ -20,6 +20,7 @@
 
 import { e2eBadgeTitle } from './metadataNotice'
 import { downloadFile } from './downloadFile'
+import { useEscapeToClose } from './useEscapeToClose'
 import { useEffect, useState } from 'react'
 import type { StashFile } from '../state/types'
 import { formatFileSize } from './format'
@@ -43,6 +44,7 @@ export interface FileInfoModalProps {
 }
 
 export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo }: FileInfoModalProps) {
+  useEscapeToClose(!!file, onClose)
   const [downloading, setDownloading] = useState(false)
 
   const isOpen = !!file

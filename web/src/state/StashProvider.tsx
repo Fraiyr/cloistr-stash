@@ -39,6 +39,7 @@ import {
   softDeleteFile,
 } from '@cloistr/stash-core/operations'
 import { useNostrAuth } from '@cloistr/auth'
+import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
@@ -247,6 +248,14 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
   const dismissUploads = useCallback(() => setUploadItems([]), [])
   const [searchResults, setSearchResults] = useState<StashFile[] | null>(null)
+  // A failed action (rename, move, delete…) is told in a toast; the file list
+  // stays on screen. Only a failed LOAD replaces the list with an error.
+  const toast = useToast()
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const failAction = useCallback((message: string) => {
+    toastRef.current.error(message)
+  }, [])
   const [searchError, setSearchError] = useState<string | null>(null)
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
@@ -542,7 +551,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('deleteFile failed', err)
-        setError(editFailure(err, 'Failed to delete file'))
+        failAction(editFailure(err, 'Failed to delete file'))
       } finally {
         setLoading(false)
       }
@@ -559,7 +568,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('deleteFolder failed', err)
-        setError('Failed to delete folder')
+        failAction('Failed to delete folder')
       } finally {
         setLoading(false)
       }
@@ -590,7 +599,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
-      setError(editFailure(err, 'Failed to delete selection'))
+      failAction(editFailure(err, 'Failed to delete selection'))
     } finally {
       setLoading(false)
     }
@@ -619,7 +628,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('moveSelected failed', err)
-        setError(editFailure(err, 'Failed to move selection'))
+        failAction(editFailure(err, 'Failed to move selection'))
       } finally {
         setLoading(false)
       }
@@ -636,7 +645,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await loadSpecialView('trash')
       } catch (err) {
         console.error('restoreFile failed', err)
-        setError(editFailure(err, 'Failed to restore file'))
+        failAction(editFailure(err, 'Failed to restore file'))
       } finally {
         setLoading(false)
       }
@@ -654,9 +663,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         console.error('permanentDeleteFile failed', err)
         if (err instanceof BlobDeleteError) {
-          setError(BLOB_LEFT)
+          failAction(BLOB_LEFT)
           await loadSpecialView('trash')
-        } else setError('Failed to permanently delete file')
+        } else failAction('Failed to permanently delete file')
       } finally {
         setLoading(false)
       }
@@ -677,9 +686,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('emptyTrash failed', err)
       if (err instanceof BlobDeleteError) {
-        setError(BLOB_LEFT)
+        failAction(BLOB_LEFT)
         await loadSpecialView('trash')
-      } else setError('Failed to empty trash')
+      } else failAction('Failed to empty trash')
     } finally {
       setLoading(false)
     }
@@ -694,7 +703,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('renameFile failed', err)
-        setError(editFailure(err, 'Failed to rename file'))
+        failAction(editFailure(err, 'Failed to rename file'))
       }
     },
     [reloadCurrentView],
@@ -709,7 +718,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('renameFolder failed', err)
-        setError(editFailure(err, 'Failed to rename folder'))
+        failAction(editFailure(err, 'Failed to rename folder'))
       }
     },
     [reloadCurrentView, loadFolderTree],
@@ -727,7 +736,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('moveFile failed', err)
-        setError(editFailure(err, 'Failed to move file'))
+        failAction(editFailure(err, 'Failed to move file'))
       }
     },
     [reloadCurrentView],
@@ -743,7 +752,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('copyFile failed', err)
-        setError('Failed to copy file')
+        failAction('Failed to copy file')
       } finally {
         setLoading(false)
       }
@@ -759,7 +768,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await reloadCurrentView()
       } catch (err) {
         console.error('setFileTags failed', err)
-        setError(editFailure(err, 'Failed to update tags'))
+        failAction(editFailure(err, 'Failed to update tags'))
       }
     },
     [reloadCurrentView],
@@ -954,7 +963,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await Promise.all([loadFilesFor(folderIdRef.current), loadFolderTree()])
       } catch (err) {
         console.error('uploadDirectory failed', err)
-        setError('Folder upload failed')
+        failAction('Folder upload failed')
       } finally {
         setLoading(false)
       }

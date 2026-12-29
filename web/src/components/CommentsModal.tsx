@@ -21,6 +21,7 @@
 // Storage tradeoff: see lib/comments.ts for the localStorage vs Nostr-native
 // decision that an operator should make before production launch.
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useRef, useCallback } from 'react'
 import { addComment, deleteComment, getComments, type FileComment } from '@cloistr/stash-core/comments'
 import { logActivity } from '@cloistr/stash-core/activity'
@@ -31,6 +32,7 @@ function fileDisplayName(file: StashFile): string {
 }
 
 export function CommentsModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
+  useEscapeToClose(!!file, onClose)
   const isOpen = !!file
   const sha256 = file?.sha256 ?? ''
   const [comments, setComments] = useState<FileComment[]>(() => (file ? getComments(sha256) : []))

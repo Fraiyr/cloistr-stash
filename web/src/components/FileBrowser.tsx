@@ -8,6 +8,7 @@
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
 import { downloadFile } from './downloadFile'
+import { useEscapeToClose } from './useEscapeToClose'
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
@@ -728,6 +729,7 @@ export function FileBrowser() {
 /** Lightweight per-row actions menu (⋮) with a click-away overlay. */
 function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string }) {
   const [open, setOpen] = useState(false)
+  useEscapeToClose(open, () => setOpen(false))
   return (
     <span className="fb-menu">
       <button

@@ -25,6 +25,7 @@
 // change handler fires importKeyBackup. Not ported: server-side key sync (not in
 // the legacy either).
 
+import { useEscapeToClose } from './useEscapeToClose'
 import { useRef, useState } from 'react'
 import { Keys } from '@cloistr/stash-core/keys'
 
@@ -33,6 +34,7 @@ type Status = { text: string; kind: 'idle' | 'info' | 'success' | 'error' }
 const IDLE: Status = { text: '', kind: 'idle' }
 
 export function BackupModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  useEscapeToClose(isOpen, onClose)
   const [status, setStatus] = useState<Status>(IDLE)
   const fileInputRef = useRef<HTMLInputElement>(null)
 

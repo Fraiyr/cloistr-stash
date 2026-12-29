@@ -34,6 +34,7 @@
 //   .encryption-info-section (Key Derivation)  →  #key-hierarchy
 //   #encryption-info-done   →  "Done" button in footer
 
+import { useEscapeToClose } from './useEscapeToClose'
 import type { StashFile } from '../state/types'
 import { metadataNotice } from './metadataNotice'
 
@@ -97,6 +98,7 @@ export interface EncryptionInfoModalProps {
 }
 
 export function EncryptionInfoModal({ file, onClose }: EncryptionInfoModalProps) {
+  useEscapeToClose(!!file, onClose)
   const isOpen = !!file
   const notice = metadataNotice(file ?? {})
 
