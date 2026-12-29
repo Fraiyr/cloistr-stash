@@ -97,12 +97,17 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
 
       const plaintextHash = await Crypto.hash(fileData)
 
+      // Skip only the same name AND the same contents. The same contents under
+      // a new name is a new file the user asked for (R43): it uploads with its
+      // own key, like Copy to…, so the two entries never share a key.
       const dup = existing.find(
-        (f) => f.plaintext_hash === plaintextHash || f.plaintextHash === plaintextHash,
+        (f) =>
+          (f.plaintext_hash === plaintextHash || f.plaintextHash === plaintextHash) &&
+          f.name === item.file.name,
       )
       if (dup) {
         item.status = 'duplicate'
-        item.error = `Duplicate of "${(dup.name as string) || dup.sha256}"`
+        item.error = `Skipped: "${item.file.name}" is already in this folder`
         emit(item)
         continue
       }
