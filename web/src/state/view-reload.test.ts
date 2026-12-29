@@ -38,6 +38,32 @@ describe('reloading after an action', () => {
     expect(openAt).toBeLessThan(body.indexOf('loadFilesFor(folderIdRef.current)'))
   })
 
+  // Live 2026-12-29: Restore, then My Files before the restore landed: My Files
+  // stayed without the file, because only Trash was reloaded.
+  it.each(['restoreFile', 'permanentDeleteFile', 'emptyTrash'])('%s reloads the view on screen, not always Trash', (name) => {
+    const body = callback(name)
+    expect(body).toContain('await reloadCurrentView()')
+    expect(body).not.toContain("loadSpecialView('trash')")
+  })
+
+  it('a special view that loads after the user left it does not fill the next view', () => {
+    const body = callback('loadSpecialView')
+    const guard = body.indexOf('if (viewRef.current !== which) return')
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(body.indexOf('setSpecialFiles(result)'))
+  })
+
+  it('a delete that fails part way shows what did move', () => {
+    for (const name of ['deleteFolder', 'deleteSelected']) {
+      const body = callback(name)
+      expect(body.slice(body.indexOf('} catch'))).toContain('await reloadCurrentView()')
+    }
+  })
+
+  it('both folder deletes read the drive now and hand it to deleteFolders', () => {
+    for (const name of ['deleteFolder', 'deleteSelected']) expect(callback(name)).toMatch(/deleteFolders\([^)]*, await fetchDrive\(/)
+  })
+
   it('setView records the new view before it loads', () => {
     const body = callback('setView')
     const recordAt = body.indexOf('viewRef.current = next')

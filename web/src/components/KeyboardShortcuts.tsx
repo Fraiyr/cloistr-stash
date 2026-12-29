@@ -314,7 +314,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
           void deleteSelected()
         }}
         title="Delete selection"
-        message={`Delete ${describeSelection(selectedNames)}? Files move to Trash; folders are removed.`}
+        message={`Delete ${describeSelection(selectedNames)}? Files, including those inside folders, move to Trash.`}
         confirmText="Delete"
       />
     </>
