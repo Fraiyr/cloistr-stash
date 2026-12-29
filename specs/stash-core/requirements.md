@@ -207,6 +207,24 @@ R42. Anything the UI can do with files, a key-holding script SHALL be able to
      cloistr-orchestrator log: "our fleet has all capabilities that a human
      would"). Test: scripts/node-proof.mjs; api.headless tests. Live: NOT CHECKED
 
+### Added 2026-12-29 from cloistr-tooling's walk (card #612)
+
+R44. THE file menu SHALL be grouped: Open (Preview, Edit, Download), Share
+     (Share with a person…, Public link… [was "Publish publicly…"], Manage
+     access… [was "Manage Shares"]), Organise (Rename, Move to…, Copy to…,
+     Tags…, Star), History (Versions, Comments), Details (Info), and Delete;
+     Encryption Info, the E2E badge and the hash SHALL sit behind a Details
+     toggle inside Info. Test: GAP. Live: FAIL (14 flat items; card #612)
+R45. Each section and folder SHALL have its own address (/files,
+     /files/<folder id>, /shared, /starred, /recent, /trash), and the browser's
+     Back and Forward SHALL move between them. Test: GAP.
+     Live: FAIL (sections do not change the URL; card #612)
+R46. THE header SHALL show the shared notifications bell with the count of
+     new shares; the sidebar Notifications entry stays. Depends on
+     cloistr-common's shared-header bell. Test: GAP. Live: FAIL (no bell)
+R47. THE app SHALL be called "Stash" everywhere it names itself (the app menu
+     said "Files"). Test: GAP. Live: FAIL (card #612)
+
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
 - File names, sizes, types and folders hidden from the relay (STASH-S06;
