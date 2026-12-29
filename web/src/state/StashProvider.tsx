@@ -42,6 +42,7 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { Search } from '@cloistr/stash-core/search'
@@ -131,6 +132,8 @@ export interface StashContextValue {
   /** Index any of the drive's files this browser has not indexed yet. */
   syncSearchIndex: () => Promise<void>
   clearSearch: () => void
+  /** Show the section or folder a page address names (spec R45). */
+  openAddress: (pathname: string) => Promise<void>
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -265,6 +268,14 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSearchQuery('')
     setSearchResults(null)
     setSearchError(null)
+  }, [])
+  // Page addresses (spec R45). A navigation started by Back/Forward or by
+  // opening an address must not push the address again.
+  const fromAddressRef = useRef(false)
+  const recordAddress = useCallback((view: StashView, folderId: string | null) => {
+    if (fromAddressRef.current) return
+    const path = pathFor(view, folderId)
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
   }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
@@ -409,6 +420,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       dropSearch()
       viewRef.current = next
       setViewState(next)
+      recordAddress(next, next === 'my-files' ? folderIdRef.current || null : null)
       if (next === 'my-files') {
         await loadFilesFor(folderIdRef.current)
       } else if (next === 'starred' || next === 'recent' || next === 'trash') {
@@ -417,7 +429,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await loadShared()
       }
     },
-    [loadFilesFor, loadSpecialView, loadShared, dropSearch],
+    [loadFilesFor, loadSpecialView, loadShared, dropSearch, recordAddress],
   )
 
   const loadFolderTree = useCallback(async () => {
@@ -469,9 +481,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
         folderIdRef.current = folderId
         setCurrentFolderId(folderId)
       }
+      recordAddress('my-files', folderIdRef.current || null)
       await loadFilesFor(folderIdRef.current)
     },
-    [loadFilesFor, dropSearch],
+    [loadFilesFor, dropSearch, recordAddress],
   )
 
   const navigateToRoot = useCallback(() => navigateToFolder('', 'My Stash'), [navigateToFolder])
@@ -484,9 +497,25 @@ export function StashProvider({ children }: { children: ReactNode }) {
       folderIdRef.current = folderId
       setCurrentFolderId(folderId)
       setFolderPath(folderId === '' ? [] : getPathToFolder(folderId))
+      recordAddress('my-files', folderId || null)
       await loadFilesFor(folderId)
     },
-    [getPathToFolder, loadFilesFor, dropSearch],
+    [getPathToFolder, loadFilesFor, dropSearch, recordAddress],
+  )
+
+  /** Show the section or folder an address names, without pushing it again. */
+  const openAddress = useCallback(
+    async (pathname: string) => {
+      const { view: v, folderId } = parsePath(pathname)
+      fromAddressRef.current = true
+      try {
+        if (v === 'my-files') await navigateToFolderAbsolute(folderId ?? '')
+        else await setView(v)
+      } finally {
+        fromAddressRef.current = false
+      }
+    },
+    [navigateToFolderAbsolute, setView],
   )
 
   const toggleStar = useCallback((sha256: string) => {
@@ -1244,6 +1273,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       runSearch,
       syncSearchIndex,
       clearSearch,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1311,6 +1341,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       runSearch,
       syncSearchIndex,
       clearSearch,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,

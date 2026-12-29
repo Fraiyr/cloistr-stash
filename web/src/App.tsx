@@ -123,7 +123,11 @@ export default function App() {
       setConnectFailed(true)
     }
   }, [isConnecting, isConnected])
-  const { loadFiles, loadFolderTree, syncSearchIndex, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
+  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
+  // openAddress changes whenever the folder tree loads; read it through a ref so
+  // the sign-in effect below does not re-run (and reload) each time.
+  const openAddressRef = useRef(openAddress)
+  openAddressRef.current = openAddress
   // DESKTOP only: persisted preference for the sidebar rail width.
   // AppShell owns the mobile drawer; this controls the desktop aside only.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -203,6 +207,8 @@ export default function App() {
         await Promise.all([loadFolderTree(), loadFiles()])
         // Then, in the background, index files this browser has not seen (uploaded
         // on another device, or before this browser was used) so search finds them.
+        // Open the section or folder the address names (spec R45).
+        if (!cancelled && window.location.pathname !== '/') await openAddressRef.current(window.location.pathname)
         if (!cancelled) void syncSearchIndex()
       } else if (!isConnected) {
         Search.clearKey()
@@ -212,6 +218,13 @@ export default function App() {
       cancelled = true
     }
   }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex])
+
+  // Back and Forward move between sections and folders (spec R45).
+  useEffect(() => {
+    const onPop = () => void openAddressRef.current(window.location.pathname)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   // Menu sections built from live state so both the desktop menu bar and the
   // mobile drawer sections reflect the same callbacks and disabled states.
