@@ -829,7 +829,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const pubkey = authPort.pubkey
       if (!pubkey) return
       // Content hits are best-effort: a broken index still leaves name search.
-      const hits = await Search.search(query).catch((err) => {
+      const hits = await Search.search(query, { allTerms: true }).catch((err) => {
         console.warn('search index unavailable', err)
         return []
       })
