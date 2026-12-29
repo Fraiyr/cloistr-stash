@@ -107,6 +107,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
     return true
   }
   const emit = (it: UploadItem) => onItem?.({ ...it })
+  // Show the whole queue at once, so a waiting file can be seen and cancelled.
+  items.forEach(emit)
   // The account this queue is for: every signature, key store and publish
   // below refuses once it changes (an account switch mid-upload).
   const fence = Keys.accountFence() ?? undefined

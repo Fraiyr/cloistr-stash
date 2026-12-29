@@ -184,6 +184,18 @@ describe('revokeAndReencryptFile: wrapped key mode', () => {
     upload.mockRestore()
   })
 
+  // Live 2026-12-29: after "Re-encrypt File" a 13 byte file listed as 53 B, the
+  // size of its encrypted copy.
+  it('the new record carries the size of the file, not of its encrypted copy', async () => {
+    const { Crypto } = await import('./crypto')
+    const encrypt = vi.spyOn(Crypto, 'encryptFile').mockResolvedValueOnce(new Uint8Array(104))
+    await Sharing.revokeAndReencryptFile(testFile as never)
+    const ev = capturedMetadataEvent as unknown as { tags: string[][]; content: string }
+    expect(ev.tags.find((t) => t[0] === 'size')).toEqual(['size', '64'])
+    expect(JSON.parse(ev.content).size).toBe(64)
+    encrypt.mockRestore()
+  })
+
   it('old HKDF key cannot decrypt data encrypted with random key', async () => {
     const randomKey = new Uint8Array(32)
     crypto.getRandomValues(randomKey)

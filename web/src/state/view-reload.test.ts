@@ -53,6 +53,11 @@ describe('reloading after an action', () => {
     expect(guard).toBeLessThan(body.indexOf('setSpecialFiles(result)'))
   })
 
+  it('a mixed delete checks and deletes the folders first, so a refusal means nothing was deleted', () => {
+    const body = callback('deleteSelected')
+    expect(body.indexOf('deleteFolders(')).toBeLessThan(body.indexOf('softDeleteFile('))
+  })
+
   it('a delete that fails part way shows what did move', () => {
     for (const name of ['deleteFolder', 'deleteSelected']) {
       const body = callback(name)

@@ -18,6 +18,7 @@
 
 import { recipientHex } from './recipient'
 import * as Y from 'yjs'
+import { openText, saveText, type TextFormat } from './textFormat'
 import { Keys, type AccountFence } from './keys'
 import { authPort } from './authBridge'
 import { Crypto } from './crypto'
@@ -78,6 +79,8 @@ export interface CollabSession {
   startedAt: number
   /** The account the session was opened for; its saves and signals refuse once that changes. */
   fence?: AccountFence
+  /** The file's BOM, line endings and bytes as opened, so a save keeps them. */
+  format?: TextFormat
   callbacks: {
     onSync: ((session: CollabSession) => void) | null
     onAwarenessChange: ((changes: unknown, states: unknown) => void) | null
@@ -255,8 +258,14 @@ export const Collaboration = {
     // Store session
     this.sessions.set(fileId, session)
 
-    // Load initial content
-    await this.loadInitialContent(session)
+    // Load initial content. A failed load ends the session: an empty document
+    // here would be saved over the real file (card #614).
+    try {
+      await this.loadInitialContent(session)
+    } catch (err) {
+      await this.endSession(fileId)
+      throw err
+    }
 
     console.log(`Collaboration: Started session ${sessionId.slice(0, 8)}...`)
 
@@ -303,30 +312,18 @@ export const Collaboration = {
     )
   },
 
-  // Load initial file content into Yjs document
+  // Load initial file content into Yjs document. Throws when it cannot be read.
   async loadInitialContent(session: CollabSession): Promise<void> {
-    try {
-      // Download and decrypt the file (via injected dep — App.downloadFileData in legacy)
-      const decryptedData = this.deps?.downloadFileData
-        ? await this.deps.downloadFileData(session.file)
-        : null
+    // Download and decrypt the file (via injected dep — App.downloadFileData in legacy)
+    const decryptedData = this.deps?.downloadFileData
+      ? await this.deps.downloadFileData(session.file)
+      : null
+    if (!decryptedData) return
 
-      if (decryptedData) {
-        const decoder = new TextDecoder()
-        const content = decoder.decode(decryptedData)
-
-        const yText = session.yDoc.getText('content')
-        yText.insert(0, content)
-
-        console.log('Collaboration: Loaded initial content')
-
-        if (session.callbacks.onSync) {
-          session.callbacks.onSync(session)
-        }
-      }
-    } catch (err) {
-      console.warn('Collaboration: Failed to load initial content:', err)
-    }
+    session.format = openText(decryptedData)
+    session.yDoc.getText('content').insert(0, session.format.loaded)
+    console.log('Collaboration: Loaded initial content')
+    session.callbacks.onSync?.(session)
   },
 
   // Bind Yjs document to a TipTap editor instance.
@@ -580,9 +577,7 @@ export const Collaboration = {
   async saveDocument(session: CollabSession): Promise<string> {
     const yText = session.yDoc.getText('content')
     const content = yText.toString()
-
-    const encoder = new TextEncoder()
-    const data = encoder.encode(content)
+    const data = saveText(content, session.format)
 
     Keys.assertAccount(session.fence)
     if (this.deps?.createVersion) {
@@ -601,9 +596,7 @@ export const Collaboration = {
   async autoSave(session: CollabSession): Promise<void> {
     const yText = session.yDoc.getText('content')
     const content = yText.toString()
-
-    const encoder = new TextEncoder()
-    const data = encoder.encode(content)
+    const data = saveText(content, session.format)
 
     Keys.assertAccount(session.fence)
     if (this.deps?.autoSaveVersion) {

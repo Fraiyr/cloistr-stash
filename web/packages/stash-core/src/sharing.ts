@@ -314,7 +314,7 @@ async function createEncryptedFileMetadataEvent(
     ['d', params.fileId],
     ['x', params.sha256],
     ['ox', params.plaintextHash],
-    ['size', params.encryptedSize.toString()],
+    ['size', params.size.toString()],
     ['m', params.mimeType],
     ['name', params.name],
   ]
