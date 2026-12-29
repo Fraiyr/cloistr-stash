@@ -18,6 +18,7 @@
 // The ConfirmModal for delete still comes from @cloistr/ui (portal-rendered, not a spec
 // structural target).
 
+import { downloadFile } from './downloadFile'
 import { useEffect, useState } from 'react'
 import { ConfirmModal } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
@@ -55,23 +56,6 @@ function isTypingTarget(el: EventTarget | null): boolean {
 
 // Fetch, optionally decrypt, and browser-download a single file.
 // Mirrors the legacy App.downloadFile() pipeline (app.js).
-async function triggerFileDownload(file: StashFile): Promise<void> {
-  const data = await readFileBytes(file)
-
-  const mimeType = (file.mime_type ?? 'application/octet-stream') as string
-  // data is always backed by a regular ArrayBuffer (not SharedArrayBuffer);
-  // the cast is safe here since Crypto never returns SharedArrayBuffer.
-  const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], { type: mimeType })
-  const blobUrl = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = blobUrl
-  a.download = file.name ?? file.sha256
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000)
-  logActivity('download', { name: file.name ?? 'file' })
-}
 
 export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShortcutsProps) {
   const {
@@ -170,7 +154,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
             const pool = view === 'my-files' ? files : specialFiles
             for (const sha256 of selectedFiles) {
               const file = pool.find((f) => f.sha256 === sha256)
-              if (file) void triggerFileDownload(file).catch(console.error)
+              if (file) void downloadFile(file).catch(console.error)
             }
           }
           break
@@ -190,7 +174,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
                 if (onOpenSelected) {
                   onOpenSelected(file)
                 } else {
-                  void triggerFileDownload(file).catch(console.error)
+                  void downloadFile(file).catch(console.error)
                 }
               }
             }

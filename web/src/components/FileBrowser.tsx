@@ -7,6 +7,7 @@
 // menu (#context-menu) that mirrors the legacy vanilla-JS UI's showFileContextMenu /
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
+import { downloadFile } from './downloadFile'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
@@ -355,6 +356,16 @@ export function FileBrowser() {
         ? [{ key: 'edit', label: 'Edit', onClick: () => setEditorTarget(file) }]
         : []),
       { key: 'preview', label: 'Preview', onClick: () => openPreview(file) },
+      {
+        key: 'download',
+        label: 'Download',
+        onClick: () => {
+          downloadFile(file).catch((err) => {
+            console.error('Download failed', err)
+            toast.error(`Could not download ${file.name ?? 'the file'}: ${(err as Error).message}`)
+          })
+        },
+      },
       { key: 'encryption-info', label: 'Encryption Info', onClick: () => setEncInfoFile(file) },
       { key: 'share', label: 'Share', onClick: () => setShareTarget(file) },
       { key: 'manage-shares', label: 'Manage Shares', onClick: () => setManageSharesTarget(file) },
