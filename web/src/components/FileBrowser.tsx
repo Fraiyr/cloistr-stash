@@ -7,6 +7,7 @@
 // menu (#context-menu) that mirrors the legacy vanilla-JS UI's showFileContextMenu /
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
+import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
@@ -32,7 +33,6 @@ import { PublishModal } from './PublishModal'
 import { SharedFolderView, saveAsDownload } from './SharedFolderView'
 import type { FolderCustomization } from './FolderCustomizeModal'
 
-type ViewMode = 'list' | 'grid'
 
 function fileDisplayName(file: StashFile): string {
   return file.name || file.sha256.slice(0, 16) + '...'
@@ -94,7 +94,11 @@ export function FileBrowser() {
     currentFolderId,
     unverifiedFolders,
   } = useStash()
-  const [viewMode, setViewMode] = useState<ViewMode>('list')
+  const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode)
+  const setViewMode = (mode: ViewMode) => {
+    setViewModeState(mode)
+    saveViewMode(mode)
+  }
   const [infoFile, setInfoFile] = useState<StashFile | null>(null)
   const [encInfoFile, setEncInfoFile] = useState<StashFile | null>(null)
   const [previewFile, setPreviewFile] = useState<StashFile | null>(null)
