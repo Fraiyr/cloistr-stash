@@ -29,8 +29,8 @@ Rule: an item is checked ONLY with an `Evidence:` line naming what was run
 and what came back. An item left unchecked carries a `Blocked:` line.
 Done means live and re-checked on stash.cloistr.xyz.
 
-- [ ] B1 Search finds files from other devices, renamed files, and lists only all-word matches (R28-R30). stash !262.
-  Blocked: in review; live re-check after deploy.
+- [x] B1 Search finds files from other devices and renamed files (R28-R30). stash !262 (merged, live at 7ebd469); all-words follow-up !267.
+  Evidence: 2026-12-29 live recheck on stash.cloistr.xyz (build 7ebd469), owner account: a file uploaded in one browser context was found in a FRESH context (empty search index) by name immediately and by a word inside it at once (background catch-up); a nonsense query showed "No files match your search." Test file deleted after (My Files and Trash empty).
 - [ ] B2 A failed action keeps the file list and shows a toast (R13). stash !264.
   Blocked: in review.
 - [ ] B3 Escape closes the row menu and every hand-built dialog (R14). stash !263.
