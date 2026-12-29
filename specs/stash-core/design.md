@@ -54,3 +54,49 @@ cannot be decrypted, which silently replaces it.
 FileKeyStorage itself enforces the permission half: atomic write via a
 0600 temp file + rename, and an explicit chmod 0600, so a pre-existing
 0644 file is tightened.
+
+## Part B: the app (2026-12-29, card #614)
+
+Bug fixes below change no agreed behaviour and need no sign-off; each ships
+as its own MR with a test that fails on master. The NEW behaviour items wait
+for this spec's signature.
+
+Fixes (no sign-off):
+- Search (R28-R30): names match against the live drive (`state/driveSource.ts`
+  `searchDrive`), the index catches up after sign-in (`Search.syncIndex` in
+  stash-core, started from `App.tsx` after the first load), and the search
+  box asks the index for files with every word (`Search.search(q, { allTerms })`).
+  stash !262.
+- Escape (R14): one hook, `components/useEscapeToClose.ts`, in every hand-built
+  dialog and the row menu. The editor is excluded so Escape cannot drop
+  unsaved edits. stash !263.
+- Action failures (R13): `StashProvider` actions call `failAction` (an error
+  toast) instead of the list-wide `error`; only loads set `error`. stash !264.
+
+New behaviour (needs the signature):
+- Download in the file menu (R20): a `download` item in `fileMenuItems`
+  (`components/FileBrowser.tsx`) calling the same pipeline as File Info's
+  Download button (`readFileBytes` -> anchor click, `logActivity('download')`).
+- Share on folders (R33): a `share` item in the folder menu opening
+  `ShareModal` for a folder, which calls the existing `Sharing.shareFolder`
+  (author-checked since !252); no public link for folders.
+- Retry on a failed load (R12): the `fb-error` state gets a Retry button that
+  calls `reloadCurrentView`.
+- Remember list or grid (R11): stored next to the sort preferences in
+  localStorage.
+- Duplicate upload (R43): an upload whose content matches an existing file
+  under another name is added under the new name (a new metadata event over
+  the same blob), not refused; a same-name same-content upload stays skipped
+  with a toast saying so.
+- Upload percentage and Cancel (R17): show `item.progress`; Cancel aborts
+  the fetch and marks the item cancelled.
+
+Rejected:
+- Rendering the whole `StashProvider` in tests: it needs the relay, the signer
+  and the key store faked end to end; the provider tests stay source checks
+  plus pure helpers pulled out of it (`searchDrive`).
+- Rebuilding the search index from scratch on every sign-in
+  (`Search.rebuildIndex`): it clears the index and re-downloads every text
+  file each time; `syncIndex` only touches what changed.
+- A server-side search: the server never sees file contents (only
+  encrypted blobs), so search must stay client-side.

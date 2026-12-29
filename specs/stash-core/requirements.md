@@ -51,17 +51,17 @@ Sources: the WV3 checklist (`cloistr-app-audit/checklists/stash.md`, STASH-nn
 IDs below), this repo's CLAUDE.md and docs/, `~/arbiter/cloistr/docs/`
 (go-live tracker), and operator lines in the fleet conversation logs.
 Usability lines apply at 390 px (phone) and 1400 px (desktop).
-`{walk:<step>}` names the step of the live walk that checked the line.
+`NOT CHECKED` names the step of the live walk that checked the line.
 
 ### Signing in
 
 R7.  WHEN a signed-out visitor opens / THE app SHALL show the Stash landing
      page with a Sign In button, never a signer error (STASH-02).
-     Test: tests/smoke/signed-out-page.js. Live: {walk:signed-out landing}
+     Test: tests/smoke/signed-out-page.js. Live: PASS (landing shows a Sign In button)
 R8.  WHEN a user signs in with a browser extension, a remote signer or a
      Cloistr username and password THE app SHALL show their file list
      (STASH-01). Test: GAP (no UI test; server side TestAuthStatusEndpointNoAuth).
-     Live: {walk:sign in (owner)}
+     Live: PASS (workspace visible for cbba4bcf…)
 R9.  WHEN the user signs out or switches account THE app SHALL drop the
      previous account's files, keys and views from the page.
      Test: authBridge.switch.test.ts; state/account-switch.test.ts. Live: NOT CHECKED
@@ -71,59 +71,66 @@ R9.  WHEN the user signs out or switches account THE app SHALL drop the
 R10. THE file list SHALL offer list and grid views, sort by name, date or
      size (remembered between visits), and breadcrumbs plus a folder tree
      (STASH-06, STASH-14). Test: FileBrowser.features.test.ts (source checks
-     only); GAP for a rendered test. Live: {walk:open folder and breadcrumbs}
+     only); GAP for a rendered test. Live: PASS (moved file inside folder; breadcrumb returns to root)
 R11. THE chosen list or grid view SHALL be remembered between visits.
      Test: GAP (today it resets to list). Live: NOT CHECKED
 R12. Loading, empty, and could-not-reach-the-relay SHALL look different:
      "Loading…", the view's empty message, and a plain-words error with a
      Retry button. Test: state/driveSource.test.ts :: "fails loudly when the
      relay does not answer"; GAP for the Retry button and on-screen states.
-     Live: {walk:could-not-reach relay looks different from empty}
+     Live: NOT CHECKED (the test page never got past "Signing you in" (it had no signer), so it proves nothing)
 R13. WHEN a single action (rename, move, delete, share) fails THE app SHALL
      say so in a toast naming the action, and SHALL keep the file list on
      screen. Test: GAP (today the error text replaces the whole list).
      Live: NOT CHECKED
 R14. Right-click, long-press and the ⋮ button SHALL open the same menu on list
-     rows, grid tiles and folders (STASH-17). Test: FileBrowser.contextmenu.test.ts
-     (source checks). Live: {walk:rename file}
+     rows, grid tiles and folders, and Escape SHALL close it and any dialog
+     (STASH-17). Test: FileBrowser.contextmenu.test.ts
+     (source checks). Live: FAIL (the ⋮ menu opens; Escape left it open, and File Info too, blocking the page; fixed in !263)
 
 ### Upload and download
 
 R15. Upload by button or drag-and-drop SHALL encrypt in the browser before
      anything leaves it, and the new file SHALL appear in the list (STASH-03).
      Test: upload.wrapped-always.test.ts; api.upload.test.ts :: "never sends
-     the real file name". Live: {walk:upload text, markdown, image}
+     the real file name". Live: PASS (three rows appear)
 R16. WHILE an upload runs THE uploads panel SHALL show each file and its
-     state. Test: UploadBar.panel.test.ts. Live: {walk:upload progress shown}
+     state. Test: UploadBar.panel.test.ts. Live: PASS (upload panel present)
 R17. THE uploads panel SHALL show a percentage for files over 1 MB and SHALL
      offer Cancel for an upload that has not finished. Test: GAP (progress is
      computed but not shown; no cancel exists). Live: NOT CHECKED
 R18. Files over 10 MB SHALL upload and download in encrypted chunks, and the
      download SHALL be byte-identical to the upload (STASH-04).
      Test: crypto.test.ts :: "encryptFile routes large input through the
-     chunked path"; keys.blossom-e2e. Live: {walk:upload large file (12 MB, chunked)};
-     {walk:download large file matches}
+     chunked path"; keys.blossom-e2e. Live: PASS (row appears after 73 s);
+     PASS (downloaded file has the same SHA-256 as the upload)
 R19. Dropping a folder SHALL upload it with its structure (STASH-05).
      Test: FileBrowser.features.test.ts (source check). Live: NOT CHECKED
 R20. THE file menu SHALL offer Download. Test: GAP (download exists only in
-     Info and the d shortcut). Live: {walk:file menu offers Download}
+     Info and the d shortcut). Live: FAIL (menu: Info, Preview, Encryption Info, Share, Manage Shares, Publish publicly…, Versions, Comments, Tags…, Rename, Move to…, Copy to…, Delete)
+
+R43. WHEN a file's contents match a file already in the folder but its name
+     differs THE app SHALL either add it under the new name or say plainly,
+     where the user is looking, that it was skipped and why. Test: GAP.
+     Live: FAIL (a same-content image under a new name was refused; the only
+     sign was a red "Duplicate of …" line in the uploads panel)
 
 ### Folders, move, rename, delete
 
 R21. THE user SHALL create a folder from New, the N key or the app menu, and
      open it (STASH-07). Test: NewButton.test.ts :: "still offers a new
-     folder"; sealed-wiring.test.ts. Live: {walk:create folder}
+     folder"; sealed-wiring.test.ts. Live: PASS (folder row appears)
 R22. Rename SHALL change the shown name, and it SHALL survive a reload.
-     Test: operations.file-edit.test.ts. Live: {walk:rename file}; {walk:rename survives reload}
+     Test: operations.file-edit.test.ts. Live: PASS (new name shown); PASS (still renamed after reload)
 R23. Move to… and the selection toolbar SHALL move one or many files into
      another folder; Copy to… SHALL duplicate one (STASH-16).
      Test: operations.file-edit.test.ts; SelectionToolbar.bulk-move.test.ts
-     (source check). Live: {walk:move file into folder}
+     (source check). Live: PASS (file left the root list)
 R24. Delete SHALL send a file to Trash; Trash SHALL offer Restore, Delete
      permanently and Empty Trash, and permanent delete SHALL remove the blob
      (STASH-11). Test: operations.file-edit.test.ts :: trash, restore;
      operations.permanent-delete.test.ts; empty-trash-blobs.test.ts.
-     Live: {walk:delete to Trash, restore}; {walk:cleanup: delete everything created}
+     Live: NOT CHECKED (a separate one-file check proved delete reaches Trash and stays there after reload; restore not proven. In the walk an image that was also starred and public-li); PASS (the cleanup pass emptied every test item from My Files and Trash)
 R25. WHEN the user deletes a folder THE confirm box SHALL say whether its
      contents go to Trash or are removed for good, and the app SHALL do what
      it said. Test: GAP. Live: NOT CHECKED
@@ -133,9 +140,9 @@ R25. WHEN the user deletes a folder THE confirm box SHALL say whether its
 R26. Preview SHALL show images, text and code, markdown (rendered, with any
      embedded script stripped), PDF, video and audio, and say in plain words
      when a type cannot be previewed (STASH-09). Test: PreviewModal.sanitize.test.ts
-     (markdown only); GAP for the other types. Live: {walk:preview text};
-     {walk:preview markdown (rendered, sanitised)}; {walk:preview image};
-     {walk:preview unsupported type}
+     (markdown only); GAP for the other types. Live: PASS (text shown in preview);
+     PASS (heading rendered, embedded onerror did not run); PASS (image shown);
+     NOT CHECKED (only "Loading preview…" was seen for a 12 MB binary; the final message was not reached)
 R27. Edit on a text file SHALL save a new version, and a download straight
      after SHALL have the edit (STASH-10). Test: operations.account-fence.test.ts
      :: "collaborative save after a switch". Live: NOT CHECKED
@@ -143,42 +150,42 @@ R27. Edit on a text file SHALL save a new version, and a download straight
 ### Search
 
 R28. Search SHALL find my files by name and list only matches (STASH-15).
-     Test: GAP. Live: {walk:search by name}
+     Test: GAP. Live: FAIL (a full-name search also listed other files sharing a word; on another device nothing is found by name (fixed in !262))
 R29. Search SHALL find a file by words inside it, including files uploaded
      from another device or before this browser was used. Test: GAP (the index
      is filled only by uploads on this device; nothing rebuilds it).
-     Live: {walk:search by words inside a file}
+     Live: PASS (text file found by its contents)
 R30. A search with no matches SHALL say so, and a search that failed SHALL
      say it failed, not "No matches". Test: GAP.
-     Live: {walk:search no results message}
+     Live: FAIL (a query matching nothing listed files: the index matched any one word (fixed in !262))
 
 ### Sharing between accounts
 
 R31. Share SHALL send a file to another account by npub or hex key, with an
      expiry of 1, 7, 30, 90 days or never (STASH-18). Test: sharing.file-author.test.ts;
      sharing.privacy.test.ts; recipient decoding in sharing.recipient tests.
-     Live: {walk:share file with another account}
+     Live: PASS (status: "Shared with adfa80db7ef7…")
 R32. THE recipient's Shared view SHALL list the file, Download SHALL decrypt
      it, and Accept SHALL be remembered after a reload (STASH-19).
      Test: sharing.receive.test.ts; NotificationsModal.accept.test.ts.
-     Live: {walk:recipient sees and downloads shared file};
-     {walk:recipient accepts share, remembered after reload}
+     Live: PASS (listed under Shared; download decrypts to the original);
+     PASS (Accepted shown, and still after reload)
 R33. THE folder menu SHALL offer Share, and the recipient SHALL open the
      shared folder and download its files (STASH-43). Test: sharing.folder-verified.test.ts
      and SharedFolderView.test.ts for the library and the recipient side; GAP
      for the owner's UI (no Share on folders today).
-     Live: {walk:share folder; recipient opens it}
+     Live: FAIL (folder menu has no Share (menu: Customize, Rename, Delete))
 R34. Manage Shares SHALL list a file's recipients and revoke them (STASH-21).
      Test: sharing.revoke-wrapped.test.ts; revokeStatus.test.ts. Live: NOT CHECKED
 R35. A public link SHALL open and decrypt for anyone signed out (STASH-22).
      Test: publicLink.test.ts; internal/server/publiclink_test.go.
-     Live: {walk:public link opens signed out}
+     Live: PASS (public page loads and shows the file)
 
 ### Other views
 
 R36. Star SHALL add a file to Starred; Recent SHALL list recent files
      (STASH-12). Test: state/recent.test.ts; state/account-switch.test.ts.
-     Live: {walk:star and Starred view}; {walk:Recent view lists new uploads}
+     Live: PASS (starred file listed under Starred); PASS (recent upload listed)
 R37. Version History SHALL list earlier versions and restore one (STASH-25).
      Test: versioning.original.test.ts; versioning.preserve.test.ts. Live: NOT CHECKED
 R38. Key Backup SHALL download an encrypted backup that a fresh browser can
@@ -190,11 +197,11 @@ R39. At 390 px the page SHALL not scroll sideways and the sidebar SHALL be a
      drawer behind one toggle in the header (STASH-35; operator, go-live
      tracker: "On mobile it's still not in the header like it's supposed to
      be"). Test: mobile-toggle.test.ts (source checks).
-     Live: {walk:phone 390: no sideways scroll, drawer sidebar}
+     Live: PASS (no sideways scroll (390/390); sidebar hidden behind a toggle)
 R40. At 1400 px the page SHALL not scroll sideways. Test: GAP.
-     Live: {walk:desktop 1400: no sideways scroll}
+     Live: PASS (scrollWidth 1400 = clientWidth 1400)
 R41. Errors SHALL be in plain words that name what failed, never a raw
-     exception string. Test: GAP. Live: {walk:console errors during owner walk}
+     exception string. Test: GAP. Live: FAIL (one "Failed to load resource: 404" in the console; source not yet identified)
 R42. Anything the UI can do with files, a key-holding script SHALL be able to
      do through `@cloistr/stash-core` without a browser (operator directive,
      cloistr-orchestrator log: "our fleet has all capabilities that a human

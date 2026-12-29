@@ -22,3 +22,25 @@
 - [ ] T8 Ship: MR, merge, deploy, live check of stash.cloistr.xyz
 
 Evidence T1-T5 (2026-10-07, details in the sub-bullets above): T1 web/src/lib renamed into packages/stash-core/src, no `../lib/` imports left; T2 `npm run build` esbuild + d.ts and `npm run proof:node` PASS; T3 typecheck exit 0, web 125 / package 174 tests passed, `npm run build` exit 0; T4 connect() in index.ts, signer-compat.test.ts compiles, node proof "ok connect() with a local-key signer"; T5 tests seen failing first (perms 420!=384, overwrite not refused), then passing (key-storage-file.test.ts, keys.overwrite.test.ts).
+
+## Part B: the app (card #614), ranked worst-for-users first
+
+Rule: an item is checked ONLY with an `Evidence:` line naming what was run
+and what came back. An item left unchecked carries a `Blocked:` line.
+Done means live and re-checked on stash.cloistr.xyz.
+
+- [ ] B1 Search finds files from other devices, renamed files, and lists only all-word matches (R28-R30). stash !262.
+  Blocked: in review; live re-check after deploy.
+- [ ] B2 A failed action keeps the file list and shows a toast (R13). stash !264.
+  Blocked: in review.
+- [ ] B3 Escape closes the row menu and every hand-built dialog (R14). stash !263.
+  Blocked: in review.
+- [ ] B4 Share on folders, so STASH-43 is usable from the UI (R33). Blocked: needs the requirements signature.
+- [ ] B5 Download in the file menu (R20). Blocked: needs the requirements signature.
+- [ ] B6 Duplicate-content upload under a new name is added or plainly explained (R43). Blocked: needs the requirements signature.
+- [ ] B7 Retry button on a failed load; prove the could-not-reach state live (R12). Blocked: needs the requirements signature.
+- [ ] B8 Find the console 404 seen on the owner walk (R41).
+- [ ] B9 Upload percentage and Cancel (R17). Blocked: needs the requirements signature.
+- [ ] B10 Remember list or grid view (R11). Blocked: needs the requirements signature.
+- [ ] B11 Live-check the NOT CHECKED lines: account switch, folder drop, Edit, Manage Shares/revoke, Versions, Key Backup, restore from Trash, unsupported preview.
+- [ ] B12 12 MB upload takes 73-97 s live: measure where the time goes (encrypt, Blossom PUT, relay publish).
