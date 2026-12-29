@@ -42,6 +42,7 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { Search } from '@cloistr/stash-core/search'
@@ -137,6 +138,8 @@ export interface StashContextValue {
   clearSearch: () => void
   /** Load the view on screen again (the Retry on a failed load, spec R12). */
   reloadCurrentView: () => Promise<void>
+  /** Show the section or folder a page address names (spec R45). */
+  openAddress: (pathname: string) => Promise<void>
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -282,6 +285,14 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSelectedFiles(new Set())
     setSelectedFolders(new Set())
   }, [])
+  // Page addresses (spec R45). Push only when the address differs: Back,
+  // Forward and opening an address already show the target address, so they
+  // push nothing, and a click made while one of them loads still records its
+  // own address (review on !276).
+  const recordAddress = useCallback((view: StashView, folderId: string | null) => {
+    const path = pathFor(view, folderId)
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
+  }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
   const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
@@ -425,6 +436,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       dropSearch()
       viewRef.current = next
       setViewState(next)
+      recordAddress(next, next === 'my-files' ? folderIdRef.current || null : null)
       if (next === 'my-files') {
         await loadFilesFor(folderIdRef.current)
       } else if (next === 'starred' || next === 'recent' || next === 'trash') {
@@ -433,9 +445,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await loadShared()
       }
     },
-    [loadFilesFor, loadSpecialView, loadShared, dropSearch],
+    [loadFilesFor, loadSpecialView, loadShared, dropSearch, recordAddress],
   )
 
+  // True when the last folder-tree load failed: a folder address cannot be
+  // checked, so it is not opened (review on !276).
+  const treeFailedRef = useRef(false)
   const loadFolderTree = useCallback(async () => {
     const pubkey = authPort.pubkey
     if (!authPort.isConnected || !pubkey) return
@@ -449,10 +464,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const tree = (await fetchDrive(pubkey)).folders
       if (authPort.pubkey !== pubkey) return // switched account while this loaded
       treeRef.current = tree
+      treeFailedRef.current = false
       setFolderTreeData(tree)
       await restoreFolderKeys(tree)
       setUnverifiedFolders(snapshotUnverified())
     } catch (err) {
+      treeFailedRef.current = true
       console.error('loadFolderTree: Failed -', (err as Error).message)
     }
   }, [])
@@ -485,9 +502,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
         folderIdRef.current = folderId
         setCurrentFolderId(folderId)
       }
+      recordAddress('my-files', folderIdRef.current || null)
       await loadFilesFor(folderIdRef.current)
     },
-    [loadFilesFor, dropSearch],
+    [loadFilesFor, dropSearch, recordAddress],
   )
 
   const navigateToRoot = useCallback(() => navigateToFolder('', 'My Stash'), [navigateToFolder])
@@ -500,9 +518,36 @@ export function StashProvider({ children }: { children: ReactNode }) {
       folderIdRef.current = folderId
       setCurrentFolderId(folderId)
       setFolderPath(folderId === '' ? [] : getPathToFolder(folderId))
+      recordAddress('my-files', folderId || null)
       await loadFilesFor(folderId)
     },
-    [getPathToFolder, loadFilesFor, dropSearch],
+    [getPathToFolder, loadFilesFor, dropSearch, recordAddress],
+  )
+
+  /**
+   * Show the section or folder an address names, without pushing it again.
+   * A folder address opens only a folder in THIS account's loaded tree: a
+   * stale or foreign id (after sign-out, an account switch or a deletion)
+   * opens My Files and replaces the address, so nobody lands in, or uploads
+   * into, a folder that is not theirs (review on !276).
+   */
+  const openAddress = useCallback(
+    async (pathname: string) => {
+      const { view: v, folderId } = parsePath(pathname)
+      if (v !== 'my-files') return setView(v)
+      if (folderId) {
+        if (treeFailedRef.current) {
+          setError('Could not load your folders: the relay did not answer. Check your connection and try again.')
+          return
+        }
+        if (!treeRef.current.some((f) => f.id === folderId)) {
+          window.history.replaceState(null, '', '/files')
+          return navigateToFolderAbsolute('')
+        }
+      }
+      return navigateToFolderAbsolute(folderId ?? '')
+    },
+    [navigateToFolderAbsolute, setView],
   )
 
   const toggleStar = useCallback((sha256: string) => {
@@ -1103,6 +1148,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
   // and drop the previous account's, and its Shared listing, on a switch or sign-out.
   const { authState } = useNostrAuth()
   const account = authState?.isConnected ? (authState.pubkey ?? null) : null
+  const previousAccountRef = useRef<string | null>(null)
   useEffect(() => {
     notificationOwnerRef.current = account
     const list = loadNotifications(account)
@@ -1114,6 +1160,20 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setFolders([])
     setSpecialFiles([])
     dropSearch()
+    // A switch or sign-out (not the first sign-in) goes back to My Files: the
+    // previous account's section or folder address must not carry over.
+    const previous = previousAccountRef.current
+    previousAccountRef.current = account
+    if (previous !== null && previous !== account) {
+      viewRef.current = 'my-files'
+      setViewState('my-files')
+      folderIdRef.current = ''
+      setCurrentFolderId('')
+      setFolderPath([])
+      if (window.location.pathname !== '/' && window.location.pathname !== '/files') {
+        window.history.replaceState(null, '', '/files')
+      }
+    }
   }, [account, dropSearch])
 
   const checkForNewShares = useCallback(async () => {
@@ -1286,6 +1346,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       syncSearchIndex,
       clearSearch,
       reloadCurrentView,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1356,6 +1417,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       syncSearchIndex,
       clearSearch,
       reloadCurrentView,
+      openAddress,
       sharedItems,
       acceptShare,
       createFolder,
