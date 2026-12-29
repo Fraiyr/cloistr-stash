@@ -3070,3 +3070,15 @@ body {
   color: inherit;
   border-color: transparent;
 }
+
+/* Uploads panel: Cancel for a file that has not started sending (spec R17). */
+.upload-progress-cancel {
+  margin-left: 0.5rem;
+  background: none;
+  border: 1px solid var(--cloistr-border);
+  border-radius: 4px;
+  padding: 0 0.4rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+  color: var(--cloistr-text);
+}
