@@ -41,11 +41,20 @@ describe('UI read paths go through the shared reader', () => {
   // FileInfoModal / PreviewModal / KeyboardShortcuts / App's collab download
   // run inside React effects and handlers; pin that each delegates to
   // readFileBytes and chooses no key itself (the cause of the 2026-10-07 bug).
-  const files = ['components/FileInfoModal.tsx', 'components/PreviewModal.tsx', 'components/KeyboardShortcuts.tsx', 'App.tsx']
+  // File Info, the d shortcut and the file menu share components/downloadFile.ts.
+  const files = ['components/downloadFile.ts', 'components/PreviewModal.tsx', 'App.tsx']
   for (const f of files) {
     it(`${f} reads through readFileBytes`, () => {
       const src = readFileSync(join(appSrc, f), 'utf8')
       expect(src).toMatch(/readFileBytes\(/)
+      expect(src).not.toMatch(/deriveFileKey|deriveRootFileKey|decryptFile\(/)
+    })
+  }
+  for (const f of ['components/FileInfoModal.tsx', 'components/KeyboardShortcuts.tsx']) {
+    it(`${f} downloads through the shared downloadFile and chooses no key`, () => {
+      const src = readFileSync(join(appSrc, f), 'utf8')
+      expect(src).toMatch(/downloadFile\(/)
+      expect(src).toContain("from './downloadFile'")
       expect(src).not.toMatch(/deriveFileKey|deriveRootFileKey|decryptFile\(/)
     })
   }

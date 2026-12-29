@@ -18,31 +18,16 @@
 // The download action fetches and decrypts (when needed) the blob and triggers
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
+import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useEffect, useState } from 'react'
 import type { StashFile } from '../state/types'
 import { formatFileSize } from './format'
-import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { publicUrlForFile, checkPublished, type PublicState } from '@cloistr/stash-core/publish'
 import { logActivity } from '@cloistr/stash-core/activity'
 
 // ─── download helper ─────────────────────────────────────────────────────────
 
-async function triggerDownload(file: StashFile): Promise<void> {
-  const data = await readFileBytes(file)
-
-  const mimeType = (file.mime_type as string | undefined) ?? 'application/octet-stream'
-  const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType })
-  const blobUrl = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = blobUrl
-  anchor.download = file.name ?? file.sha256
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000)
-  logActivity('download', { name: file.name ?? 'file' })
-}
 
 // ─── component ───────────────────────────────────────────────────────────────
 
@@ -73,7 +58,7 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
     if (!file || downloading) return
     setDownloading(true)
     try {
-      await triggerDownload(file)
+      await downloadFile(file)
     } catch (err) {
       console.error('Download failed:', err)
     } finally {
