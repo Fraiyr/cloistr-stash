@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { Header, Footer, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
+import { Header, Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
 import { AppShell, AppShellToggle } from '@cloistr/ui/components'
 import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
@@ -124,7 +124,22 @@ export default function App() {
       setConnectFailed(true)
     }
   }, [isConnecting, isConnected])
-  const screen = signInScreen({ isConnected, isConnecting, connectFailed, signerUnreachable, hasSharedSession })
+  const [retrying, setRetrying] = useState(false)
+  const [recoveryDismissed, setRecoveryDismissed] = useState(false)
+  // A new connect attempt brings recovery back if it fails again.
+  useEffect(() => {
+    if (isConnecting) setRecoveryDismissed(false)
+  }, [isConnecting])
+  // The shared sign-in dialog lives here, outside the screen switch: inside the
+  // signed-out page it unmounted the moment connecting began, mid sign-in,
+  // before a first-time user could give consent (review on !270).
+  const [signInOpen, setSignInOpen] = useState(false)
+  useEffect(() => {
+    if (isConnected) setSignInOpen(false)
+  }, [isConnected])
+  const screen = signInScreen({
+    isConnected, isConnecting, connectFailed, signerUnreachable, hasSharedSession, retrying, recoveryDismissed,
+  })
   // A failed connect with no session returns to the sign-in screen; say why.
   const toast = useToast()
   const lastToldError = useRef<unknown>(null)
@@ -412,17 +427,23 @@ export default function App() {
             error={authState?.error ?? { code: 'CONNECTION_FAILED' }}
             retrying={isConnecting}
             onRetry={() => {
-              setConnectFailed(false)
-              void retrySignerConnect().then((ok) => {
-                if (!ok) setConnectFailed(true)
-              })
+              setRetrying(true)
+              void retrySignerConnect()
+                .then((ok) => {
+                  if (ok) setConnectFailed(false)
+                })
+                .finally(() => setRetrying(false))
             }}
-            onGoBack={() => setConnectFailed(false)}
+            onGoBack={() => {
+              setConnectFailed(false)
+              setRecoveryDismissed(true)
+            }}
           />
         ) : (
-          <NIP46Dialog />
+          <NIP46Dialog onSignIn={() => setSignInOpen(true)} />
         )}
       </main>
+      <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />
       <Footer />
     </div>
   )

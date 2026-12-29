@@ -17,9 +17,16 @@ export function signInScreen(s: {
   connectFailed: boolean
   signerUnreachable: boolean
   hasSharedSession: boolean
+  /** Try again pressed; the shared connect has not reported back yet. */
+  retrying?: boolean
+  /** Go back pressed on the recovery screen; cleared by the next connect. */
+  recoveryDismissed?: boolean
 }): SignInScreen {
   if (s.isConnected) return 'app'
-  if (s.isConnecting) return 'connecting'
+  // A retry shows "connecting" from the click, not the signed-out page in the
+  // gap before the shared provider sets isConnecting (review on !270).
+  if (s.isConnecting || s.retrying) return 'connecting'
+  if (s.recoveryDismissed) return 'signin'
   if (s.signerUnreachable) return 'recovery'
   if (s.connectFailed && s.hasSharedSession) return 'recovery'
   return 'signin'

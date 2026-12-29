@@ -18,6 +18,12 @@ describe('signInScreen', () => {
   it('the shared provider saying the signer is unreachable offers recovery', () => {
     expect(signInScreen({ ...base, signerUnreachable: true })).toBe('recovery')
   })
+  it('Try again shows connecting from the click, before the provider reports isConnecting', () => {
+    expect(signInScreen({ ...base, connectFailed: true, hasSharedSession: true, retrying: true })).toBe('connecting')
+  })
+  it('Go back leaves recovery even while the signer stays unreachable', () => {
+    expect(signInScreen({ ...base, signerUnreachable: true, recoveryDismissed: true })).toBe('signin')
+  })
   it('connected wins, then connecting', () => {
     expect(signInScreen({ ...base, isConnected: true, connectFailed: true })).toBe('app')
     expect(signInScreen({ ...base, isConnecting: true, signerUnreachable: true })).toBe('connecting')
@@ -29,11 +35,22 @@ describe('App wiring', () => {
   it('chooses the screen with signInScreen', () => {
     expect(app).toContain('signInScreen({')
   })
-  it('Try again re-runs the shared signer connect instead of reloading the page', () => {
+  it('Try again re-runs the shared signer connect, marks retrying first, and never reloads', () => {
     const i = app.indexOf('<SignerRecovery')
     const block = app.slice(i, app.indexOf('/>', i))
     expect(block).toContain('retrySignerConnect')
     expect(block).not.toContain('window.location.reload')
+    expect(block.indexOf('setRetrying(true)')).toBeGreaterThan(-1)
+    expect(block.indexOf('setRetrying(true)')).toBeLessThan(block.indexOf('retrySignerConnect'))
+  })
+  it('Go back dismisses recovery', () => {
+    const i = app.indexOf('<SignerRecovery')
+    expect(app.slice(i, app.indexOf('/>', i))).toContain('setRecoveryDismissed(true)')
+  })
+  it('the shared LoginModal is mounted outside the screen switch, so connecting cannot unmount it', () => {
+    const modal = app.indexOf('<LoginModal isOpen={signInOpen')
+    expect(modal).toBeGreaterThan(app.indexOf('<NIP46Dialog'))
+    expect(app.slice(app.indexOf('<NIP46Dialog'), modal)).toMatch(/\)\}\s*<\/main>/)
   })
 })
 
@@ -43,8 +60,9 @@ describe('signed out, the landing page uses the shared Sign In', () => {
     expect(dialog).not.toMatch(/>\s*Connect with Extension\s*</)
     expect(dialog).not.toMatch(/>\s*Connect with Remote Signer\s*<\/button>/)
   })
-  it('its Sign In opens the shared LoginModal', () => {
-    expect(dialog).toMatch(/<LoginModal isOpen=\{signInOpen\}/)
+  it('its Sign In asks the app to open the shared LoginModal', () => {
     expect(dialog).toContain('id="sign-in"')
+    expect(dialog).toContain('onClick={onSignIn}')
+    expect(dialog).not.toContain('<LoginModal')
   })
 })

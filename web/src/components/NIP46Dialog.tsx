@@ -36,7 +36,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { LoginModal, useToast } from '@cloistr/ui/components'
+import { useToast } from '@cloistr/ui/components'
 import { SIGNER_URL } from '@cloistr/stash-core/serviceConfig'
 
 // Display label only. A malformed configured value must not throw at module
@@ -55,8 +55,8 @@ type NIP46Status =
   | { kind: 'success' }
   | { kind: 'error'; message: string }
 
-export function NIP46Dialog() {
-  const [signInOpen, setSignInOpen] = useState(false)
+/** The signed-out landing page. Its Sign In opens the shared LoginModal, which App mounts. */
+export function NIP46Dialog({ onSignIn }: { onSignIn: () => void }) {
   const { connectNip07, connectNip46 } = useNostrAuth()
   const { error: toastError } = useToast()
 
@@ -194,11 +194,10 @@ export function NIP46Dialog() {
             id="sign-in"
             type="button"
             className="btn btn-primary btn-large"
-            onClick={() => setSignInOpen(true)}
+            onClick={onSignIn}
           >
             Sign In
           </button>
-          <LoginModal isOpen={signInOpen} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />
           <p className="auth-help">
             Need a Nostr identity?{' '}
             <a href={SIGNER_URL} target="_blank" rel="noopener noreferrer">
