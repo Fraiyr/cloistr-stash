@@ -18,6 +18,7 @@
 // The download action fetches and decrypts (when needed) the blob and triggers
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
+import { e2eBadgeTitle } from './metadataNotice'
 import { downloadFile } from './downloadFile'
 import { useEffect, useState } from 'react'
 import type { StashFile } from '../state/types'
@@ -37,9 +38,11 @@ export interface FileInfoModalProps {
   onShare: (file: StashFile) => void
   onVersions: (file: StashFile) => void
   onDelete: (file: StashFile) => void
+  /** Opens the key-chain explanation (moved here from the file menu, spec R44). */
+  onEncryptionInfo?: (file: StashFile) => void
 }
 
-export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete }: FileInfoModalProps) {
+export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo }: FileInfoModalProps) {
   const [downloading, setDownloading] = useState(false)
 
   const isOpen = !!file
@@ -112,12 +115,6 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
             <dd>{type}</dd>
             <dt>Created</dt>
             <dd>{created}</dd>
-            <dt>Encrypted</dt>
-            <dd>{isEncrypted ? 'Yes (E2E)' : 'No'}</dd>
-            <dt>Hash</dt>
-            <dd title={hash}>
-              <code>{hashShort}</code>
-            </dd>
             {publicUrl && (
               <>
                 <dt>Public link</dt>
@@ -156,6 +153,23 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
               </>
             )}
           </dl>
+          {/* Technical details, out of the way unless wanted (spec R44). */}
+          <details className="file-info-details">
+            <summary>Details</summary>
+            <dl className="file-info">
+              <dt>Encrypted</dt>
+              <dd>{isEncrypted && file ? e2eBadgeTitle(file) : 'No'}</dd>
+              <dt>Hash</dt>
+              <dd title={hash}>
+                <code>{hashShort}</code>
+              </dd>
+            </dl>
+            {onEncryptionInfo && file && (
+              <button type="button" className="selection-btn" onClick={() => onEncryptionInfo(file)}>
+                Encryption info…
+              </button>
+            )}
+          </details>
         </div>
 
         <div className="modal-footer file-info-actions">
