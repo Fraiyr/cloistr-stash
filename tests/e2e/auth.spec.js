@@ -13,10 +13,10 @@ test.describe('Authentication - Landing Page', () => {
     await expect(page.locator('.landing-tagline')).toHaveText('Nostr-native file storage. Own your data.');
 
     // Check connect buttons are visible
-    await expect(page.locator('#connect-nip07')).toBeVisible();
-    await expect(page.locator('#connect-nip07')).toHaveText('Connect with Extension');
-    await expect(page.locator('#connect-nip46')).toBeVisible();
-    await expect(page.locator('#connect-nip46')).toHaveText('Connect with Remote Signer');
+    await expect(page.locator('#sign-in')).toBeVisible();
+    await expect(page.locator('#sign-in')).toHaveText('Connect with Extension');
+    await expect(page.locator('#sign-in')).toBeVisible();
+    await expect(page.locator('#sign-in')).toHaveText('Connect with Remote Signer');
 
     // Check feature cards are displayed
     const features = page.locator('.feature');
@@ -36,7 +36,7 @@ test.describe('Authentication - Landing Page', () => {
     // Since we can't test real extension auth in Playwright, we test that the button is clickable
     // and that it doesn't crash the app. The actual behavior depends on extension availability.
 
-    const connectButton = page.locator('#connect-nip07');
+    const connectButton = page.locator('#sign-in');
     await expect(connectButton).toBeEnabled();
 
     // Click the button - this might show an error toast if no extension is available
@@ -61,7 +61,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('should open modal when clicking "Connect with Remote Signer"', async ({ page }) => {
-    const connectButton = page.locator('#connect-nip46');
+    const connectButton = page.locator('#sign-in');
     await connectButton.click();
 
     // Modal should be visible and not have the 'hidden' class
@@ -70,7 +70,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('modal should have bunker URL input field', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Wait for modal to be visible
     await expect(page.locator('#nip46-modal')).toBeVisible();
@@ -87,7 +87,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('should show error toast for invalid bunker URL', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter invalid URL
     await page.locator('#bunker-url').fill('invalid-url');
@@ -102,7 +102,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('should show error toast for malformed bunker URL', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter malformed bunker URL (missing parts)
     await page.locator('#bunker-url').fill('bunker://');
@@ -113,7 +113,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('should show error toast for bunker URL with invalid pubkey', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter bunker URL with invalid hex pubkey
     await page.locator('#bunker-url').fill('bunker://invalid-pubkey@relay.example.com');
@@ -124,7 +124,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('modal can be closed via Cancel button', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Modal should be visible
     await expect(page.locator('#nip46-modal')).toBeVisible();
@@ -137,7 +137,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('modal can be closed via X button', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Modal should be visible
     await expect(page.locator('#nip46-modal')).toBeVisible();
@@ -150,7 +150,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('modal can be closed by clicking outside', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Modal should be visible
     await expect(page.locator('#nip46-modal')).toBeVisible();
@@ -163,7 +163,7 @@ test.describe('Authentication - Landing Page', () => {
   });
 
   test('modal fields should preserve content when reopened', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter some text
     const testUrl = 'bunker://test@relay.example.com';
@@ -173,7 +173,7 @@ test.describe('Authentication - Landing Page', () => {
     await page.locator('#nip46-cancel').click();
 
     // Reopen modal
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Field should still contain the value (many apps preserve form state)
     const currentValue = await page.locator('#bunker-url').inputValue();
@@ -260,7 +260,7 @@ test.describe('Authentication - Modal Behavior', () => {
   test('should handle rapid modal open/close', async ({ page }) => {
     // Rapidly open and close modal multiple times
     for (let i = 0; i < 3; i++) {
-      await page.locator('#connect-nip46').click();
+      await page.locator('#sign-in').click();
       await expect(page.locator('#nip46-modal')).toBeVisible();
       await page.locator('#nip46-cancel').click();
       await expect(page.locator('#nip46-modal')).toHaveClass(/hidden/);
@@ -268,7 +268,7 @@ test.describe('Authentication - Modal Behavior', () => {
   });
 
   test('should focus bunker URL input when modal opens', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Wait for modal to be visible
     await expect(page.locator('#nip46-modal')).toBeVisible();
@@ -280,7 +280,7 @@ test.describe('Authentication - Modal Behavior', () => {
   });
 
   test('should disable connect button when bunker URL is empty', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // With empty input, connect button behavior may vary
     // Just verify the button exists and is clickable
@@ -290,7 +290,7 @@ test.describe('Authentication - Modal Behavior', () => {
   });
 
   test('should show loading state during connection attempt', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter a valid-looking bunker URL (use a more realistic format)
     await page.locator('#bunker-url').fill('bunker://64charlongpubkeyhexstringhere1234567890abcdef1234567890abcdef@relay.example.com');
@@ -316,8 +316,8 @@ test.describe('Authentication - Keyboard Navigation', () => {
     await page.keyboard.press('Tab');
 
     // Should be able to focus on connect buttons
-    const connectNip07 = page.locator('#connect-nip07');
-    const connectNip46 = page.locator('#connect-nip46');
+    const connectNip07 = page.locator('#sign-in');
+    const connectNip46 = page.locator('#sign-in');
 
     // These elements should be in the tab order
     await connectNip07.focus();
@@ -328,7 +328,7 @@ test.describe('Authentication - Keyboard Navigation', () => {
   });
 
   test('should support Escape key to close modal', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
     await expect(page.locator('#nip46-modal')).toBeVisible();
 
     // Press Escape to close modal
@@ -337,7 +337,7 @@ test.describe('Authentication - Keyboard Navigation', () => {
   });
 
   test('should support Enter key to submit in modal', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Enter a bunker URL and press Enter
     await page.locator('#bunker-url').fill('bunker://invalid@test.com');
@@ -348,7 +348,7 @@ test.describe('Authentication - Keyboard Navigation', () => {
   });
 
   test('should trap focus within modal when open', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Tab through modal elements
     await page.keyboard.press('Tab');
@@ -369,8 +369,8 @@ test.describe('Authentication - Accessibility', () => {
 
   test('should have proper ARIA attributes on landing page', async ({ page }) => {
     // Check that interactive elements are proper buttons
-    const connectNip07 = page.locator('#connect-nip07');
-    const connectNip46 = page.locator('#connect-nip46');
+    const connectNip07 = page.locator('#sign-in');
+    const connectNip46 = page.locator('#sign-in');
 
     // HTML button elements don't need explicit type="button" attribute
     await expect(connectNip07).toHaveRole('button');
@@ -382,7 +382,7 @@ test.describe('Authentication - Accessibility', () => {
   });
 
   test('modal should have proper ARIA attributes', async ({ page }) => {
-    await page.locator('#connect-nip46').click();
+    await page.locator('#sign-in').click();
 
     // Check modal accessibility
     const modal = page.locator('#nip46-modal');

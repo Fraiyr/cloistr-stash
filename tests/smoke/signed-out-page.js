@@ -14,10 +14,11 @@ async function main() {
   try {
     const page = await browser.newPage()
     await page.goto(url, { timeout })
-    for (const text of ['Cloistr Stash', 'Connect with Remote Signer']) {
-      await page.locator('#root').getByText(text).first().waitFor({ state: 'visible', timeout })
-      console.log(`[signed-out-page] visible: ${text}`)
-    }
+    await page.locator('#root').getByText('Cloistr Stash').first().waitFor({ state: 'visible', timeout })
+    console.log('[signed-out-page] visible: Cloistr Stash')
+    // The landing page's own Sign In (the shared Cloistr sign-in, card #612).
+    await page.locator('#root #sign-in').waitFor({ state: 'visible', timeout })
+    console.log('[signed-out-page] visible: Sign In')
     // @cloistr/ui's banner for a page missing part of its /config.js.
     const banner = page.locator('#cloistr-config-error')
     if (await banner.count()) throw new Error(await banner.innerText())
