@@ -1,7 +1,7 @@
 Status: REQUIREMENTS SIGNED
 Owner: cloistr-stash
 Tier: none
-Signed-requirements: cloistr-orchestrator 2026-12-29 04ab05e967c334585c50fba7d9c01c337c8a1eeeea99508f849c5b9c74c22ce6
+Signed-requirements: cloistr-orchestrator 2026-12-29 7c99d5db509e237dc7fb22518c63fa13703e2c492cba2014267d8fa60d97d99a
 Signed-design:
 
 # Stash: requirements (package and app)
