@@ -39,7 +39,8 @@ Done means live and re-checked on stash.cloistr.xyz.
 - [ ] B5 Download in the file menu (R20). Blocked: needs the requirements signature.
 - [ ] B6 Duplicate-content upload under a new name is added or plainly explained (R43). Blocked: needs the requirements signature.
 - [ ] B7 Retry button on a failed load; prove the could-not-reach state live (R12). Blocked: needs the requirements signature.
-- [ ] B8 Find the console 404 seen on the owner walk (R41).
+- [x] B8 Find the console 404 seen on the owner walk (R41).
+  Evidence: 2026-12-29 signed-in probe on stash.cloistr.xyz (owner account): sign-in and the My Files, Shared, Starred, Recent and Trash views made no failed request and logged no console error. The walk's one 404 comes from File Info's "is this file published?" check (stash-core publish.ts checkPublished: HEAD on the public URL, where 404 means not published, by design). Browsers log every 404 to the console; the app handles it. No fix needed.
 - [ ] B9 Upload percentage and Cancel (R17). Blocked: needs the requirements signature.
 - [ ] B10 Remember list or grid view (R11). Blocked: needs the requirements signature.
 - [ ] B11 Live-check the NOT CHECKED lines: account switch, folder drop, Edit, Manage Shares/revoke, Versions, Key Backup, restore from Trash, unsupported preview.
