@@ -85,9 +85,11 @@ New behaviour (needs the signature):
 - Remember list or grid (R11): stored next to the sort preferences in
   localStorage.
 - Duplicate upload (R43): an upload whose content matches an existing file
-  under another name is added under the new name (a new metadata event over
-  the same blob), not refused; a same-name same-content upload stays skipped
-  with a toast saying so.
+  under another name is uploaded as a new file with its own key (as Copy to…
+  does), not refused; a same-name same-content upload stays skipped and the
+  uploads panel says "Skipped: "<name>" is already in this folder". Reusing
+  the existing blob was rejected: both entries would share one file key, so
+  revoking one share would not revoke the other.
 - Upload percentage and Cancel (R17): show `item.progress`; Cancel aborts
   the fetch and marks the item cancelled.
 
