@@ -151,7 +151,13 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
         }
 
         const encryptedFile = new Blob([encryptedData as BlobPart], { type: 'application/octet-stream' })
-        const result = await API.uploadFile(encryptedFile, authHeader, 'e2e')
+        // Sending is the long part for a large file: report it as 50-95%.
+        const result = await API.uploadFile(encryptedFile, authHeader, 'e2e', {
+          onProgress: (f) => {
+            item.progress = 50 + Math.round(f * 45)
+            emit(item)
+          },
+        })
         const sha256 = (result.sha256 as string) || encryptedHash
 
         if (authPort.isConnected && sealed) {
