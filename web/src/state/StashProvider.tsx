@@ -27,6 +27,7 @@ import {
   createFolder as opCreateFolder,
   deleteFolders,
   FolderContentsUnknownError,
+  FolderNotListedError,
   fileIdOf,
   moveFile as opMoveFile,
   BlobDeleteError,
@@ -190,7 +191,8 @@ export const StashContext = createContext<StashContextValue | null>(null)
 
 /** An edit that could not load the current record changed nothing; say so, so the user knows a retry is safe. */
 function editFailure(err: unknown, fallback: string): string {
-  return err instanceof EventUnavailableError || err instanceof FolderContentsUnknownError ? err.message : fallback
+  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError]
+  return plain.some((c) => err instanceof c) ? (err as Error).message : fallback
 }
 
 /**
@@ -675,6 +677,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     setError(null)
     try {
+      // Folders first: when one is refused, nothing at all has been deleted.
+      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''))
       const pool = [...files, ...specialFiles]
       for (const sha of shas) {
         const file = pool.find((f) => f.sha256 === sha)
@@ -683,7 +687,6 @@ export function StashProvider({ children }: { children: ReactNode }) {
           await delay(RELAY_THROTTLE_MS)
         }
       }
-      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''))
       clearSelection()
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
