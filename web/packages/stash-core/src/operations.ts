@@ -6,7 +6,7 @@ import { API } from './api'
 import { Events } from './events'
 import { Versioning } from './versioning'
 import { authPort, getSigner } from './authBridge'
-import { editOwnEvent, setTag } from './editEvent'
+import { editOwnEvent, setTag, type EventDraft } from './editEvent'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
@@ -64,17 +64,20 @@ async function editFileEvent(file: StashFile, edit: FileEdit): Promise<void> {
   await editOwnEvent(30078, fileId, (draft) => {
     if (edit.name !== undefined) draft.content.name = edit.name
     if (edit.folderId !== undefined) setTag(draft, 'folder', edit.folderId || null)
-    if (edit.deletedAt !== undefined) {
-      if (edit.deletedAt === null) delete draft.content.deleted_at
-      else draft.content.deleted_at = edit.deletedAt
-      setTag(draft, 'deleted_at', edit.deletedAt === null ? null : String(edit.deletedAt))
-    }
+    if (edit.deletedAt !== undefined) setDeletedAt(draft, edit.deletedAt)
     if (edit.userTags !== undefined) {
       draft.tags = draft.tags.filter((t) => t[0] !== 't')
       for (const t of normaliseTags(edit.userTags)) draft.tags.push(['t', t])
     }
     if (edit.ownerEnvelope !== undefined) setTag(draft, 'owner_key', edit.ownerEnvelope)
   })
+}
+
+/** Old shape: the trash date, in the content and as a tag. null clears it. */
+function setDeletedAt(draft: EventDraft, at: number | null): void {
+  if (at === null) delete draft.content.deleted_at
+  else draft.content.deleted_at = at
+  setTag(draft, 'deleted_at', at === null ? null : String(at))
 }
 
 const normaliseTags = (tags: string[]) => tags.map((t) => t.trim().toLowerCase()).filter(Boolean)
@@ -84,21 +87,62 @@ export async function softDeleteFile(file: StashFile): Promise<void> {
   await editFileEvent(file, { deletedAt: Math.floor(Date.now() / 1000) })
 }
 
-/** Delete folders with a single batched kind:5 deletion event. */
-// A sealed folder goes with its whole subtree (driveWrite.deleteFolder).
-export async function deleteFolders(folderIds: string[]): Promise<void> {
+/** Part of the drive could not be read, so a folder's full contents are not known. */
+export class FolderContentsUnknownError extends Error {
+  constructor() {
+    super('Some of your files could not be read just now, and they may be in this folder. Nothing was deleted; try again.')
+    this.name = 'FolderContentsUnknownError'
+  }
+}
+
+/** `roots` and every folder below them. */
+function withSubfolders(roots: string[], folders: StashFolder[]): Set<string> {
+  const ids = new Set(roots)
+  for (let size = -1; size !== ids.size; ) {
+    size = ids.size
+    for (const f of folders) if (f.parent_id && ids.has(f.parent_id)) ids.add(f.id)
+  }
+  return ids
+}
+
+/**
+ * Delete folders. Every file under them, at any depth, first goes to Trash at
+ * the root, so it can be restored and never points at a folder that is gone
+ * (spec R25). A file that cannot be moved stops the delete with the folders
+ * still there. `drive` is the current listing: read it just before.
+ */
+export async function deleteFolders(
+  folderIds: string[],
+  drive: { folders: StashFolder[]; files: StashFile[]; unreadable: readonly unknown[] },
+): Promise<void> {
+  if (folderIds.length === 0) return
   const fence = Keys.accountFence() ?? undefined
-  const sealed = folderIds.filter((id) => sealedFolder(id))
+  const doomed = withSubfolders(folderIds, drive.folders)
+  // An unreadable sealed item names no folder, so it may be in one of these.
+  if (drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError()
+  const at = Math.floor(Date.now() / 1000)
+  for (const file of drive.files.filter((f) => doomed.has((f.folder_id as string) || ''))) {
+    Keys.assertAccount(fence)
+    // In Trash already: it only leaves the folder and keeps its own date.
+    await relocateFile(file, '', file.deleted_at || file.deletedAt ? undefined : at)
+    await delay(RELAY_THROTTLE_MS)
+  }
+  // A folder selected with one of its own subfolders goes once, with the parent.
+  const tops = folderIds.filter((id) => !folderIds.some((o) => o !== id && withSubfolders([o], drive.folders).has(id)))
+  const sealed = tops.filter((id) => sealedFolder(id))
   if (sealed.length) {
+    Keys.assertAccount(fence)
     const ctx = await writeContext()
     for (const id of sealed) {
-      await Sealed.deleteFolder(ctx, folderRef(id), sealedFolder(id)!.parent_id || null, subtreeOf(id))
+      // No files: they were just moved out, and naming them here would delete them.
+      const { folders } = subtreeOf(id)
+      await Sealed.deleteFolder(ctx, folderRef(id), sealedFolder(id)!.parent_id || null, { folders, files: [] })
     }
   }
-  folderIds = folderIds.filter((id) => !sealed.includes(id))
-  if (folderIds.length === 0) return
+  const plain = [...withSubfolders(tops, drive.folders)].filter((id) => !sealedFolder(id))
+  if (plain.length === 0) return
   Keys.assertAccount(fence)
-  const event = await Events.createBatchDeleteEvent([], folderIds)
+  const event = await Events.createBatchDeleteEvent([], plain)
   Keys.assertAccount(fence)
   await authPort.publishEvent(event)
 }
@@ -117,7 +161,12 @@ export async function renameFile(file: StashFile, newName: string): Promise<void
  * from then on, wherever the file lives.
  */
 export async function moveFile(file: StashFile, targetFolderId: string): Promise<void> {
-  if (file.sealed === true) return editFileEvent(file, { folderId: targetFolderId || null })
+  await relocateFile(file, targetFolderId)
+}
+
+/** Move a file and, in the same event, trash (a time) or restore (null) it; undefined leaves that alone. */
+async function relocateFile(file: StashFile, targetFolderId: string, deletedAt?: number | null): Promise<void> {
+  if (file.sealed === true) return editFileEvent(file, { folderId: targetFolderId || null, deletedAt })
   const fileId = fileIdOf(file)
   if (!fileId) throw new Error('Cannot move: file has no ID')
   const fence = Keys.accountFence() ?? undefined
@@ -134,15 +183,18 @@ export async function moveFile(file: StashFile, targetFolderId: string): Promise
       }
     }
     setTag(draft, 'folder', targetFolderId || null)
+    if (deletedAt !== undefined) setDeletedAt(draft, deletedAt)
   }, fence)
 }
 
 /**
  * Restore a file from trash: re-publish its current event WITHOUT deletedAt,
- * so the file reappears in My Files.
+ * so the file reappears in My Files. When its folder no longer exists
+ * (`folderGone`) it comes back at the root, where it can be seen.
  */
-export async function restoreFile(file: StashFile): Promise<void> {
-  await editFileEvent(file, { deletedAt: null })
+export async function restoreFile(file: StashFile, folderGone = false): Promise<void> {
+  if (folderGone) await relocateFile(file, '', null)
+  else await editFileEvent(file, { deletedAt: null })
 }
 
 /** A permanent delete removed the record but not every blob it pointed at. */

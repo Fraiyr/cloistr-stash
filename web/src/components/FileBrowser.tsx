@@ -298,7 +298,7 @@ export function FileBrowser() {
         title={pendingDelete?.kind === 'folder' ? 'Delete folder' : 'Delete file'}
         message={
           pendingDelete?.kind === 'folder'
-            ? `Delete folder "${pendingDelete?.name}"?`
+            ? `Delete folder "${pendingDelete?.name}"? The files in it and in its subfolders move to Trash.`
             : `Move "${pendingDelete?.name}" to Trash?`
         }
         confirmText="Delete"

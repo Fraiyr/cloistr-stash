@@ -55,7 +55,7 @@ export function SelectionToolbar() {
           void deleteSelected()
         }}
         title="Delete selection"
-        message={`Delete ${description}: ${describeSelection(selectedNames)}? Files move to Trash; folders are removed.`}
+        message={`Delete ${description}: ${describeSelection(selectedNames)}? Files, including those inside folders, move to Trash.`}
         confirmText="Delete"
       />
     </div>

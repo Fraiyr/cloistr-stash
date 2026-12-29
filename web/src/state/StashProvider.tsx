@@ -26,6 +26,7 @@ import {
   delay,
   createFolder as opCreateFolder,
   deleteFolders,
+  FolderContentsUnknownError,
   fileIdOf,
   moveFile as opMoveFile,
   BlobDeleteError,
@@ -189,7 +190,7 @@ export const StashContext = createContext<StashContextValue | null>(null)
 
 /** An edit that could not load the current record changed nothing; say so, so the user knows a retry is safe. */
 function editFailure(err: unknown, fallback: string): string {
-  return err instanceof EventUnavailableError ? err.message : fallback
+  return err instanceof EventUnavailableError || err instanceof FolderContentsUnknownError ? err.message : fallback
 }
 
 /**
@@ -406,6 +407,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
           .slice(0, 50)
       }
       if (authPort.pubkey !== pubkey) return // switched account while this loaded
+      if (viewRef.current !== which) return // the user left this view while it loaded
       setSpecialFiles(result)
     } catch (err) {
       console.error(`load ${which}: Failed -`, err)
@@ -650,11 +652,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setLoading(true)
       setError(null)
       try {
-        await deleteFolders([folderId])
+        await deleteFolders([folderId], await fetchDrive(authPort.pubkey ?? ''))
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('deleteFolder failed', err)
-        failAction('Failed to delete folder')
+        failAction(editFailure(err, 'Could not finish deleting the folder. Any of its files already moved are in Trash.'))
+        await reloadCurrentView()
       } finally {
         setLoading(false)
       }
@@ -680,12 +683,13 @@ export function StashProvider({ children }: { children: ReactNode }) {
           await delay(RELAY_THROTTLE_MS)
         }
       }
-      await deleteFolders(folderIds)
+      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''))
       clearSelection()
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
-      failAction(editFailure(err, 'Failed to delete selection'))
+      failAction(editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.'))
+      await reloadCurrentView()
     } finally {
       setLoading(false)
     }
@@ -727,8 +731,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setLoading(true)
       setError(null)
       try {
-        await opRestoreFile(file)
-        await loadSpecialView('trash')
+        const inFolder = (file.folder_id as string | undefined) || ''
+        const folderGone = !!inFolder && !(await fetchDrive(authPort.pubkey ?? '')).folders.some((f) => f.id === inFolder)
+        await opRestoreFile(file, folderGone)
+        await reloadCurrentView()
       } catch (err) {
         console.error('restoreFile failed', err)
         failAction(editFailure(err, 'Failed to restore file'))
@@ -736,7 +742,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       }
     },
-    [loadSpecialView],
+    [reloadCurrentView],
   )
 
   const permanentDeleteFile = useCallback(
@@ -745,18 +751,18 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setError(null)
       try {
         await opPermanentDeleteFile(file)
-        await loadSpecialView('trash')
+        await reloadCurrentView()
       } catch (err) {
         console.error('permanentDeleteFile failed', err)
         if (err instanceof BlobDeleteError) {
           failAction(BLOB_LEFT)
-          await loadSpecialView('trash')
+          await reloadCurrentView()
         } else failAction('Failed to permanently delete file')
       } finally {
         setLoading(false)
       }
     },
-    [loadSpecialView],
+    [reloadCurrentView],
   )
 
   // Permanently delete every file in the trash with one batch kind:5 event.
@@ -768,17 +774,17 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setError(null)
     try {
       await opPermanentDeleteFiles(trashFiles)
-      await loadSpecialView('trash')
+      await reloadCurrentView()
     } catch (err) {
       console.error('emptyTrash failed', err)
       if (err instanceof BlobDeleteError) {
         failAction(BLOB_LEFT)
-        await loadSpecialView('trash')
+        await reloadCurrentView()
       } else failAction('Failed to empty trash')
     } finally {
       setLoading(false)
     }
-  }, [specialFiles, loadSpecialView])
+  }, [specialFiles, reloadCurrentView])
 
   const renameFile = useCallback(
     async (file: StashFile, newName: string) => {
