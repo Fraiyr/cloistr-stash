@@ -114,7 +114,11 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   let sealed = false
   try {
     sealed = authPort.isConnected ? await writesSealed() : false
-    if (folderId && !sealed) await assertFolderHeld(folderId)
+    // Key first: an unverifiable key must be named as that, not as "not in your Stash".
+    if (folderId && !sealed) {
+      Keys.assertFolderKeyUsable(folderId)
+      await assertFolderHeld(folderId)
+    }
   } catch (err) {
     for (const item of items) {
       item.status = 'error'
