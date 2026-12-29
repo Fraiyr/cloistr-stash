@@ -28,6 +28,8 @@ export type UploadStatus =
   | 'success'
   | 'duplicate'
   | 'error'
+  /** Cancelled by the user before its encrypted bytes were sent. */
+  | 'cancelled'
 
 export interface UploadItem {
   id: string
@@ -46,6 +48,12 @@ export interface UploadOptions {
   /** Existing files in scope, for content-dedup (plaintext hash). */
   existing?: StashFile[]
   onItem?: (item: UploadItem) => void
+  /**
+   * True once the user has cancelled this item. Checked before a file starts
+   * and again just before its encrypted bytes are sent, so a cancel never
+   * leaves a stored blob without its file record (spec R17).
+   */
+  isCancelled?: (itemId: string) => boolean
 }
 
 const RELAY_UPLOAD_DELAY_MS = 500
@@ -68,7 +76,14 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   await Crypto.init()
 
   const items = fileList.map(makeItem)
-  const { folderId, existing = [], onItem } = opts
+  const { folderId, existing = [], onItem, isCancelled } = opts
+  const cancelled = (it: UploadItem) => {
+    if (!isCancelled?.(it.id)) return false
+    it.status = 'cancelled'
+    it.error = null
+    emit(it)
+    return true
+  }
   const emit = (it: UploadItem) => onItem?.({ ...it })
   // The account this queue is for: every signature, key store and publish
   // below refuses once it changes (an account switch mid-upload).
@@ -90,6 +105,7 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
     const item = items[i]
     if (i > 0) await new Promise((r) => setTimeout(r, RELAY_UPLOAD_DELAY_MS))
 
+    if (cancelled(item)) continue
     try {
       if (folderId && !sealed) Keys.assertFolderKeyUsable(folderId)
       const fileBuffer = await item.file.arrayBuffer()
@@ -122,6 +138,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
         item.status = 'hashing'
         emit(item)
         const encryptedHash = await Crypto.hash(encryptedData)
+
+        if (cancelled(item)) continue
 
         item.status = 'uploading'
         emit(item)

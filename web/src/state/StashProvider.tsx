@@ -124,6 +124,8 @@ export interface StashContextValue {
   uploadFiles: (files: File[]) => Promise<void>
   /** Clear the Uploads panel. */
   dismissUploads: () => void
+  /** Cancel an upload that has not started sending (spec R17). */
+  cancelUpload: (id: string) => void
   searchResults: StashFile[] | null
   /** Plain-words reason the last search failed (null when it ran). */
   searchError: string | null
@@ -247,6 +249,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const [starredFiles, setStarredFiles] = useState<ReadonlySet<string>>(() => loadStarred())
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
   const dismissUploads = useCallback(() => setUploadItems([]), [])
+  // Upload ids the user cancelled; the upload loop checks it before each file
+  // starts and before its bytes are sent (spec R17).
+  const cancelledUploadsRef = useRef(new Set<string>())
+  const cancelUpload = useCallback((id: string) => {
+    cancelledUploadsRef.current.add(id)
+  }, [])
   const [searchResults, setSearchResults] = useState<StashFile[] | null>(null)
   // A failed action (rename, move, delete…) is told in a toast; the file list
   // stays on screen. Only a failed LOAD replaces the list with an error.
@@ -809,7 +817,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
           console.warn('uploadFiles: fresh listing failed, checking duplicates against the list on screen -', (err as Error).message)
         }
       }
-      const results = await libUploadFiles(list, { folderId: folderIdRef.current || null, existing, onItem: upsert })
+      const results = await libUploadFiles(list, {
+        folderId: folderIdRef.current || null,
+        existing,
+        onItem: upsert,
+        isCancelled: (id) => cancelledUploadsRef.current.has(id),
+      })
       recordFilesAccess(results.filter((r) => r.status === 'success' && r.sha256).map((r) => r.sha256!))
       for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       await Promise.all([reloadCurrentView(), loadFolderTree()])
@@ -1226,6 +1239,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFileTags,
       uploadItems,
       dismissUploads,
+      cancelUpload,
       uploadFiles: busyWhileRunning(uploadFiles),
       searchResults,
       searchError,
@@ -1293,6 +1307,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFileTags,
       uploadItems,
       dismissUploads,
+      cancelUpload,
       uploadFiles,
       searchResults,
       searchError,
