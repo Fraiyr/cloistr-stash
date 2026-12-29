@@ -50,6 +50,8 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     let cancelled = false
     setStatus('Loading...')
     setSession(null)
+    // The box is uncontrolled: the last file's text must not show for this one.
+    if (textareaRef.current) textareaRef.current.value = ''
 
     void Collaboration.startSession(file, {
       onSync: () => {
@@ -65,7 +67,8 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
         setStatus('Ready')
       })
       .catch((err: Error) => {
-        if (!cancelled) setStatus(`Error: ${err?.message ?? 'Unknown'}`)
+        console.error('Editor: could not open the file', err)
+        if (!cancelled) setStatus('Could not open this file. Nothing was changed; close it and try again.')
       })
 
     return () => {
@@ -202,7 +205,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
               type="button"
               className="btn btn-small"
               onClick={handleSave}
-              disabled={!isOpen}
+              disabled={!session}
             >
               Save
             </button>
@@ -223,7 +226,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
             className="editor-textarea"
             placeholder="Loading..."
             onInput={handleTextareaInput}
-            disabled={!isOpen}
+            disabled={!session}
             aria-label="File content"
           />
         </div>
@@ -238,7 +241,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
             type="button"
             className="btn btn-primary"
             onClick={handleSaveClose}
-            disabled={!isOpen}
+            disabled={!session}
           >
             Save &amp; Close
           </button>
