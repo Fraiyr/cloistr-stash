@@ -92,7 +92,7 @@ describe('cancelling an upload', () => {
       onItem: (it) => seen.push(it.status),
     })
     expect(items[0].status).toBe('cancelled')
-    expect(seen).toEqual(['cancelled'])
+    expect(seen).toEqual(['pending', 'cancelled'])
     expect(uploaded).toHaveLength(0)
     expect(published.filter((e) => e.kind === 30078)).toHaveLength(0)
   })
@@ -107,6 +107,18 @@ describe('cancelling an upload', () => {
     expect(items[0].status).toBe('cancelled')
     expect(uploaded).toHaveLength(0)
     expect(published.filter((e) => e.kind === 30078)).toHaveLength(0)
+  })
+
+  // Live 2026-12-29: the panel showed only the file being sent, so the files
+  // waiting behind it could not be seen or cancelled.
+  it('every file is reported as waiting before the first one starts', async () => {
+    const seen: string[] = []
+    await uploadFiles([new File(['x'], 'x.txt'), new File(['y'], 'y.txt'), new File(['z'], 'z.txt')], {
+      folderId: null,
+      isCancelled: () => true,
+      onItem: (it) => seen.push(`${it.name}:${it.status}`),
+    })
+    expect(seen.slice(0, 3)).toEqual(['x.txt:pending', 'y.txt:pending', 'z.txt:pending'])
   })
 
   it('the other files in the queue still upload', async () => {
