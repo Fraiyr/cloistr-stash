@@ -168,13 +168,8 @@ export default function App() {
           downloadFileData: async (file) => {
             const f = file as FileRef
             if (!f.sha256 || !fileIdOf(f)) return null
-            try {
-              return await readFileBytes(f, { encrypted: true })
-            } catch (err) {
-              // A missing blob is "no content yet"; a wrong key still throws.
-              if ((err as Error).message.startsWith('Download failed')) return null
-              throw err
-            }
+            // Any failure throws: opened as empty, the file could be saved empty.
+            return readFileBytes(f, { encrypted: true })
           },
           createVersion: (file, data, opts) =>
             Versioning.createVersion(
