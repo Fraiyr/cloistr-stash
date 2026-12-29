@@ -111,6 +111,21 @@ interface DocPosting {
 /** Largest file whose contents syncIndex downloads to index (by plaintext size). */
 export const SYNC_MAX_CONTENT_BYTES = 2 * 1024 * 1024
 
+/** Words written per IndexedDB transaction. */
+const TERMS_PER_TRANSACTION = 500
+
+/**
+ * Whether a file's bytes read as text, judged on the first 64 KB: no NUL byte,
+ * and under one in ten characters undecodable (old Latin-1 text still passes).
+ */
+export function looksLikeText(bytes: Uint8Array): boolean {
+  const head = bytes.subarray(0, 64 * 1024)
+  if (head.includes(0)) return false
+  const text = new TextDecoder().decode(head)
+  const bad = text.split('\uFFFD').length - 1
+  return bad * 10 <= text.length
+}
+
 export const Search = {
   // ── Constants (BACKWARD-COMPAT: do not rename) ───────────────────────────
 
@@ -211,13 +226,11 @@ export const Search = {
     if (typeof content === 'string') {
       text = content
     } else if (content instanceof Uint8Array || content instanceof ArrayBuffer) {
-      const decoder = new TextDecoder()
-      try {
-        text = decoder.decode(content)
-      } catch {
-        console.log('Search: Cannot index non-text content')
-        return
-      }
+      // A binary file is indexed by name only. Decoding never fails, so its
+      // bytes used to become hundreds of thousands of junk words: a 12 MB file
+      // held its upload at "Publishing" for two minutes (card #614).
+      const bytes = content instanceof Uint8Array ? content : new Uint8Array(content)
+      if (looksLikeText(bytes)) text = new TextDecoder().decode(bytes)
     }
 
     // Prepend file metadata text (verbatim from legacy)
@@ -234,9 +247,7 @@ export const Search = {
 
     await this.storeDocumentMeta(fileId, file, terms.length)
 
-    for (const [term, freq] of termFreqs) {
-      await this.addTermDocument(term, fileId, freq)
-    }
+    await this.addTermDocuments(termFreqs, fileId)
 
     this.indexCache.set(fileId, {
       terms: Array.from(termFreqs.keys()),
@@ -324,64 +335,81 @@ export const Search = {
     })
   },
 
-  async addTermDocument(term: string, fileId: string, frequency: number): Promise<void> {
+  /** Add a file's words to the index, many per transaction (one each was slow). */
+  async addTermDocuments(freqs: ReadonlyMap<string, number>, fileId: string): Promise<void> {
     if (!this.db) await this.openDB()
     if (!this.indexKey) throw new Error('Search: index key not initialized')
 
     const pubkey = authPort.pubkey ?? ''
-    const termHash = await this.hashTerm(term)
-    const recordId = `${pubkey}:${termHash}`
     const indexKey = this.indexKey
     const db = this.db!
+    const all = [...freqs]
+    for (let i = 0; i < all.length; i += TERMS_PER_TRANSACTION) {
+      // Hash first: an await inside the transaction would close it.
+      const batch = await Promise.all(
+        all.slice(i, i + TERMS_PER_TRANSACTION).map(async ([term, frequency]) => ({
+          recordId: `${pubkey}:${await this.hashTerm(term)}`,
+          frequency,
+        })),
+      )
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(this.STORE_TERMS, 'readwrite')
+        const store = tx.objectStore(this.STORE_TERMS)
+        for (const { recordId, frequency } of batch) this.putPosting(store, recordId, pubkey, indexKey, fileId, frequency)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+        tx.onabort = () => reject(tx.error)
+      })
+    }
+  },
 
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(this.STORE_TERMS, 'readwrite')
-      const store = tx.objectStore(this.STORE_TERMS)
-      const getRequest = store.get(recordId)
+  putPosting(
+    store: IDBObjectStore,
+    recordId: string,
+    pubkey: string,
+    indexKey: Uint8Array,
+    fileId: string,
+    frequency: number,
+  ): void {
+    const getRequest = store.get(recordId)
+    getRequest.onsuccess = () => {
+      let documents: DocPosting[] = []
 
-      getRequest.onsuccess = () => {
-        let documents: DocPosting[] = []
-
-        if (getRequest.result) {
-          try {
-            const encrypted = Crypto.base64ToBytes(
-              (getRequest.result as TermRecord).encryptedDocs,
-            )
-            documents = Crypto.decryptJSON<DocPosting[]>(encrypted, indexKey)
-          } catch (decryptErr) {
-            // Index entry was created with a different key (e.g. different
-            // device/session).  Start fresh for this term.
-            console.warn(
-              'Search: Index entry decrypt failed, recreating:',
-              (decryptErr as Error).message,
-            )
-            documents = []
-          }
+      if (getRequest.result) {
+        try {
+          const encrypted = Crypto.base64ToBytes(
+            (getRequest.result as TermRecord).encryptedDocs,
+          )
+          documents = Crypto.decryptJSON<DocPosting[]>(encrypted, indexKey)
+        } catch (decryptErr) {
+          // Index entry was created with a different key (e.g. different
+          // device/session).  Start fresh for this term.
+          console.warn(
+            'Search: Index entry decrypt failed, recreating:',
+            (decryptErr as Error).message,
+          )
+          documents = []
         }
-
-        // Add or update document posting
-        const existingIdx = documents.findIndex((d) => d.fileId === fileId)
-        if (existingIdx >= 0) {
-          documents[existingIdx].freq = frequency
-        } else {
-          documents.push({ fileId, freq: frequency })
-        }
-
-        const encryptedDocs = Crypto.encryptJSON(documents, indexKey)
-
-        const record: TermRecord = {
-          termHash: recordId,
-          pubkey,
-          encryptedDocs: Crypto.bytesToBase64(encryptedDocs),
-        }
-
-        const putRequest = store.put(record)
-        putRequest.onsuccess = () => resolve()
-        putRequest.onerror = () => reject(putRequest.error)
       }
 
-      getRequest.onerror = () => reject(getRequest.error)
-    })
+      // Add or update document posting
+      const existingIdx = documents.findIndex((d) => d.fileId === fileId)
+      if (existingIdx >= 0) {
+        documents[existingIdx].freq = frequency
+      } else {
+        documents.push({ fileId, freq: frequency })
+      }
+
+      const encryptedDocs = Crypto.encryptJSON(documents, indexKey)
+
+      const record: TermRecord = {
+        termHash: recordId,
+        pubkey,
+        encryptedDocs: Crypto.bytesToBase64(encryptedDocs),
+      }
+
+      store.put(record)
+    }
   },
 
   // ── Search ───────────────────────────────────────────────────────────────
