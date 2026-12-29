@@ -123,7 +123,7 @@ export default function App() {
       setConnectFailed(true)
     }
   }, [isConnecting, isConnected])
-  const { loadFiles, loadFolderTree, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
+  const { loadFiles, loadFolderTree, syncSearchIndex, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
   // DESKTOP only: persisted preference for the sidebar rail width.
   // AppShell owns the mobile drawer; this controls the desktop aside only.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -201,6 +201,9 @@ export default function App() {
         if (cancelled) return
         // Together, so both share the one relay read for this account.
         await Promise.all([loadFolderTree(), loadFiles()])
+        // Then, in the background, index files this browser has not seen (uploaded
+        // on another device, or before this browser was used) so search finds them.
+        if (!cancelled) void syncSearchIndex()
       } else if (!isConnected) {
         Search.clearKey()
       }
@@ -208,7 +211,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree])
+  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex])
 
   // Menu sections built from live state so both the desktop menu bar and the
   // mobile drawer sections reflect the same callbacks and disabled states.
