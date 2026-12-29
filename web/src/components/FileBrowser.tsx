@@ -112,7 +112,6 @@ export function FileBrowser() {
   const [copyTarget, setCopyTarget] = useState<StashFile | null>(null)
   const [tagsTarget, setTagsTarget] = useState<StashFile | null>(null)
   const [shareTarget, setShareTarget] = useState<StashFile | null>(null)
-  const [shareFolderTarget, setShareFolderTarget] = useState<StashFolder | null>(null)
   const [manageSharesTarget, setManageSharesTarget] = useState<StashFile | null>(null)
   const [versionTarget, setVersionTarget] = useState<StashFile | null>(null)
   const [editorTarget, setEditorTarget] = useState<StashFile | null>(null)
@@ -240,7 +239,6 @@ export function FileBrowser() {
       <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
       <EditorModal file={editorTarget} onClose={() => setEditorTarget(null)} onSaved={() => void loadFiles()} />
       <ShareModal file={shareTarget} onClose={() => setShareTarget(null)} />
-      <ShareModal folder={shareFolderTarget} onClose={() => setShareFolderTarget(null)} />
       <ManageSharesModal
         file={manageSharesTarget}
         onClose={() => setManageSharesTarget(null)}
@@ -413,7 +411,6 @@ export function FileBrowser() {
   ): ContextMenuEntry[] => [
     { key: 'open', label: 'Open', onClick: onOpen },
     { key: 'rename', label: 'Rename', onClick: onRename },
-    { key: 'share', label: 'Share', onClick: () => setShareFolderTarget(folder) },
     // Customize was reachable only from the row's kebab menu, so right-clicking
     // a folder offered strictly less than clicking it. Every action a surface
     // exposes should be in that surface's context menu too.
@@ -686,7 +683,6 @@ export function FileBrowser() {
               onOpen={onOpen}
               onToggleSelect={() => toggleFolderSelection(folder.id)}
               onCustomize={() => setCustomizeFolder({ id: folder.id, name: folder.name })}
-              onShare={() => setShareFolderTarget(folder)}
               onRename={onRename}
               onDelete={onDelete}
               onContextMenu={(e) => openContextMenu(e, folderMenuItems(folder, onOpen, onRename, onDelete))}
@@ -721,7 +717,6 @@ export function FileBrowser() {
                 customization={getCustomization(folder.id)}
                 onOpen={onOpen}
                 onCustomize={() => setCustomizeFolder({ id: folder.id, name: folder.name })}
-                onShare={() => setShareFolderTarget(folder)}
                 onDelete={onDelete}
                 onRename={onRename}
                 onContextMenu={(e) => openContextMenu(e, folderMenuItems(folder, onOpen, onRename, onDelete))}
@@ -801,7 +796,6 @@ function FolderRow({
   onOpen,
   onToggleSelect,
   onCustomize,
-  onShare,
   onRename,
   onDelete,
   onContextMenu,
@@ -812,7 +806,6 @@ function FolderRow({
   onOpen: () => void
   onToggleSelect: () => void
   onCustomize: () => void
-  onShare: () => void
   onRename: () => void
   onDelete: () => void
   onContextMenu: (e: React.MouseEvent) => void
@@ -848,7 +841,6 @@ function FolderRow({
       <RowMenu
         label={`Actions for ${folder.name}`}
         items={[
-          { key: 'share', label: 'Share', onClick: onShare },
           { key: 'customize', label: 'Customize', onClick: onCustomize },
           { key: 'rename', label: 'Rename', onClick: onRename },
           { key: 'delete', label: 'Delete', onClick: onDelete, danger: true },
@@ -931,7 +923,6 @@ function FolderCard({
   customization,
   onOpen,
   onCustomize,
-  onShare,
   onDelete,
   onRename,
   onContextMenu,
@@ -940,7 +931,6 @@ function FolderCard({
   customization: FolderCustomization
   onOpen: () => void
   onCustomize: () => void
-  onShare: () => void
   onDelete: () => void
   onRename: () => void
   onContextMenu: (e: React.MouseEvent) => void
@@ -969,7 +959,6 @@ function FolderCard({
         items={[
           { key: 'open', label: 'Open', onClick: onOpen },
           { key: 'rename', label: 'Rename', onClick: onRename },
-          { key: 'share', label: 'Share', onClick: onShare },
           { key: 'customize', label: 'Customize', onClick: onCustomize },
           { key: 'delete', label: 'Delete', onClick: onDelete, danger: true },
         ]}
