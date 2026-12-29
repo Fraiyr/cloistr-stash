@@ -45,3 +45,9 @@ Done means live and re-checked on stash.cloistr.xyz.
 - [ ] B10 Remember list or grid view (R11). Blocked: needs the requirements signature.
 - [ ] B11 Live-check the NOT CHECKED lines: account switch, folder drop, Edit, Manage Shares/revoke, Versions, Key Backup, restore from Trash, unsupported preview.
 - [ ] B12 12 MB upload takes 73-97 s live: measure where the time goes (encrypt, Blossom PUT, relay publish).
+- [x] B13 Deleting a folder loses its files (R25). stash !284.
+  Evidence: 2026-12-29 21:16 UTC, stash.cloistr.xyz build 52fc7762, old-shape (test account) and sealed (throwaway account): delete a folder holding a file and a subfolder with a file; both files in Trash, restored to My Files after a reload, downloads identical to the originals; no name on the relay in the sealed run.
+- [ ] B14 Editor opens an unloadable file as an empty page (R50). stash !287. Blocked: in review.
+- [ ] B15 Files waiting to upload cannot be cancelled (R17); size after Re-encrypt File. stash !286. Blocked: in review.
+- [ ] B16 "Delete the folder anyway" (R48), missing-contents message with Remove from list (R49), DELETE route refusal (R51). Blocked: needs the requirements signature.
+- [ ] B17 Files stranded by old-shape folder deletes before !284: found by Search only. Decide whether to show them in My Files.

@@ -64,7 +64,9 @@ R8.  WHEN a user signs in with a browser extension, a remote signer or a
      Live: PASS (workspace visible for cbba4bcf…)
 R9.  WHEN the user signs out or switches account THE app SHALL drop the
      previous account's files, keys and views from the page.
-     Test: authBridge.switch.test.ts; state/account-switch.test.ts. Live: NOT CHECKED
+     Test: authBridge.switch.test.ts; state/account-switch.test.ts.
+     Live: PASS (sign-out: no file name left on the page; the encrypted key and
+     search stores stay in the browser); NOT CHECKED (switching account)
 
 ### File list
 
@@ -73,20 +75,21 @@ R10. THE file list SHALL offer list and grid views, sort by name, date or
      (STASH-06, STASH-14). Test: FileBrowser.features.test.ts (source checks
      only); GAP for a rendered test. Live: PASS (moved file inside folder; breadcrumb returns to root)
 R11. THE chosen list or grid view SHALL be remembered between visits.
-     Test: GAP (today it resets to list). Live: NOT CHECKED
+     Test: stash !277. Live: PASS (grid still chosen after a reload)
 R12. Loading, empty, and could-not-reach-the-relay SHALL look different:
      "Loading…", the view's empty message, and a plain-words error with a
      Retry button. Test: state/driveSource.test.ts :: "fails loudly when the
-     relay does not answer"; GAP for the Retry button and on-screen states.
-     Live: NOT CHECKED (the test page never got past "Signing you in" (it had no signer), so it proves nothing)
+     relay does not answer"; components/retry-load.test.ts.
+     Live: PASS (relay silent: "Could not load trash: the relay did not answer.
+     Check your connection and try again."; Retry brought the files back)
 R13. WHEN a single action (rename, move, delete, share) fails THE app SHALL
      say so in a toast naming the action, and SHALL keep the file list on
-     screen. Test: GAP (today the error text replaces the whole list).
-     Live: NOT CHECKED
+     screen. Test: state/action-errors.test.ts.
+     Live: PASS (a refused rename: "Failed to rename file", the list stayed)
 R14. Right-click, long-press and the ⋮ button SHALL open the same menu on list
      rows, grid tiles and folders, and Escape SHALL close it and any dialog
      (STASH-17). Test: FileBrowser.contextmenu.test.ts
-     (source checks). Live: FAIL (the ⋮ menu opens; Escape left it open, and File Info too, blocking the page; fixed in !263)
+     (source checks). Live: PASS (Escape closes the menu, File Info and Preview)
 
 ### Upload and download
 
@@ -97,8 +100,10 @@ R15. Upload by button or drag-and-drop SHALL encrypt in the browser before
 R16. WHILE an upload runs THE uploads panel SHALL show each file and its
      state. Test: UploadBar.panel.test.ts. Live: PASS (upload panel present)
 R17. THE uploads panel SHALL show a percentage for files over 1 MB and SHALL
-     offer Cancel for an upload that has not finished. Test: GAP (progress is
-     computed but not shown; no cancel exists). Live: NOT CHECKED
+     offer Cancel for an upload that has not finished. Test:
+     upload.cancel.test.ts; UploadBar.panel.test.ts. Live: PASS (percentage while
+     encrypting and sending 12 MB); FAIL (files waiting in the queue were not
+     listed, so could not be cancelled; fixed in !286)
 R18. Files over 10 MB SHALL upload and download in encrypted chunks, and the
      download SHALL be byte-identical to the upload (STASH-04).
      Test: crypto.test.ts :: "encryptFile routes large input through the
@@ -130,10 +135,15 @@ R24. Delete SHALL send a file to Trash; Trash SHALL offer Restore, Delete
      permanently and Empty Trash, and permanent delete SHALL remove the blob
      (STASH-11). Test: operations.file-edit.test.ts :: trash, restore;
      operations.permanent-delete.test.ts; empty-trash-blobs.test.ts.
-     Live: NOT CHECKED (a separate one-file check proved delete reaches Trash and stays there after reload; restore not proven. In the walk an image that was also starred and public-li); PASS (the cleanup pass emptied every test item from My Files and Trash)
-R25. WHEN the user deletes a folder THE confirm box SHALL say whether its
-     contents go to Trash or are removed for good, and the app SHALL do what
-     it said. Test: GAP. Live: NOT CHECKED
+     Live: PASS (deleted, restored, still in My Files after a reload); PASS (the cleanup pass emptied every test item from My Files and Trash)
+R25. WHEN the user deletes a folder THE app SHALL first move every file in it
+     and in its subfolders to Trash, and THE confirm box SHALL say so. IF a file
+     cannot be moved THEN the folder SHALL stay. A file restored after its
+     folder is gone SHALL come back in My Files. (Before !284 the files were
+     stranded, or in a sealed drive removed for good.)
+     Test: operations.folder-delete.test.ts; state/view-reload.test.ts.
+     Live: PASS (both shapes, a file two levels down: in Trash, restored, contents
+     identical)
 
 ### Previews
 
@@ -142,10 +152,12 @@ R26. Preview SHALL show images, text and code, markdown (rendered, with any
      when a type cannot be previewed (STASH-09). Test: PreviewModal.sanitize.test.ts
      (markdown only); GAP for the other types. Live: PASS (text shown in preview);
      PASS (heading rendered, embedded onerror did not run); PASS (image shown);
-     NOT CHECKED (only "Loading preview…" was seen for a 12 MB binary; the final message was not reached)
+     PASS (a binary file: "Preview is not supported for this file type.");
+     NOT CHECKED (PDF, video, audio)
 R27. Edit on a text file SHALL save a new version, and a download straight
      after SHALL have the edit (STASH-10). Test: operations.account-fence.test.ts
-     :: "collaborative save after a switch". Live: NOT CHECKED
+     :: "collaborative save after a switch".
+     Live: PASS (the download straight after held the edit)
 
 ### Search
 
@@ -176,7 +188,9 @@ R33. THE folder menu SHALL offer Share, and the recipient SHALL open the
      for the owner's UI (no Share on folders today).
      Live: FAIL (folder menu has no Share (menu: Customize, Rename, Delete))
 R34. Manage Shares SHALL list a file's recipients and revoke them (STASH-21).
-     Test: sharing.revoke-wrapped.test.ts; revokeStatus.test.ts. Live: NOT CHECKED
+     Test: sharing.revoke-wrapped.test.ts; revokeStatus.test.ts.
+     Live: PASS (recipient listed; after Re-encrypt File the recipient no longer
+     sees the file. It revokes everyone at once, never one person)
 R35. A public link SHALL open and decrypt for anyone signed out (STASH-22).
      Test: publicLink.test.ts; internal/server/publiclink_test.go.
      Live: PASS (public page loads and shows the file)
@@ -187,9 +201,11 @@ R36. Star SHALL add a file to Starred; Recent SHALL list recent files
      (STASH-12). Test: state/recent.test.ts; state/account-switch.test.ts.
      Live: PASS (starred file listed under Starred); PASS (recent upload listed)
 R37. Version History SHALL list earlier versions and restore one (STASH-25).
-     Test: versioning.original.test.ts; versioning.preserve.test.ts. Live: NOT CHECKED
+     Test: versioning.original.test.ts; versioning.preserve.test.ts.
+     Live: PASS (two versions listed; the old text came back)
 R38. Key Backup SHALL download an encrypted backup that a fresh browser can
-     restore (STASH-30). Test: keys.backup.test.ts. Live: NOT CHECKED
+     restore (STASH-30). Test: keys.backup.test.ts. Live: PASS (fresh
+     browser: "Backup restored! Imported 2 of 2 keys."; the file opened)
 
 ### Usability
 
@@ -218,13 +234,39 @@ R44. THE file menu SHALL be grouped: Open (Preview, Edit, Download), Share
      toggle inside Info. Test: GAP. Live: FAIL (14 flat items; card #612)
 R45. Each section and folder SHALL have its own address (/files,
      /files/<folder id>, /shared, /starred, /recent, /trash), and the browser's
-     Back and Forward SHALL move between them. Test: GAP.
-     Live: FAIL (sections do not change the URL; card #612)
+     Back and Forward SHALL move between them. Test: state/sectionUrl.test.ts.
+     Live: PASS (Back, Forward and reload keep the section and the folder; an
+     unknown folder opens My Files)
 R46. THE header SHALL show the shared notifications bell with the count of
      new shares; the sidebar Notifications entry stays. Depends on
      cloistr-common's shared-header bell. Test: GAP. Live: FAIL (no bell)
 R47. THE app SHALL be called "Stash" everywhere it names itself (the app menu
      said "Files"). Test: GAP. Live: FAIL (card #612)
+
+### Added 2026-12-29 from the live walk (card #614) and cloistr-space
+
+R48. IF part of a sealed drive cannot be read THEN deleting a folder SHALL be
+     refused with a message that counts the unreadable files, gives their short
+     record ids (their names are sealed too) and says what to do. From that
+     message THE user SHALL be able to choose "Delete the folder anyway", which
+     lists the files that will move to Trash, says how many unreadable files may
+     be lost with the folder, and asks for a second confirmation. It SHALL NOT
+     be offered while the signer or relay is unreachable, when a retry may be all
+     that is needed. Test: operations.folder-delete.test.ts (the refusal); GAP
+     (delete anyway). Live: NOT CHECKED
+R49. WHEN a file's bytes are gone from storage THE app SHALL say, in Preview,
+     Edit, Download and File Info, "The contents of this file are no longer
+     stored", and SHALL offer "Remove from list", which withdraws its record. Any
+     other failure SHALL say to try again and SHALL NOT offer that.
+     Test: GAP. Live: NOT CHECKED
+R50. WHEN a file's contents cannot be loaded THE editor SHALL say so and SHALL
+     NOT accept typing or saving. (Before !287 it opened an empty page that Save
+     made the current version.) Test: collaboration.failed-load.test.ts;
+     components/EditorModal.failed-load.test.ts. Live: NOT CHECKED
+R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
+     of the caller names those bytes. For a sealed record the server cannot see
+     the hash, so every client SHALL delete through `@cloistr/stash-core`, which
+     withdraws the record first and then the bytes. Test: GAP. Live: NOT CHECKED
 
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
