@@ -1,7 +1,7 @@
 // Upload button (file picker) + floating progress panel. Encryption + upload
 // run in the store via the ported upload pipeline. Only shown in my-files.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStash } from '../state/useStash'
 import { uploadsSettled } from './uploadPanel'
 
@@ -57,6 +57,9 @@ const LABELS: Record<string, string> = {
 
 export function UploadProgress() {
   const { uploadItems, dismissUploads, cancelUpload } = useStash()
+  // Files the user cancelled while they were encrypting or hashing: shown as
+  // "Cancelling…" at once, until the upload loop reports them cancelled.
+  const [cancelling, setCancelling] = useState<ReadonlySet<string>>(new Set())
   const settled = uploadsSettled(uploadItems)
 
   // All done and nothing failed: hide after a moment. A failure stays up
@@ -84,14 +87,19 @@ export function UploadProgress() {
             <span className="upload-progress-status">
               {item.status === 'error' || item.status === 'duplicate'
                 ? item.error || LABELS[item.status]
-                : uploadStatusText(item, LABELS[item.status] || item.status)}
+                : cancelling.has(item.id) && CANCELLABLE.has(item.status)
+                  ? 'Cancelling…'
+                  : uploadStatusText(item, LABELS[item.status] || item.status)}
             </span>
-            {CANCELLABLE.has(item.status) && (
+            {CANCELLABLE.has(item.status) && !cancelling.has(item.id) && (
               <button
                 type="button"
                 className="upload-progress-cancel"
                 aria-label={`Cancel upload of ${item.name}`}
-                onClick={() => cancelUpload(item.id)}
+                onClick={() => {
+                  setCancelling((prev) => new Set(prev).add(item.id))
+                  cancelUpload(item.id)
+                }}
               >
                 Cancel
               </button>
