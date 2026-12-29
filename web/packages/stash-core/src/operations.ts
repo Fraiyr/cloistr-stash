@@ -102,6 +102,14 @@ export class FolderContentsUnknownError extends Error {
   }
 }
 
+/** A folder to delete is not in the listing: a sealed one is left out while the signer is unreachable. */
+export class FolderNotListedError extends Error {
+  constructor() {
+    super('Nothing was deleted. The folder could not be read just now. Check that your signer is connected, reload and try again.')
+    this.name = 'FolderNotListedError'
+  }
+}
+
 /** `roots` and every folder below them. */
 function withSubfolders(roots: string[], folders: StashFolder[]): Set<string> {
   const ids = new Set(roots)
@@ -124,6 +132,8 @@ export async function deleteFolders(
 ): Promise<void> {
   if (folderIds.length === 0) return
   const fence = Keys.accountFence() ?? undefined
+  const listed = new Set(drive.folders.map((f) => f.id))
+  if (folderIds.some((id) => !listed.has(id))) throw new FolderNotListedError()
   const doomed = withSubfolders(folderIds, drive.folders)
   // An unreadable sealed item names no folder, so it may be in one of these.
   if (drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError(drive.unreadable)

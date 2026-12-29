@@ -17,4 +17,9 @@ describe('a file whose contents cannot be loaded is never opened as empty', () =
   it('typing and saving need a loaded session', () => {
     expect(EDITOR.match(/disabled=\{!session\}/g)?.length).toBeGreaterThanOrEqual(3)
   })
+  it('a file in an unsafe encoding says so and offers Download', () => {
+    expect(EDITOR).toContain('err instanceof UnsafeEncodingError')
+    expect(EDITOR).toMatch(/unsafe && file && \(/)
+    expect(EDITOR).toContain('downloadFile(file)')
+  })
 })

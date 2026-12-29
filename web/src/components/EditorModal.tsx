@@ -24,6 +24,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
+import { UnsafeEncodingError } from '@cloistr/stash-core/textFormat'
+import { downloadFile } from './downloadFile'
 import type { StashFile } from '../state/types'
 
 type EditorStatus = 'Ready' | 'Loading...' | 'Saving...' | 'Saved' | string
@@ -39,6 +41,8 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [session, setSession] = useState<CollabSession | null>(null)
   const [status, setStatus] = useState<EditorStatus>('Ready')
+  // The file's encoding cannot be saved back safely: offer Download instead.
+  const [unsafe, setUnsafe] = useState(false)
 
   // Start / end collaboration session when the target file changes.
   useEffect(() => {
@@ -49,6 +53,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
 
     let cancelled = false
     setStatus('Loading...')
+    setUnsafe(false)
     setSession(null)
     // The box is uncontrolled: the last file's text must not show for this one.
     if (textareaRef.current) textareaRef.current.value = ''
@@ -68,7 +73,11 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
       })
       .catch((err: Error) => {
         console.error('Editor: could not open the file', err)
-        if (!cancelled) setStatus('Could not open this file. Nothing was changed; close it and try again.')
+        if (cancelled) return
+        if (err instanceof UnsafeEncodingError) {
+          setUnsafe(true)
+          setStatus(err.message)
+        } else setStatus('Could not open this file. Nothing was changed; close it and try again.')
       })
 
     return () => {
@@ -234,6 +243,15 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
           <span id="editor-status" className="editor-status">
             {isOpen ? status : ''}
           </span>
+          {unsafe && file && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void downloadFile(file).catch(() => setStatus('Could not download this file. Try again.'))}
+            >
+              Download
+            </button>
+          )}
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>

@@ -18,6 +18,7 @@
 
 import { recipientHex } from './recipient'
 import * as Y from 'yjs'
+import { openText, saveText, type TextFormat } from './textFormat'
 import { Keys, type AccountFence } from './keys'
 import { authPort } from './authBridge'
 import { Crypto } from './crypto'
@@ -78,6 +79,8 @@ export interface CollabSession {
   startedAt: number
   /** The account the session was opened for; its saves and signals refuse once that changes. */
   fence?: AccountFence
+  /** The file's BOM, line endings and bytes as opened, so a save keeps them. */
+  format?: TextFormat
   callbacks: {
     onSync: ((session: CollabSession) => void) | null
     onAwarenessChange: ((changes: unknown, states: unknown) => void) | null
@@ -317,7 +320,8 @@ export const Collaboration = {
       : null
     if (!decryptedData) return
 
-    session.yDoc.getText('content').insert(0, new TextDecoder().decode(decryptedData))
+    session.format = openText(decryptedData)
+    session.yDoc.getText('content').insert(0, session.format.loaded)
     console.log('Collaboration: Loaded initial content')
     session.callbacks.onSync?.(session)
   },
@@ -573,9 +577,7 @@ export const Collaboration = {
   async saveDocument(session: CollabSession): Promise<string> {
     const yText = session.yDoc.getText('content')
     const content = yText.toString()
-
-    const encoder = new TextEncoder()
-    const data = encoder.encode(content)
+    const data = saveText(content, session.format)
 
     Keys.assertAccount(session.fence)
     if (this.deps?.createVersion) {
@@ -594,9 +596,7 @@ export const Collaboration = {
   async autoSave(session: CollabSession): Promise<void> {
     const yText = session.yDoc.getText('content')
     const content = yText.toString()
-
-    const encoder = new TextEncoder()
-    const data = encoder.encode(content)
+    const data = saveText(content, session.format)
 
     Keys.assertAccount(session.fence)
     if (this.deps?.autoSaveVersion) {

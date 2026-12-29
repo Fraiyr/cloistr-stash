@@ -113,6 +113,14 @@ describe('deleting a folder sends its files to Trash', () => {
     expect(calls).toEqual([])
   })
 
+  // Review on !284: with the signer unreachable a sealed folder is not in the
+  // listing, so a deletion of its plain id was published and reported as done.
+  it('a folder that is not in the listing is refused, not announced as deleted', async () => {
+    await expect(deleteFolders(['dir'], { folders: [], files: [], unreadable: [{ d: 'aaaaaaaa1' }] })).rejects.toThrow(/Nothing was deleted.*try again/)
+    await expect(deleteFolders(['other', 'gone'], drive)).rejects.toThrow(/Nothing was deleted/)
+    expect(calls).toEqual([])
+  })
+
   it('a folder selected together with its own subfolder is deleted once', async () => {
     await deleteFolders(['dir', 'sub'], { folders: drive.folders, files: [], unreadable: [] })
     expect(calls).toEqual(['publish:5:30079:dir,30079:sub'])
