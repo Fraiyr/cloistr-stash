@@ -24,6 +24,20 @@ describe('reloading after an action', () => {
     expect(body, 'still reads the captured view state').not.toMatch(/\bview ===/)
   })
 
+  // Joining !276 and !278: a folder address whose folder list failed to load
+  // shows an error with Retry, but Retry loaded the My Files root while the
+  // address still named the folder, and never asked for the folder list again.
+  it('Retry on a folder address loads the folder list again and opens that folder', () => {
+    const body = callback('reloadCurrentView')
+    const failedAt = body.indexOf('if (treeFailedRef.current)')
+    expect(failedAt, 'Retry ignores a failed folder list').toBeGreaterThan(-1)
+    const treeAt = body.indexOf('await loadFolderTree()')
+    const openAt = body.indexOf('return openAddress(window.location.pathname)')
+    expect(treeAt).toBeGreaterThan(failedAt)
+    expect(openAt).toBeGreaterThan(treeAt)
+    expect(openAt).toBeLessThan(body.indexOf('loadFilesFor(folderIdRef.current)'))
+  })
+
   it('setView records the new view before it loads', () => {
     const body = callback('setView')
     const recordAt = body.indexOf('viewRef.current = next')
