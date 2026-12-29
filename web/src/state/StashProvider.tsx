@@ -261,6 +261,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const cancelledUploadsRef = useRef(new Set<string>())
   const cancelUpload = useCallback((id: string) => {
     cancelledUploadsRef.current.add(id)
+    // A file still waiting shows Cancelled at once; the queue skips it when it
+    // gets there (review on !279: a waiting file showed nothing until then).
+    setUploadItems((items) => items.map((it) => (it.id === id && it.status === 'pending' ? { ...it, status: 'cancelled' } : it)))
   }, [])
   const [searchResults, setSearchResults] = useState<StashFile[] | null>(null)
   // A failed action (rename, move, delete…) is told in a toast; the file list

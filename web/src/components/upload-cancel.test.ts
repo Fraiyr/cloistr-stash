@@ -20,3 +20,19 @@ describe('uploads panel', () => {
     expect(uploadsSettled([{ status: 'cancelled' }, { status: 'uploading' }])).toBe('busy')
   })
 })
+
+describe('Cancel shows at once (review on !279)', () => {
+  const read = (f: string) => require('node:fs').readFileSync(require('node:path').join(__dirname, f), 'utf8') as string
+  it('a waiting file is marked cancelled the moment Cancel is pressed', () => {
+    const p = read('../state/StashProvider.tsx')
+    const i = p.indexOf('const cancelUpload = useCallback(')
+    const body = p.slice(i, p.indexOf('\n  const ', i + 1))
+    expect(body).toMatch(/it\.status === 'pending' \? \{ \.\.\.it, status: 'cancelled' \}/)
+  })
+  it('a file already encrypting shows Cancelling… and loses its Cancel button at once', () => {
+    const bar = read('UploadBar.tsx')
+    expect(bar).toContain("'Cancelling…'")
+    expect(bar).toContain('setCancelling((prev) => new Set(prev).add(item.id))')
+    expect(bar).toContain('!cancelling.has(item.id)')
+  })
+})

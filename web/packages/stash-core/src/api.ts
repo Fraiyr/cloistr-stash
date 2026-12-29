@@ -88,6 +88,7 @@ export const API = {
     file: File | Blob,
     authHeader?: string | null,
     encryptionMode: EncryptionMode = 'e2e',
+    opts: { onProgress?: (fraction: number) => void } = {},
   ): Promise<FileMetadata> {
     const formData = new FormData()
     // The multipart filename reaches the server; never send the real one.
@@ -96,6 +97,34 @@ export const API = {
     const headers: Record<string, string> = {}
     if (authHeader) headers['X-Blossom-Auth'] = authHeader
     if (encryptionMode) headers['X-Encryption'] = encryptionMode
+
+    // fetch reports no upload progress; XMLHttpRequest does (spec R17). Used
+    // only when someone asks for progress and XHR exists (a browser): Node and
+    // other headless callers keep fetch.
+    if (opts.onProgress && typeof XMLHttpRequest !== 'undefined') {
+      const onProgress = opts.onProgress
+      return new Promise<FileMetadata>((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        xhr.open('POST', `${this.baseURL}/api/files`)
+        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total))
+        }
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              resolve(JSON.parse(xhr.responseText) as FileMetadata)
+            } catch {
+              reject(new Error('Upload failed: the server sent an unreadable answer'))
+            }
+          } else {
+            reject(new Error(xhr.responseText || `Upload failed: ${xhr.status}`))
+          }
+        }
+        xhr.onerror = () => reject(new Error('Upload failed: the connection dropped'))
+        xhr.send(formData)
+      })
+    }
 
     const response = await fetch(`${this.baseURL}/api/files`, {
       method: 'POST',
