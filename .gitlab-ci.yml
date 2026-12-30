@@ -21,6 +21,9 @@ include:
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/frontend-smoke.yml'
+  - project: 'coldforge/ci-templates'
+    ref: main
+    file: '/templates/browser-nightly.yml'
 
 .go-cache: &go-cache
   cache:
@@ -118,6 +121,8 @@ smoke-test:
 test:
   extends: [.go-test, .cloistr-rules]
   rules:
+    - if: '$BROWSER_NIGHTLY == "true"'   # the nightly browser pipeline runs only browser:nightly
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes: *go-changes
@@ -126,6 +131,8 @@ test:
 lint:
   extends: [.go-lint, .cloistr-rules]
   rules:
+    - if: '$BROWSER_NIGHTLY == "true"'   # the nightly browser pipeline runs only browser:nightly
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes: *go-changes
@@ -167,9 +174,29 @@ frontend:
     - npm run typecheck
     - npm test --if-present
   rules:
+    - if: '$BROWSER_NIGHTLY == "true"'   # the nightly browser pipeline runs only browser:nightly
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "web/**/*"
         - .gitlab-ci.yml
     - if: '$CI_COMMIT_BRANCH =~ /^renovate\// && $CI_OPEN_MERGE_REQUESTS == null'
+
+# The Playwright suites no MR pipeline runs (tests/e2e: 8 files,
+# tests/e2e-public: 1), once a night from a pipeline schedule with
+# BROWSER_NIGHTLY=true at 05:00 UTC. See ci-templates browser-nightly.yml.
+# The Playwright image has no Go, and the suite's web server is the Go server,
+# so the toolchain go.mod asks for is fetched first.
+browser:nightly:
+  extends: .browser-nightly
+  variables:
+    BROWSER_NIGHTLY_CONFIGS: "playwright.config.js playwright.public.config.js"
+    BROWSER_NIGHTLY_INSTALL: "npm ci && npm --prefix web ci"
+    USE_CLOISTR_FALLBACK: "false"
+    GOPATH: ${CI_PROJECT_DIR}/.go
+  before_script:
+    - GO_V=$(sed -n 's/^go //p' go.mod)
+    - curl -sSfL --retry 3 "https://go.dev/dl/go${GO_V}.linux-amd64.tar.gz" | tar -C /usr/local -xz
+    - export PATH="/usr/local/go/bin:${PATH}"
+    - go version

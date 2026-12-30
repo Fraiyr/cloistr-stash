@@ -60,6 +60,9 @@ module.exports = defineConfig({
   webServer: {
     command: `npm --prefix web run build && GOWORK=off DRIVE_PORT=${TEST_PORT} go run ./cmd/server -web web/dist`,
     url: baseURL,
+    // The server refuses to start without a relay-preference setting
+    // (relayprefs). Without this line the suite never got as far as a test.
+    env: { USE_CLOISTR_FALLBACK: process.env.USE_CLOISTR_FALLBACK || 'false' },
     reuseExistingServer: !process.env.CI,
     timeout: 300 * 1000,
   },
