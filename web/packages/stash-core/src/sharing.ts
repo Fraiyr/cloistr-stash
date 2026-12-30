@@ -13,6 +13,8 @@
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
 //   - UI.toast()                      → dropped (pure UI; callers handle feedback)
 
+import { hashesInUse, isAlreadyGone, isEncryptedFile } from './blobUse'
+import { allBlobsOf } from './operations'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence } from './keys'
 import { API } from './api'
@@ -103,6 +105,10 @@ export interface PendingRevoke {
   oldSha256: string
   newFileId?: string
   newHash?: string
+  /** Blobs of the old file's earlier versions: same key, so they go with the old copy. */
+  oldVersions?: string[]
+  /** The old copy was stored encrypted, so no other file can have its bytes. */
+  oldEncrypted?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
   oldSealed?: { d: string; folderId: string | null }
   /**
@@ -236,6 +242,7 @@ interface EncryptedFileMetadataParams {
   folderId: string | null
   encrypted: boolean
   ownerEnvelope?: string
+  userTags?: string[]
 }
 
 // ─── Module-private helpers ───────────────────────────────────────────────────
@@ -328,6 +335,7 @@ async function createEncryptedFileMetadataEvent(
   if (params.ownerEnvelope) {
     tags.push(['owner_key', params.ownerEnvelope])
   }
+  for (const t of params.userTags ?? []) tags.push(['t', t])
 
   const event: UnsignedEvent = {
     kind: 30078, // encrypted file metadata
@@ -761,7 +769,13 @@ export const Sharing = {
     return decryptedData
   },
 
-  // Revoke all shares for a file and re-encrypt with a new key.
+  /** The file's earlier versions still stored, which a revoke removes for good. */
+  async earlierVersions(file: StashFile): Promise<string[]> {
+    return (await allBlobsOf(file)).filter((sha) => sha !== file.sha256)
+  },
+
+  // Revoke all shares for a file and re-encrypt with a new key. Its earlier
+  // versions are under the old key and are removed too; its tags are kept.
   // Downloads, decrypts, generates new fileId/key, re-encrypts, uploads, updates metadata.
   async revokeAndReencryptFile(file: StashFile): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
@@ -787,6 +801,8 @@ export const Sharing = {
     let unconfirmed: SignedEvent | undefined
 
     // UI.toast dropped (pure UI)
+    const old = { oldVersions: await this.earlierVersions(file), oldEncrypted: isEncryptedFile(file) }
+    const userTags = (file.tags as string[] | undefined) ?? []
 
     // Step 1: Download the encrypted file
     const downloadUrl = API.getDownloadURL(file.sha256)
@@ -861,7 +877,6 @@ export const Sharing = {
                 unconfirmed = signed
               }
               await authPort.publishEvent(signed)
-              if (fileRecord) unconfirmed = undefined
               return signed
             },
           },
@@ -876,18 +891,21 @@ export const Sharing = {
               size: decryptedData.length,
               encryptedSize: reencryptedData.length,
               mimeType: (file.mime_type ?? file.mimeType ?? 'application/octet-stream') as string,
+              ...(userTags.length ? { userTags } : {}),
             },
           },
         )
         return await this.completeRevoke(
           {
             stage,
+            newEvent: unconfirmed,
             pubkey: fence?.pubkey ?? '',
             fileId,
             oldSha256: file.sha256,
             newFileId,
             newHash: uploadedHash,
             oldSealed,
+            ...old,
           },
           fence,
         )
@@ -904,6 +922,7 @@ export const Sharing = {
         folderId: folderId,
         encrypted: true,
         ownerEnvelope,
+        userTags,
       })
       Keys.assertAccount(fence)
       // From here a failure may still have landed (the answer lost), so it is
@@ -912,17 +931,18 @@ export const Sharing = {
       stage = 'old-copy-remains'
       unconfirmed = metadataEvent
       await authPort.publishEvent(metadataEvent)
-      unconfirmed = undefined
 
       return await this.completeRevoke(
         {
           stage,
+          newEvent: unconfirmed,
           pubkey: fence?.pubkey ?? '',
           fileId,
           oldSha256: file.sha256,
           newFileId,
           newHash: uploadedHash,
           oldSealed,
+          ...old,
         },
         fence,
       )
@@ -940,6 +960,7 @@ export const Sharing = {
         newFileId,
         newHash: uploadedHash,
         oldSealed,
+        ...old,
         newEvent: unconfirmed,
       }
       pendingRevokeStore()[fileId] = pending
@@ -965,22 +986,47 @@ export const Sharing = {
       if (stage === 'old-copy-remains' && newEvent) {
         // Never remove the old copy before the new one's record is on the relay.
         const ev = newEvent
-        const found = await Relay.query([{ ids: [ev.id] }])
-        if (!found.some((e) => e.id === ev.id)) {
+        // By address, not id: a rename, move or tag since then replaced the
+        // record with a newer one, which is the new copy just as well.
+        const d = ev.tags.find((t) => t[0] === 'd')?.[1] ?? ''
+        const onRelay = async () =>
+          (await Relay.query([{ kinds: [ev.kind], authors: [ev.pubkey], '#d': [d] }])).some(
+            (e) =>
+              e.id === ev.id ||
+              (e.kind === ev.kind && e.pubkey === ev.pubkey && e.created_at >= ev.created_at && e.tags.some((t) => t[0] === 'd' && t[1] === d)),
+          )
+        if (!(await onRelay())) {
           Keys.assertAccount(fence)
           await authPort.publishEvent(ev)
+          if (!(await onRelay())) throw new Error('the relay does not have the new copy yet')
         }
         newEvent = undefined
       }
       if (stage === 'old-copy-remains') {
-        Keys.assertAccount(fence)
-        const deleteAuth = await createDeleteAuth(p.oldSha256)
-        Keys.assertAccount(fence)
-        try {
-          await API.deleteFile(p.oldSha256, deleteAuth)
-        } catch (err) {
-          // A retry after a delete whose answer was lost: already gone is done.
-          if (!/\b404\b|not found/i.test((err as Error).message)) throw err
+        // Throws when the records cannot be read: unfinished, and Retry checks
+        // again. A file that cannot be opened stops it only for an old copy
+        // stored unencrypted (BlobUse.unread): until the old copy goes, the
+        // people being removed can still open it.
+        const used = await hashesInUse(fence, p.fileId)
+        if (used.hashes.has(p.oldSha256)) {
+          throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
+        }
+        if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed) {
+          throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
+        }
+        // The earlier versions first: with the current copy gone last, "the old
+        // copy is still stored" stays true for as long as any of this is left.
+        for (const sha256 of [...(p.oldVersions ?? []).filter((sha) => !used.hashes.has(sha)), p.oldSha256]) {
+          Keys.assertAccount(fence)
+          const deleteAuth = await createDeleteAuth(sha256)
+          Keys.assertAccount(fence)
+          try {
+            // The old record still names these bytes; it goes last, on purpose.
+            await API.deleteFile(sha256, deleteAuth, { recordHandled: true })
+          } catch (err) {
+            // A retry after a delete whose answer was lost: already gone is done.
+            if (!isAlreadyGone(err)) throw err
+          }
         }
         stage = 'share-notices'
       }

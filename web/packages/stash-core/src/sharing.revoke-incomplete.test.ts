@@ -24,9 +24,9 @@ const { ME, OTHER, acct, published, calls, gate, holdAt, relay, drive } = vi.hoi
   // What the relay holds, by event id; `metadata` makes the new record's publish
   // fail after landing ('lost') or without landing ('dropped').
   relay: {
-    events: new Map<string, { id: string; kind: number }>(),
+    events: new Map<string, { id: string; kind: number; pubkey?: string; created_at?: number; tags?: string[][] }>(),
     n: 0,
-    metadata: 'ok' as 'ok' | 'lost' | 'dropped',
+    metadata: 'ok' as 'ok' | 'lost' | 'dropped' | 'not-kept',
   },
   drive: {
     sealed: false,
@@ -60,8 +60,12 @@ const signer = {
 vi.mock('./relay', () => ({
   Relay: {
     subscribe: async () => [],
-    query: async (filters: Array<{ ids?: string[] }>) =>
-      filters.flatMap((f) => (f.ids ?? []).flatMap((id) => (relay.events.has(id) ? [relay.events.get(id)] : []))),
+    query: async (filters: Array<{ kinds: number[]; authors: string[]; '#d': string[] }>) =>
+      [...relay.events.values()].filter((e) =>
+        filters.some(
+          (f) => f.kinds.includes(e.kind) && f.authors.includes(e.pubkey!) && e.tags!.some((t) => t[0] === 'd' && f['#d'].includes(t[1])),
+        ),
+      ),
   },
 }))
 vi.mock('./authBridge', () => ({
@@ -86,7 +90,8 @@ vi.mock('./authBridge', () => ({
     },
     publishEvent: async (e: { id: string; kind: number; tags?: string[][] }) => {
       if (e.kind === 30078 && relay.metadata === 'dropped') throw new Error('publish timed out')
-      relay.events.set(e.id, e)
+      // 'not-kept': the relay says yes and does not have it afterwards.
+      if (!(e.kind === 30078 && relay.metadata === 'not-kept')) relay.events.set(e.id, e)
       if (e.kind === 30078 && relay.metadata === 'lost') throw new Error('publish timed out')
       const a = (e.tags ?? []).filter((t) => t[0] === 'a').map((t) => t[1])
       if (e.kind === 5 && a.some((x) => x.startsWith('30080:'))) calls.notices++
@@ -108,6 +113,7 @@ vi.mock('./api', () => ({
       return { sha256: 'e'.repeat(64) }
     },
     deleteFile: async (sha: string) => {
+      if (gone.on) throw new Error('File not found')
       calls.deleted.push(sha)
       calls.del++
       return {}
@@ -116,6 +122,16 @@ vi.mock('./api', () => ({
   },
 }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
+// Blobs another record names; 'unreadable' makes the check itself fail.
+const others = vi.hoisted(() => ({ inUse: [] as string[], unreadable: false, unread: 0 }))
+vi.mock('./blobUse', async (real) => ({
+  ...(await real<object>()),
+  hashesInUse: async (_fence: unknown, except: string) => {
+    if (others.unreadable) throw new Error('could not check')
+    expect(except).toBe('file-1')
+    return { hashes: new Set(others.inUse), plainIds: new Set(), sealed: false, unread: others.unread }
+  },
+}))
 vi.mock('./sealedDrive', () => ({
   writesSealed: async () => drive.sealed,
   writeContext: async () => ({}),
@@ -144,8 +160,10 @@ vi.mock('./driveWrite', () => ({
     calls.sealedDeleted.push(ref.d)
   },
 }))
+const history = vi.hoisted(() => ({ versions: [] as Array<{ sha256: string }> }))
+const gone = vi.hoisted(() => ({ on: false }))
 vi.mock('./versioning', () => ({
-  Versioning: { getVersionHistory: async () => [] },
+  Versioning: { getVersionHistory: async () => history.versions },
 }))
 
 import { Keys, AccountChangedError } from './keys'
@@ -224,6 +242,11 @@ beforeEach(async () => {
   gate.held = null
   gate.signed = false
   Sharing.clearPendingRevoke('file-1')
+  others.inUse = []
+  others.unreadable = false
+  others.unread = 0
+  history.versions = []
+  gone.on = false
 })
 
 afterEach(() => {
@@ -231,6 +254,83 @@ afterEach(() => {
   vi.unstubAllGlobals()
   Keys.clearCache()
   Keys.storage = null
+})
+
+describe('a revoke never deletes bytes another record names', () => {
+  it.each([
+    ['another record names them', () => { others.inUse = [OLD] }, /another file/],
+    ['the records cannot be read', () => { others.unreadable = true }, /could not check/],
+  ])('%s: stops as unfinished with the old copy kept, and Retry finishes it', async (_name, arrange, why) => {
+    arrange()
+    const out = await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect((out as Error).message).toMatch(why)
+    expect((out as RevokeIncompleteError).pending.stage).toBe('old-copy-remains')
+    expect(calls.deleted).toEqual([])
+
+    others.inUse = []
+    others.unreadable = false
+    await Sharing.retryRevoke(FILE)
+    expect(calls.deleted).toEqual([OLD])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+})
+
+describe('a revoke and what it leaves of the old file', () => {
+  const V1 = '1'.repeat(64)
+  const V2 = '2'.repeat(64)
+  const versioned = { ...(FILE as object), versions: [{ sha256: V1, version: 1 }], tags: ['tax', 'work'] } as never
+
+  it('earlier versions are counted for the question, and their bytes go before the old copy', async () => {
+    history.versions = [{ sha256: V2 }, { sha256: V1 }]
+    expect((await Sharing.earlierVersions(versioned)).sort()).toEqual([V1, V2])
+    await Sharing.revokeAndReencryptFile(versioned)
+    expect(calls.deleted.slice(0, -1).sort()).toEqual([V1, V2])
+    expect(calls.deleted.at(-1)).toBe(OLD)
+  })
+
+  it('a version another file uses is kept', async () => {
+    others.inUse = [V1]
+    await Sharing.revokeAndReencryptFile(versioned)
+    expect(calls.deleted).toEqual([OLD])
+  })
+
+  it('tags are carried over to the new copy', async () => {
+    await Sharing.revokeAndReencryptFile(versioned)
+    const rec = published.find((e) => e.kind === 30078)!
+    expect(rec.tags!.filter((t) => t[0] === 't').map((t) => t[1])).toEqual(['tax', 'work'])
+  })
+
+  it('a file that cannot be opened stops it only when the old copy is stored unencrypted', async () => {
+    others.unread = 1
+    const plain = { ...(FILE as object), encrypted: false, encryption: undefined } as never
+    const out = await Sharing.revokeAndReencryptFile(plain).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect(calls.deleted).toEqual([])
+    Sharing.clearPendingRevoke('file-1')
+    await Sharing.revokeAndReencryptFile({ ...(FILE as object), encrypted: true } as never)
+    expect(calls.deleted).toEqual([OLD])
+  })
+
+  it('bytes already gone (a delete whose answer was lost) finish it', async () => {
+    gone.on = true
+    await Sharing.revokeAndReencryptFile(FILE)
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  it('the new record renamed before Retry: the newer one counts, nothing is published again', async () => {
+    relay.metadata = 'lost'
+    const out = (await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)) as RevokeIncompleteError
+    relay.metadata = 'ok'
+    const ev = out.pending.newEvent!
+    relay.events.delete(ev.id)
+    relay.events.set('renamed', { ...ev, id: 'renamed', created_at: ev.created_at + 5 })
+    const before = published.length
+    await Sharing.retryRevoke(FILE)
+    expect(published.slice(before).filter((e) => e.kind === 30078)).toEqual([])
+    expect(calls.deleted).toEqual([OLD])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
 })
 
 describe('a revoke stopped by an account switch is reported, kept, and finished on retry', () => {
@@ -402,6 +502,20 @@ describe('a lost answer on the new record publish', () => {
     expect(relay.events.has(id)).toBe(true)
     expect(calls.deleted).toEqual([OLD])
     expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  // Spec R51: the old bytes go only once the new record is read back.
+  it.each([false, true])('accepted but not there when read back: the old blob stays (sealed drive: %s)', async (sealed) => {
+    drive.sealed = sealed
+    relay.metadata = 'not-kept'
+    const out = await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect(calls.del).toBe(0)
+    expect((out as RevokeIncompleteError).pending).toMatchObject({ stage: 'old-copy-remains', newEvent: { kind: 30078 } })
+
+    relay.metadata = 'ok'
+    await Sharing.retryRevoke(FILE)
+    expect(calls.deleted).toEqual([OLD])
   })
 
   it('still not on the relay and the publish fails again: the old blob stays and it stays unfinished', async () => {

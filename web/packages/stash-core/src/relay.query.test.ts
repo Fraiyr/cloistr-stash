@@ -56,6 +56,16 @@ describe('Relay.query', () => {
     await expect(p).rejects.toThrow(/query failed/)
   })
 
+  it('CLOSED fails that read at once and leaves the others alone', async () => {
+    const refused = Relay.query([{ kinds: [30078] }])
+    const other = Relay.query([{ kinds: [30079] }])
+    const [a, b] = socket.sent.map((m) => m[1])
+    Relay.handleMessage(JSON.stringify(['CLOSED', a, 'error: could not read']))
+    await expect(refused).rejects.toThrow(/could not read/)
+    Relay.handleMessage(JSON.stringify(['EOSE', b]))
+    expect(await other).toEqual([])
+  })
+
   it('a read whose socket closed still times out instead of hanging', async () => {
     vi.useFakeTimers()
     try {

@@ -167,6 +167,9 @@ func (c *Client) Delete(ctx context.Context, sha256 string, authHeader string) e
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			return fmt.Errorf("%w: %s", ErrNotFound, sha256)
+		}
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("delete failed with status %d: %s", resp.StatusCode, string(body))
 	}

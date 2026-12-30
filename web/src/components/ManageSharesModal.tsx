@@ -82,6 +82,11 @@ export function ManageSharesModal({
   }
 
   const rekeyFile = async () => {
+    const versions = (await Sharing.earlierVersions(file)).length
+    const versionsGo =
+      versions === 0
+        ? ''
+        : `This file has ${versions} earlier version${versions === 1 ? '' : 's'}. ${versions === 1 ? 'It' : 'They'} will be removed too.\n\n`
     if (
       !confirm(
         `Re-encrypt "${file.name}"?\n\n` +
@@ -89,6 +94,7 @@ export function ManageSharesModal({
           'ALL existing shares stop working — everyone loses access, ' +
           'including people who should keep it. ' +
           'You will need to re-share with anyone who should still have access.\n\n' +
+          versionsGo +
           'This cannot be undone.',
       )
     ) {

@@ -28,7 +28,7 @@
 // framing is "we stop serving it, but anything already downloaded is out of our
 // reach" — not "this is permanent", and not "this fully retracts it" either.
 
-import { BlobUseUnknownError, hashesInUse } from './blobUse'
+import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
 import { Keys } from './keys'
@@ -125,7 +125,7 @@ export async function publishPublicly(
 export class PublishedFileInUseError extends Error {
   constructor() {
     super(
-      'Not unpublished: a file in your Stash is stored unencrypted with exactly these contents, so removing the public copy would delete that file too. Anyone with the link can still open it. To take the link down, encrypt that file or delete it permanently.',
+      'Not unpublished: a file in your Stash is stored unencrypted with exactly these contents, so removing the public copy would delete that file too. Anyone with the link can still open it. To take the link down, delete that file permanently.',
     )
     this.name = 'PublishedFileInUseError'
   }
@@ -141,7 +141,7 @@ export class PublishedFileInUseError extends Error {
  */
 export async function unpublish(sha256: string): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
-  let used: Set<string>
+  let used: BlobUse
   try {
     used = await hashesInUse(fence)
   } catch (err) {
@@ -151,12 +151,19 @@ export async function unpublish(sha256: string): Promise<void> {
       'Not unpublished: Stash could not check whether one of your files uses this data. Nothing was removed; try again.',
     )
   }
-  if (used.has(sha256)) throw new PublishedFileInUseError()
+  if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
+  if (used.unread > 0) {
+    throw new Error(
+      `Not unpublished: Stash could not open ${used.unread} of your files, and one of them may use this data. Nothing was removed; check that your signer is connected and try again.`,
+    )
+  }
   const authHeader = await authPort.createDeleteAuth(sha256)
   Keys.assertAccount(fence)
   // Same endpoint any file removal uses; the published copy is an ordinary
   // blob, distinguished only by having been stored unencrypted.
-  await API.deleteFile(sha256, authHeader)
+  // Every record was read above. In a sealed drive the server cannot do that
+  // and would always refuse, so there it is told; elsewhere it checks as well.
+  await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
 }
 
 /**

@@ -613,12 +613,12 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
+		blobError(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
 	if !exists {
-		http.Error(w, "File not found", http.StatusNotFound)
+		blobError(w, "File not found", http.StatusNotFound)
 		return
 	}
 
@@ -629,6 +629,50 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(metadata)
+}
+
+// recordHandledHeader is sent only by @cloistr/stash-core: by a revoke, once
+// the new record is on the relay, and by a permanent delete in a sealed drive,
+// whose records it has read and this server cannot. It guards against accidents, not against the
+// owner: the delete still needs the owner's signature.
+const recordHandledHeader = "X-Stash-Record-Handled"
+
+// mayDeleteBytes refuses to delete bytes that a live Stash record may still
+// name (spec R51), answering the request when it does. Records that cannot be
+// read are a 503, never a delete.
+func (s *Server) mayDeleteBytes(w http.ResponseWriter, r *http.Request, pubkey, sha256 string) bool {
+	if r.Header.Get(recordHandledHeader) == "1" {
+		return true
+	}
+	refuse := func(status int, code, message string) bool {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": message})
+		return false
+	}
+	const unread = "Could not check whether Stash still lists this file, so nothing was deleted. Try again."
+	if s.metadata == nil {
+		return refuse(http.StatusServiceUnavailable, "records_unavailable", unread)
+	}
+	use, err := s.metadata.BlobUse(r.Context(), pubkey, sha256)
+	switch {
+	case err != nil:
+		s.logger.Warn("delete refused: file records could not be read", "error", err)
+		return refuse(http.StatusServiceUnavailable, "records_unavailable", unread)
+	case use.Listed:
+		return refuse(http.StatusConflict, "listed_in_stash", "Stash still lists this file (it may be in Trash). Delete it in Stash.")
+	case use.Sealed:
+		return refuse(http.StatusConflict, "cannot_tell", "Your Stash hides which files it holds, so this one may be among them. Delete it in Stash.")
+	}
+	return true
+}
+
+// blobError answers a failed file or public-link request. Never cached: the
+// file may be back a moment later.
+func blobError(w http.ResponseWriter, message string, status int) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, message, status)
 }
 
 // handleDeleteFile deletes a file
@@ -644,6 +688,10 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	// Authenticated by the middleware (24242 t=delete, x=sha256, expiration).
 	pubkey := auth.GetPubkeyFromContext(r.Context())
 
+	if !s.mayDeleteBytes(w, r, pubkey, sha256) {
+		return
+	}
+
 	// Get file size before deletion for quota update
 	var fileSize int64
 	if s.metadata != nil && s.quota != nil && pubkey != "" {
@@ -653,7 +701,11 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delete from Blossom with auth
-	if err := s.blossom.Delete(r.Context(), sha256, authHeader); err != nil {
+	if err := s.blossom.Delete(r.Context(), sha256, authHeader); errors.Is(err, blossom.ErrNotFound) {
+		// Already gone, e.g. a retry after a delete whose answer was lost.
+		blobError(w, "File not found", http.StatusNotFound)
+		return
+	} else if err != nil {
 		s.logger.Error("failed to delete file",
 			"error", err,
 			"sha256", sha256,
@@ -712,9 +764,9 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		metrics.RecordDownload(false)
 		// 404 means gone for good; a storage failure must not say that.
 		if errors.Is(err, blossom.ErrNotFound) {
-			http.Error(w, "File not found", http.StatusNotFound)
+			blobError(w, "File not found", http.StatusNotFound)
 		} else {
-			http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
+			blobError(w, "Storage is not answering, try again", http.StatusBadGateway)
 		}
 		return
 	}
@@ -1210,12 +1262,12 @@ func (s *Server) handlePublicLink(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
+		blobError(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
 	if !exists {
-		http.Error(w, "File not found or link expired", http.StatusNotFound)
+		blobError(w, "File not found or link expired", http.StatusNotFound)
 		return
 	}
 
@@ -1244,12 +1296,13 @@ func (s *Server) handlePublicLinkAPI(w http.ResponseWriter, r *http.Request) {
 			"error", err,
 			"sha256", sha256,
 		)
-		http.Error(w, "Storage is not answering, try again", http.StatusBadGateway)
+		blobError(w, "Storage is not answering, try again", http.StatusBadGateway)
 		return
 	}
 
 	if !exists {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = fmt.Fprint(w, `{"error":"not_found","message":"File not found or link expired"}`)
 		return

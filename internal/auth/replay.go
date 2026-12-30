@@ -25,6 +25,7 @@ type ReplayCache struct {
 	head  int
 	ttl   time.Duration
 	max   int
+	work  int // ids dropped or moved so far (tests: must stay proportional to the Adds)
 }
 
 type replayEntry struct {
@@ -52,9 +53,11 @@ func (c *ReplayCache) Add(id string, now time.Time) bool {
 		delete(c.seen, c.order[c.head].id)
 		c.order[c.head] = replayEntry{}
 		c.head++
+		c.work++
 	}
 	// Compact once the dead prefix is half the slice: amortised constant.
 	if c.head > len(c.order)/2 {
+		c.work += len(c.order) - c.head
 		c.order = append(c.order[:0], c.order[c.head:]...)
 		c.head = 0
 	}
@@ -65,6 +68,7 @@ func (c *ReplayCache) Add(id string, now time.Time) bool {
 		delete(c.seen, c.order[c.head].id)
 		c.order[c.head] = replayEntry{}
 		c.head++
+		c.work++
 		metrics.ReplayEvictionsTotal.Inc()
 	}
 	until := now.Add(c.ttl)

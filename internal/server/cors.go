@@ -14,7 +14,7 @@ import (
 // listed origin still cannot act with the user's cookie.
 const (
 	corsAllowMethods = "GET, POST, DELETE, OPTIONS"
-	corsAllowHeaders = "Authorization, X-Blossom-Auth, Content-Type"
+	corsAllowHeaders = "Authorization, X-Blossom-Auth, X-Stash-Record-Handled, Content-Type"
 	corsMaxAge       = "600"
 )
 
