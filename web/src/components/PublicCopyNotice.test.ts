@@ -17,8 +17,8 @@ const copy = { pubkey: 'me', sha256: 'abc', fileId: 'f1' }
 let root: Root
 let host: HTMLElement
 const onRetry = vi.fn()
-const show = async () => {
-  await act(async () => root.render(createElement(PublicCopyNotice, { files: [{ id: 'f1', name: 'cat.png', sha256: 'x' }], onRetry })))
+const show = async (account: string | null = 'me') => {
+  await act(async () => root.render(createElement(PublicCopyNotice, { account, files: [{ id: 'f1', name: 'cat.png', sha256: 'x' }], onRetry })))
   await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 }
 const click = (t: string) => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === t)!.click())
@@ -59,4 +59,11 @@ it('a copy that never landed needs no notice', async () => {
   await show()
   expect(host.textContent).toBe('')
   expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual([])
+})
+
+it("after an account switch the next person does not see the first one's", async () => {
+  await show()
+  expect(host.textContent).toContain('cat.png')
+  await show('somebody else')
+  expect(host.textContent).toBe('')
 })

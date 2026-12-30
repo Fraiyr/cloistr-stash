@@ -3,33 +3,33 @@
 // each copy is published or known to be gone.
 
 import { useEffect, useState } from 'react'
-import { authPort } from '@cloistr/stash-core/authBridge'
 import { isServed, onPublicCopiesChange, settlePublicCopy, unsettledPublicCopies, type PublicCopy } from '@cloistr/stash-core/publicCopies'
 import { takeDownPublicCopy } from '@cloistr/stash-core/publish'
 import type { StashFile } from '../state/types'
 
 interface PublicCopyNoticeProps {
+  /** Who the screen is for: only their own copies are named. */
+  account: string | null
   files: StashFile[]
   onRetry: (file: StashFile) => void
 }
 
-export function PublicCopyNotice({ files, onRetry }: PublicCopyNoticeProps) {
-  const pubkey = authPort.pubkey
+export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticeProps) {
   const [copies, setCopies] = useState<PublicCopy[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [said, setSaid] = useState<string | null>(null)
 
   useEffect(() => {
-    const show = () => setCopies(unsettledPublicCopies(pubkey))
+    const show = () => setCopies(unsettledPublicCopies(account))
     show()
     // From an earlier visit: one that never landed needs no notice.
-    for (const c of unsettledPublicCopies(pubkey)) {
+    for (const c of unsettledPublicCopies(account)) {
       void isServed(c.sha256).then((served) => {
         if (!served) settlePublicCopy(c)
       }, () => {})
     }
     return onPublicCopiesChange(show)
-  }, [pubkey])
+  }, [account])
 
   const takeDown = async (c: PublicCopy) => {
     setBusy(c.sha256)

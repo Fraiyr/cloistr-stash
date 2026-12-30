@@ -6,9 +6,11 @@
 // derived from the root key, the file's name included: neither may sit on disk
 // in the clear.
 //
-// Every call names the account it is for (the editor session's fence) and
-// refuses once somebody else is signed in: an entry filed under one account
-// but encrypted with another's key is lost to the first and open to the second.
+// An entry filed under one account but encrypted with another's key would be
+// lost to the first and open to the second. So an editor gets its entry, key
+// included, when it opens a file (openDraftSlot), and whatever it writes later
+// belongs to that account, also the last words before an account switch or a
+// sign-out. Reading and removing name their account and refuse for another.
 
 import { Crypto } from './crypto'
 import { IndexedDBDriveIndexStore, type DriveIndexStore } from './driveIndex'
@@ -88,18 +90,41 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Resolves once the text is on disk. Rejects when it is not. */
-export function saveDraft(fence: AccountFence | null | undefined, editor: string, fileId: string, d: DraftText): Promise<void> {
-  const at = Date.now()
-  return inOrder(async () => {
-    const f = requireFence(fence)
-    await withKey(f, fileId, async (key) => {
-      const data = await Crypto.encryptFile(new TextEncoder().encode(JSON.stringify({ ...d, at })), key)
-      Keys.assertAccount(f)
-      await store.put(slot(f.pubkey, fileId, editor), data)
-    })
-    changed()
-  })
+/** One editor's own entry. */
+export interface DraftSlot {
+  /** Resolves once the text is on disk. Rejects when it is not. */
+  save(d: DraftText): Promise<void>
+  clear(): Promise<void>
+  /** Wipe the key, once the writes asked for so far are done. */
+  close(): void
+}
+
+/** The entry of one editor for one file, for the account signed in now. */
+export async function openDraftSlot(fence: AccountFence | null | undefined, editor: string, fileId: string): Promise<DraftSlot> {
+  const f = requireFence(fence)
+  const key = await withKey(f, fileId, async (k) => new Uint8Array(k))
+  const name = slot(f.pubkey, fileId, editor)
+  let closed = false
+  return {
+    save(d) {
+      if (closed) return Promise.reject(new Error('the editor was closed'))
+      const at = Date.now()
+      return inOrder(async () => {
+        await store.put(name, await Crypto.encryptFile(new TextEncoder().encode(JSON.stringify({ ...d, at })), key))
+        changed()
+      })
+    },
+    clear: () =>
+      inOrder(async () => {
+        await store.delete(name)
+        changed()
+      }),
+    close() {
+      if (closed) return
+      closed = true
+      void inOrder(async () => Crypto.wipeKey(key))
+    },
+  }
 }
 
 /**
@@ -143,7 +168,10 @@ const lockName = (editor: string) => `cloistr-stash-editor:${editor}`
 export function holdEditor(editor: string): () => void {
   let release = () => {}
   const until = new Promise<void>((r) => (release = r))
-  void globalThis.navigator?.locks?.request(lockName(editor), () => until).catch(() => {})
+  const locks = globalThis.navigator?.locks
+  if (!locks) return () => changed()
+  // Once released, its text belongs in the list of kept texts.
+  void locks.request(lockName(editor), () => until).then(changed, () => {})
   return release
 }
 

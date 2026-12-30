@@ -64,3 +64,23 @@ describe('the folder tree across an account switch', () => {
     expect(clear).toBeLessThan(body.indexOf('await fetchDrive('))
   })
 })
+
+describe('the screen across an account switch', () => {
+  const APP = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+
+  it('is built anew per account: editor, dialogs, search box and upload list go with the old one', () => {
+    const shell = APP.slice(APP.indexOf('<AppShell\n'), APP.indexOf('</AppShell>'))
+    expect(shell).toMatch(/^<AppShell\n(\s*\/\/.*\n)*\s*key=\{pubkey \?\? ''\}/)
+    for (const part of ['<FileBrowser', '<UploadProgress', '<SearchBar', '<BackupModal', '<ActivityModal', '<NotificationsModal', '<Sidebar']) {
+      expect(shell, part).toContain(part)
+    }
+  })
+
+  it('the shared state drops what the old account loaded', () => {
+    const at = PROVIDER.indexOf('notificationOwnerRef.current = account')
+    const body = PROVIDER.slice(at, PROVIDER.indexOf('}, [account', at))
+    for (const reset of ['setFiles([])', 'setFolders([])', 'setSpecialFiles([])', 'setFolderTreeData([])', 'setSharedItems([])', 'setUploadItems([])', 'setQuota(null)', 'dropSearch()']) {
+      expect(body, reset).toContain(reset)
+    }
+  })
+})

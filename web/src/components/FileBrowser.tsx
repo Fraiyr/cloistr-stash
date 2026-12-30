@@ -61,7 +61,7 @@ interface RenameTarget {
   folder?: StashFolder
 }
 
-export function FileBrowser() {
+export function FileBrowser({ account }: { account: string | null }) {
   const {
     view,
     folders,
@@ -427,8 +427,8 @@ export function FileBrowser() {
   const withModals = (body: ReactNode) => (
     <>
       {modals}
-      <PublicCopyNotice files={rawFiles} onRetry={setPublishTarget} />
-      {view === 'my-files' && !currentFolderId && <KeptTextList />}
+      <PublicCopyNotice account={account} files={rawFiles} onRetry={setPublishTarget} />
+      {view === 'my-files' && !currentFolderId && <KeptTextList account={account} />}
       {body}
     </>
   )
