@@ -10,7 +10,7 @@
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
-import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder, SortField } from '../state/types'
@@ -419,8 +419,18 @@ export function FileBrowser() {
   ]
 
   // --- Search results view ---
+  // Every state below returns through this, so the dialogs keep one place in
+  // the tree. Inside each state's own markup, a list reload ("Loading…")
+  // remounted them, and the editor dropped whatever had been typed.
+  const withModals = (body: ReactNode) => (
+    <>
+      {modals}
+      {body}
+    </>
+  )
+
   if (searchResults !== null) {
-    return (
+    return withModals(
       <div className="file-browser">
         {searchError ? (
           <div className="fb-status fb-error" role="alert">{searchError}</div>
@@ -449,37 +459,35 @@ export function FileBrowser() {
             ))}
           </div>
         )}
-        {modals}
         <ContextMenu {...ctxMenu.menuProps} items={menuItems} />
       </div>
     )
   }
 
-  if (loading) return <div className="fb-status">Loading…{modals}<ContextMenu {...ctxMenu.menuProps} items={menuItems} /></div>
+  if (loading)
+    return withModals(<div className="fb-status">Loading…<ContextMenu {...ctxMenu.menuProps} items={menuItems} /></div>)
   if (error)
-    return (
+    return withModals(
       <div className="fb-status fb-error" role="alert">
         <p>{error}</p>
         <button type="button" className="selection-btn primary fb-retry" onClick={() => void reloadCurrentView()}>
           Retry
         </button>
-        {modals}
         <ContextMenu {...ctxMenu.menuProps} items={menuItems} />
       </div>
     )
 
   // --- Shared (incoming shares) view ---
   if (view === 'shared' && browsingShare) {
-    return (
+    return withModals(
       <>
         <SharedFolderView {...browsingShare} onClose={() => setBrowsingShare(null)} />
-        {modals}
       </>
     )
   }
 
   if (view === 'shared') {
-    return (
+    return withModals(
       <div className="file-browser">
         {sharedItems.length === 0 ? (
           <div className="fb-status fb-empty">No shares received.</div>
@@ -538,7 +546,6 @@ export function FileBrowser() {
             })}
           </ul>
         )}
-        {modals}
         <ContextMenu {...ctxMenu.menuProps} items={menuItems} />
       </div>
     )
@@ -557,7 +564,7 @@ export function FileBrowser() {
             ? `No files tagged "${activeTagFilter}".`
             : 'This folder is empty.'
 
-  return (
+  return withModals(
     <div className="file-browser">
       <SelectionToolbar />
 
@@ -734,8 +741,6 @@ export function FileBrowser() {
           ))}
         </div>
       )}
-
-      {modals}
       <ContextMenu {...ctxMenu.menuProps} items={menuItems} />
     </div>
   )
