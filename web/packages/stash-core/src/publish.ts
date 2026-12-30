@@ -28,7 +28,7 @@
 // framing is "we stop serving it, but anything already downloaded is out of our
 // reach" — not "this is permanent", and not "this fully retracts it" either.
 
-import { beginPublicCopy, isServed, publicCopyUnsettled, settlePublicCopy, type PublicCopy } from './publicCopies'
+import { beginPublicCopy, isServed, pastLanding, publicCopyFailed, publicCopyNotServed, settlePublicCopy, type PublicCopy } from './publicCopies'
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -121,26 +121,30 @@ export async function publishPublicly(
 
   // encryptionMode 'none' is what makes this readable by other clients. Every
   // other upload path in stash uses 'e2e'.
-  const copy: PublicCopy = { pubkey: authPort.pubkey ?? '', sha256: hash, fileId: file.id ?? '' }
-  if (!wasPublic) beginPublicCopy(copy)
+  const noted = { pubkey: authPort.pubkey ?? '', sha256: hash, fileId: file.id ?? '' }
+  const copy: PublicCopy | null = wasPublic ? null : beginPublicCopy(noted)
   try {
     const result = await API.uploadFile(blob, authHeader, 'none')
     const sha256 = (result.sha256 as string | undefined) ?? hash
     const url = publicBlobUrl(sha256)
-    settlePublicCopy(copy)
+    settlePublicCopy(copy ?? { ...noted, at: 0 })
     return { sha256, url }
   } catch (err) {
-    const why = (err as Error).message
-    if (wasPublic) {
+    const why = (err as Error).message.replace(/\.$/, '')
+    if (!copy) {
       throw new Error(`Publishing failed (${why}). A copy with these contents was already public before, and still is.`)
     }
-    publicCopyUnsettled(copy)
-    await takeDownPublicCopy(copy)
-    throw new Error(`Not published: ${why}. No public copy was left behind.`)
+    const failed = publicCopyFailed(copy)
+    const found = await takeDownPublicCopy(failed)
+    throw new Error(
+      found === 'taken down'
+        ? `Not published: ${why}. The public copy that was left behind is taken down.`
+        : `Not published: ${why}. We will check again that no public copy appears.`,
+    )
   }
 }
 
-/** A publish did not end cleanly, and its copy is not known to be gone. */
+/** A publish did not end cleanly, and its copy is served, or that cannot be told. */
 export class MayBePublicError extends Error {
   constructor(reason: string) {
     super(`This file may still be public: ${reason}. Take it down, or try to publish it again.`)
@@ -148,30 +152,71 @@ export class MayBePublicError extends Error {
   }
 }
 
-/** Wait before the second look: an upload that "failed" here may still be landing. */
-const LANDING_MS = 3000
+/** Our copy is gone, and the same bytes are still served: somebody else published them too. */
+export class PublishedBySomebodyElseError extends Error {
+  constructor() {
+    super(
+      'Your copy is taken down. The address still works, because somebody else published a file with exactly the same contents. Only they can take that one down.',
+    )
+    this.name = 'PublishedBySomebodyElseError'
+  }
+}
 
 /**
- * Take down the copy of a publish that failed, and check that it is gone. What
- * the file server says about serving it decides, not whether the delete was
- * accepted. Throws MayBePublicError, keeping the note, when it is not gone.
+ * Take down the copy of a publish that did not end cleanly. What the file
+ * server says about serving it decides, not whether the delete was accepted.
+ * Resolves with whether there was one. The note stays until no upload can land
+ * any more (publicCopies.ts). Throws when the copy is still served, or when
+ * that cannot be told.
  */
-export async function takeDownPublicCopy(copy: PublicCopy): Promise<void> {
+export async function takeDownPublicCopy(copy: PublicCopy): Promise<'taken down' | 'not there'> {
   if (copy.pubkey !== authPort.pubkey) throw new Error('Sign in with the account that published this file to take it down.')
-  let why = 'it is still being served'
   try {
-    for (let look = 0; look < 2; look++) {
-      if (look > 0) await new Promise((r) => setTimeout(r, LANDING_MS))
-      if (!(await isServed(copy.sha256))) continue
-      await unpublish(copy.sha256)
-      if (await isServed(copy.sha256)) throw new MayBePublicError(why)
+    if (!(await isServed(copy.sha256))) {
+      publicCopyNotServed(copy)
+      return 'not there'
     }
+    await unpublish(copy.sha256)
+    if (await isServed(copy.sha256)) throw new PublishedBySomebodyElseError()
   } catch (err) {
-    if (err instanceof MayBePublicError) throw err
-    why = (err as Error).message.replace(/\.$/, '')
-    throw new MayBePublicError(why)
+    if (err instanceof PublishedBySomebodyElseError) throw err
+    throw new MayBePublicError((err as Error).message.replace(/\.$/, ''))
   }
-  settlePublicCopy(copy)
+  publicCopyNotServed(copy, true)
+  return 'taken down'
+}
+
+export type PublicCopyState =
+  /** Served now, or that cannot be told. */
+  | 'may be public'
+  /** Not served, but an upload could still land. */
+  | 'watched'
+  /** Nothing more to do; the note is gone. */
+  | 'settled'
+
+/**
+ * Look at a noted copy again. One that turns up after its publish failed is
+ * taken down, when `takeDown` allows it: that asks the signer, so a caller
+ * does it once, not on every look.
+ */
+export async function lookAtPublicCopy(copy: PublicCopy, takeDown: boolean): Promise<PublicCopyState> {
+  let served: boolean
+  try {
+    served = await isServed(copy.sha256)
+  } catch {
+    return 'may be public'
+  }
+  if (served) {
+    if (!copy.failed || !takeDown) return 'may be public'
+    try {
+      await takeDownPublicCopy(copy)
+    } catch {
+      return 'may be public'
+    }
+    return 'watched'
+  }
+  publicCopyNotServed(copy)
+  return pastLanding(copy) ? 'settled' : 'watched'
 }
 
 /** The published bytes are also a stored file's own, so they were not removed. */

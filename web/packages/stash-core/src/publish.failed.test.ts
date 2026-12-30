@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 // Live 2026-12-30: the app said "Upload failed" and the unencrypted copy was
 // public all the same. A failed publish takes its copy down, checks that it is
 // gone, and otherwise says it may still be public until that is settled.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
   vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example' } })
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => {
     lands: true, // the failing upload leaves its bytes behind
     fails: true,
     refuseDelete: false,
+    alsoElsewhere: false, // somebody else published the same bytes
     checkStatus: 0, // answer the "is it served" check with this instead
     statusAfterUpload: 0, // the same, from the upload on
   }
@@ -36,13 +38,13 @@ vi.mock('./api', () => ({
     },
     deleteFile: async (sha: string) => {
       if (h.refuseDelete) throw new Error('Delete failed')
-      h.stored.delete(sha)
+      if (!h.alsoElsewhere) h.stored.delete(sha)
     },
   },
 }))
 
-import { MayBePublicError, publishPublicly, takeDownPublicCopy } from './publish'
-import { unsettledPublicCopies } from './publicCopies'
+import { lookAtPublicCopy, MayBePublicError, PublishedBySomebodyElseError, publishPublicly, takeDownPublicCopy } from './publish'
+import { beginPublicCopy, LANDING_WINDOW_MS, publicCopyFailed, unsettledPublicCopies } from './publicCopies'
 
 const file = { id: 'f1', name: 'secret name.txt', sha256: 'enc' } as never
 const bytes = async () => new TextEncoder().encode('hello')
@@ -50,7 +52,7 @@ const publish = () => publishPublicly(file, bytes).catch((e: unknown) => e as Er
 let disk: Map<string, string>
 
 beforeEach(() => {
-  Object.assign(h, { uploads: 0, lands: true, fails: true, refuseDelete: false, checkStatus: 0, statusAfterUpload: 0 })
+  Object.assign(h, { uploads: 0, lands: true, fails: true, refuseDelete: false, alsoElsewhere: false, checkStatus: 0, statusAfterUpload: 0 })
   h.stored.clear()
   disk = new Map()
   vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) })
@@ -63,9 +65,10 @@ afterEach(() => vi.restoreAllMocks())
 it('an upload that fails but landed is taken down, and it says nothing is public', async () => {
   const err = await publish()
   expect(err).not.toBeInstanceOf(MayBePublicError)
-  expect((err as Error).message).toMatch(/Not published.*Upload failed.*No public copy/)
+  expect((err as Error).message).toMatch(/Not published.*Upload failed.*left behind is taken down/)
   expect(h.stored.size).toBe(0)
-  expect(unsettledPublicCopies('me')).toEqual([])
+  // Watched on, quietly: a second upload of it could still land.
+  expect(await unsettledPublicCopies('me')).toMatchObject([{ failed: true, down: true }])
 })
 
 it.each([
@@ -76,17 +79,16 @@ it.each([
   const err = await publish()
   expect(err).toBeInstanceOf(MayBePublicError)
   expect((err as Error).message).toMatch(/may still be public/)
-  const [copy] = unsettledPublicCopies('me')
+  const [copy] = await unsettledPublicCopies('me')
   expect(copy.fileId).toBe('f1')
-  expect(unsettledPublicCopies('someone else')).toEqual([])
+  expect(await unsettledPublicCopies('someone else')).toEqual([])
   expect([...disk.values()].join()).not.toContain('secret name')
 
   await expect(takeDownPublicCopy(copy)).rejects.toBeInstanceOf(MayBePublicError)
   h.refuseDelete = false
   h.checkStatus = 0
-  await takeDownPublicCopy(copy)
+  expect(await takeDownPublicCopy(copy)).toBe('taken down')
   expect(h.stored.size).toBe(0)
-  expect(unsettledPublicCopies('me')).toEqual([])
 })
 
 it('publishing again after that settles it', async () => {
@@ -94,7 +96,7 @@ it('publishing again after that settles it', async () => {
   await publish()
   h.fails = false
   expect(await publish()).toMatchObject({ url: expect.stringContaining('https://blobs.example/') })
-  expect(unsettledPublicCopies('me')).toEqual([])
+  expect(await unsettledPublicCopies('me')).toEqual([])
 })
 
 it('a copy that was public before this attempt is not taken down by its failure', async () => {
@@ -112,4 +114,66 @@ it('nothing is uploaded when it cannot be told whether a copy is already public'
   expect((err as Error).message).toMatch(/Nothing was uploaded/)
   expect(h.uploads).toBe(0)
   expect(h.stored.size).toBe(0)
+})
+
+describe('"not there" is proof only once no upload can land any more', () => {
+  const FRESH = { pubkey: 'me', sha256: 'c'.repeat(64), fileId: 'f1' }
+  const failedNote = () => publicCopyFailed(beginPublicCopy(FRESH))
+
+  it('a publish that failed with nothing there says it will look again, and keeps the note', async () => {
+    h.lands = false
+    const err = await publish()
+    expect((err as Error).message).toMatch(/Not published: Upload failed\. We will check again that no public copy appears\./)
+    expect(await unsettledPublicCopies('me')).toHaveLength(1)
+  })
+
+  it('one that lands 5 s later is found and taken down', async () => {
+    vi.useFakeTimers()
+    try {
+      const note = failedNote()
+      expect(await lookAtPublicCopy(note, true)).toBe('watched')
+      vi.advanceTimersByTime(5000)
+      h.stored.add(FRESH.sha256)
+      expect(await lookAtPublicCopy(note, true)).toBe('watched')
+      expect(h.stored.size).toBe(0)
+      vi.advanceTimersByTime(LANDING_WINDOW_MS)
+      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0], true)).toBe('settled')
+      expect(await unsettledPublicCopies('me')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a closed tab: its fresh note stays, and what landed is not taken down unasked', async () => {
+    disk.set('cloistr-stash-unsettled-public-copies', JSON.stringify([{ ...FRESH, at: Date.now() - 3000 }]))
+    const [note] = await unsettledPublicCopies('me')
+    expect(await lookAtPublicCopy(note, true)).toBe('watched')
+    expect(await unsettledPublicCopies('me')).toHaveLength(1)
+    h.stored.add(FRESH.sha256)
+    expect(await lookAtPublicCopy(note, true)).toBe('may be public')
+    expect(h.stored.size).toBe(1)
+  })
+
+  it('a second tab leaves alone what the first one is uploading', async () => {
+    const name = `cloistr-stash-publishing:${FRESH.sha256}`
+    disk.set('cloistr-stash-unsettled-public-copies', JSON.stringify([{ ...FRESH, at: Date.now() }]))
+    vi.stubGlobal('navigator', { locks: { query: async () => ({ held: [{ name }] }) } })
+    expect(await unsettledPublicCopies('me')).toEqual([])
+    expect(disk.get('cloistr-stash-unsettled-public-copies')).toContain(FRESH.sha256)
+    vi.stubGlobal('navigator', { locks: { query: async () => ({ held: [] }) } })
+    expect(await unsettledPublicCopies('me')).toHaveLength(1)
+    vi.stubGlobal('navigator', {}) // a browser without locks, as in the other tests
+  })
+})
+
+it('somebody else published the same bytes: ours is gone, and it says so', async () => {
+  h.alsoElsewhere = true
+  expect(await publish()).toBeInstanceOf(PublishedBySomebodyElseError)
+})
+
+it('a look that hangs gives up', async () => {
+  let signal: AbortSignal | undefined
+  vi.stubGlobal('fetch', async (_u: string, o: RequestInit) => { signal = o.signal!; return new Response('', { status: 404 }) })
+  await publish()
+  expect(signal).toBeInstanceOf(AbortSignal)
 })
