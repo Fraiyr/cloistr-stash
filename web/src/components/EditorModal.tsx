@@ -25,8 +25,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
 import { UnsafeEncodingError } from '@cloistr/stash-core/textFormat'
-import { authPort } from '@cloistr/stash-core/authBridge'
-import { clearDraft, loadDraft, saveDraft, type Draft } from '@cloistr/stash-core/drafts'
+import { Keys, type AccountFence } from '@cloistr/stash-core/keys'
+import { clearDraft, holdEditor, listDrafts, notOpenElsewhere, openDraftSlot, type Draft, type DraftSlot } from '@cloistr/stash-core/drafts'
 import { useToast } from '@cloistr/ui/components'
 import { holdBusy } from '../pwaUpdate'
 import { downloadFile } from './downloadFile'
@@ -36,6 +36,22 @@ type EditorStatus = 'Ready' | 'Loading...' | 'Saving...' | 'Saved' | string
 
 /** How long typing pauses before the text is kept on this device. */
 const DRAFT_DELAY_MS = 500
+
+/** How long to wait for the device to confirm that it keeps the text. */
+const KEEP_TIMEOUT_MS = 3000
+const NOT_KEPT = 'NOT kept on this device: copy your text before you close.'
+
+/** One opening of one file: its own kept text, for the account that opened it. */
+interface Opening {
+  /** Its entry on this device; null when the device or the keys refused one. */
+  slot: DraftSlot | null
+  fence: AccountFence | undefined
+  name: string
+  /** The version the text is typed on. */
+  base: string
+  /** What was last kept: a save that ends late must not clear newer text. */
+  lastText: string
+}
 
 interface EditorModalProps {
   file: StashFile | null
@@ -56,8 +72,10 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
   // The text the file's record on the relay is known to hold.
   const storedText = useRef('')
   const saving = useRef(0)
-  // The account whose drafts these are, fixed when the file was opened.
-  const owner = useRef('')
+  const opening = useRef<Opening | null>(null)
+  // The device refused to keep what is typed (storage full or blocked, keys gone).
+  const [keepFailed, setKeepFailed] = useState(false)
+  const [viewKept, setViewKept] = useState(false)
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const sessionRef = useRef(session)
@@ -69,15 +87,32 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
   const unsavedRef = useRef(unsaved)
   unsavedRef.current = unsaved
 
-  // What was last kept: a save that ends late must not clear newer text.
-  const lastKept = useRef({ fileId: '', text: '' })
-  const keep = (fileId: string, text: string) => {
+  /** Keep the text on this device; true once it is there. */
+  const keep = async (o: Opening, text: string): Promise<boolean> => {
     clearTimeout(draftTimer.current)
-    lastKept.current = { fileId, text }
-    return saveDraft(owner.current, fileId, text).catch((err: Error) =>
-      console.error('Editor: could not keep the text on this device', err),
-    )
+    o.lastText = text
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ok = await Promise.race([
+      (o.slot?.save({ text, base: o.base, name: o.name }) ?? Promise.reject(new Error('no entry for this file'))).then(
+        () => true,
+        (err: Error) => {
+          console.error('Editor: could not keep the text on this device', err)
+          return false
+        },
+      ),
+      new Promise<boolean>((r) => (timer = setTimeout(() => r(false), KEEP_TIMEOUT_MS))),
+    ])
+    clearTimeout(timer)
+    if (opening.current === o) setKeepFailed(!ok)
+    return ok
   }
+  // For the cleanup below, which outlives the render it was made in.
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  const toastRef = useRef(toast)
+  toastRef.current = toast
+  const forget = (o: Opening) =>
+    void o.slot?.clear().catch((err: Error) => console.warn('Editor: kept text not removed', err.message))
 
   // Leaving or reloading the page with unstored text asks first.
   useEffect(() => {
@@ -99,9 +134,10 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     setStatus('Loading...')
     setUnsafe(false)
     setKept(null)
+    setKeepFailed(false)
     setSession(null)
-    owner.current = authPort.pubkey ?? ''
-    const account = owner.current
+    const editor = crypto.randomUUID()
+    const release = holdEditor(editor)
     // The box is uncontrolled: the last file's text must not show for this one.
     if (textareaRef.current) textareaRef.current.value = ''
 
@@ -112,19 +148,36 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     })
       .then(async (s) => {
         // Read before typing starts, so new text never overwrites it unseen.
-        const draft = await loadDraft(account, s.fileId).catch((err: Error) => {
-          console.error('Editor: could not read the kept text', err)
+        const drafts = await listDrafts(s.fence, s.fileId)
+          .then(notOpenElsewhere)
+          .catch((err: Error) => {
+            console.error('Editor: could not read the kept text', err)
+            return []
+          })
+        const slot = await openDraftSlot(s.fence, editor, s.fileId).catch((err: Error) => {
+          console.error('Editor: no place to keep text on this device', err)
           return null
         })
         if (cancelled) {
+          slot?.close()
           void Collaboration.endSession(s.fileId)
           return
         }
         storedText.current = currentText(s)
         setSession(s)
         setStatus('Ready')
-        if (draft && draft.text === storedText.current) void clearDraft(account, s.fileId)
-        else setKept(draft)
+        opening.current = {
+          slot,
+          fence: s.fence,
+          name: file.name ?? '',
+          base: file.sha256,
+          lastText: '',
+        }
+        const stored = drafts.filter((d) => d.text === storedText.current)
+        for (const d of stored) void clearDraft(s.fence, d.editor, d.fileId).catch(() => {})
+        setViewKept(false)
+        setKept(drafts.find((d) => !stored.includes(d)) ?? null)
+        setKeepFailed(!slot)
       })
       .catch((err: Error) => {
         console.error('Editor: could not open the file', err)
@@ -137,6 +190,20 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
 
     return () => {
       cancelled = true
+      // Closed, or taken away by an account switch or a sign-out: the last
+      // words typed are kept too, under the account that typed them.
+      const o = opening.current
+      const s = sessionRef.current
+      if (o && s && unsavedRef.current()) {
+        const text = currentText(s)
+        void keepRef.current(o, text).then((ok) => {
+          if (!ok) toastRef.current.error('Unsaved text from the editor could not be kept on this device.')
+        })
+      }
+      clearTimeout(draftTimer.current)
+      o?.slot?.close()
+      opening.current = null
+      release()
       // Resolve fileId the same way collaboration.ts does it.
       const f = file as Record<string, unknown>
       const fileId =
@@ -197,56 +264,66 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
       yText.insert(0, newValue)
     })
     clearTimeout(draftTimer.current)
-    const { fileId } = session
-    draftTimer.current = setTimeout(() => void keep(fileId, newValue), DRAFT_DELAY_MS)
+    const o = opening.current
+    if (o) draftTimer.current = setTimeout(() => void keep(o, newValue), DRAFT_DELAY_MS)
   }
 
-  const useKept = () => {
-    if (!session || !kept || !textareaRef.current) return
+  const removeKept = (d: Draft) =>
+    void clearDraft(session?.fence, d.editor, d.fileId).catch((err: Error) => console.warn('Editor: kept text not removed', err.message))
+
+  const useKept = async () => {
+    const o = opening.current
+    if (!session || !kept || !o || !textareaRef.current) return
     textareaRef.current.value = kept.text
     setKept(null)
     handleTextareaInput()
+    // The old entry goes only once this editor has its own.
+    if (await keep(o, kept.text)) removeKept(kept)
   }
 
   const discardKept = () => {
-    if (!session) return
-    const { fileId } = session
+    if (!kept) return
+    removeKept(kept)
     setKept(null)
-    void clearDraft(owner.current, fileId)
   }
 
   /** Store the text; true once the file's record names it. Never silent when it is not. */
   const save = async (): Promise<boolean> => {
-    if (!session) return false
-    const { fileId } = session
-    const name = file?.name || 'Your file'
-    const account = owner.current
+    const o = opening.current
+    if (!session || !o) return false
     // False once the editor was closed or shows another file.
-    const here = () => sessionRef.current === session
+    const here = () => opening.current === o
     const release = holdBusy()
     saving.current++
     setStatus('Saving...')
     clearTimeout(draftTimer.current)
-    void keep(fileId, currentText(session))
+    const keeping = keep(o, currentText(session))
     try {
       const text = await Collaboration.saveDocument(session)
+      o.base = session.savedSha256 ?? o.base
       if (here()) {
         storedText.current = text
         setStatus(currentText(session) === text ? 'Saved' : 'Saved, but not what you typed since')
       }
-      const newer = here()
-        ? currentText(session) !== text
-        : lastKept.current.fileId === fileId && lastKept.current.text !== text
-      if (!newer) void clearDraft(account, fileId)
-      else if (here()) void keep(fileId, currentText(session))
+      if (here() && currentText(session) !== text) void keep(o, currentText(session))
+      else if (o.lastText === text) forget(o)
       onSaved?.()
       return true
     } catch (err) {
       console.error('Editor: save failed', err)
-      if (here()) setStatus(`Not saved: ${(err as Error).message}. Your text is kept on this device; try again.`)
+      const isKept = await keeping
+      if (here()) {
+        setStatus(`Not saved: ${(err as Error).message}. ${isKept ? 'Your text is kept on this device; try again.' : NOT_KEPT}`)
+      }
       // Closed already: the status line is gone, so say it where it is seen.
       else {
-        toast.error(`"${name}" was not saved. Your text is kept on this device: open the file again to get it back.`)
+        // Somebody else may be signed in by now: no file name for them.
+        const name = o.fence && Keys.isAccount(o.fence) ? `"${o.name}"` : 'A file edited with the previous account'
+        toast.error(
+          isKept
+            ? `${name} was not saved. Your text is kept on this device: open the file again to get it back.`
+            : `${name} was not saved, and its text could not be kept on this device.`,
+        )
       }
       return false
     } finally {
@@ -256,14 +333,17 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
   }
 
   // Closing with unstored text asks first; the text stays on this device.
-  const requestClose = () => {
-    if (session && unsaved()) {
-      void keep(session.fileId, currentText(session))
+  const requestClose = async () => {
+    const o = opening.current
+    if (session && o && unsaved()) {
+      const isKept = await keep(o, currentText(session))
       if (
         !window.confirm(
           'Your changes are not saved yet.\n\n' +
-            'They are kept on this device, and Stash offers them when you open this file again.\n\n' +
-            'Close anyway?',
+            (isKept
+              ? 'They are kept on this device, and Stash offers them when you open this file again.'
+              : NOT_KEPT) +
+            '\n\nClose anyway?',
         )
       )
         return
@@ -335,7 +415,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
           <button
             type="button"
             className="modal-close"
-            onClick={requestClose}
+            onClick={() => void requestClose()}
             aria-label="Close editor"
           >
             &times;
@@ -345,12 +425,27 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
           {kept && (
             <div className="editor-kept" role="alert">
               <span>You have changes to this file from {new Date(kept.at).toLocaleString()} that were never saved.</span>
-              <button type="button" className="btn btn-small" onClick={useKept}>
+              {!kept.base && <strong>This file may have changed since. Using them replaces its text.</strong>}
+              {kept.base && kept.base !== file?.sha256 && (
+                <strong>
+                  This file was changed since
+                  {file?.created_at ? `, on ${new Date(Number(file.created_at) * 1000).toLocaleString()}` : ''}. Using them
+                  replaces that text.
+                </strong>
+              )}
+              <button type="button" className="btn btn-small" onClick={() => setViewKept(!viewKept)}>
+                {viewKept ? 'Hide them' : 'View them'}
+              </button>
+              <button type="button" className="btn btn-small" onClick={() => void navigator.clipboard?.writeText(kept.text)}>
+                Copy them
+              </button>
+              <button type="button" className="btn btn-small" onClick={() => void useKept()}>
                 Use them
               </button>
               <button type="button" className="btn btn-small" onClick={discardKept}>
                 Discard them
               </button>
+              {viewKept && <pre className="editor-kept-text">{kept.text}</pre>}
             </div>
           )}
           <textarea
@@ -365,7 +460,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
         </div>
         <div className="modal-footer">
           <span id="editor-status" className="editor-status">
-            {isOpen ? status : ''}
+            {isOpen ? (keepFailed && !status.includes(NOT_KEPT) ? `${status}. Your text is ${NOT_KEPT}` : status) : ''}
           </span>
           {unsafe && file && (
             <button
@@ -376,7 +471,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
               Download
             </button>
           )}
-          <button type="button" className="btn" onClick={requestClose}>
+          <button type="button" className="btn" onClick={() => void requestClose()}>
             Close
           </button>
           <button

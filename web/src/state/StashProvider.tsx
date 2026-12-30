@@ -891,7 +891,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const list = Array.from(fileList)
       if (list.length === 0) return
       setUploadItems([])
-      const upsert = (it: UploadItem) =>
+      const pubkey = authPort.pubkey
+      const upsert = (it: UploadItem) => {
+        // After an account switch the list is the next person's.
+        if (authPort.pubkey !== pubkey) return
         setUploadItems((prev) => {
           const idx = prev.findIndex((p) => p.id === it.id)
           if (idx === -1) return [...prev, it]
@@ -899,11 +902,11 @@ export function StashProvider({ children }: { children: ReactNode }) {
           next[idx] = it
           return next
         })
+      }
       // The duplicate check reads the folder fresh: the list on screen can predate
       // a publish that landed late, and a retry of that "failed" upload would
       // then store the file twice.
       let existing = view === 'my-files' ? files : specialFiles
-      const pubkey = authPort.pubkey
       if (pubkey) {
         try {
           existing = filesIn(await fetchDrive(pubkey), folderIdRef.current)
@@ -917,6 +920,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         onItem: upsert,
         isCancelled: (id) => cancelledUploadsRef.current.has(id),
       })
+      if (authPort.pubkey !== pubkey) return
       recordFilesAccess(results.filter((r) => r.status === 'success' && r.sha256).map((r) => r.sha256!))
       for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       await Promise.all([reloadCurrentView(), loadFolderTree()])
@@ -1178,6 +1182,11 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setFiles([])
     setFolders([])
     setSpecialFiles([])
+    setFolderTreeData([])
+    setUploadItems([])
+    setMigrationFiles([])
+    setQuota(null)
+    setError(null)
     dropSearch()
     // A switch or sign-out (not the first sign-in) goes back to My Files: the
     // previous account's section or folder address must not carry over.

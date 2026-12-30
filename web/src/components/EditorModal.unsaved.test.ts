@@ -13,16 +13,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   text: 'one',
   saves: [] as Array<{ text: string; ok: () => void; fail: (e: Error) => void }>,
-  drafts: new Map<string, { text: string; at: number }>(),
+  drafts: new Map<string, { text: string; at: number; base?: string }>(),
+  sameAccount: true,
+  full: false, // the device refuses to keep anything
   toasts: [] as string[],
 }))
 vi.mock('@cloistr/ui/components', () => ({ useToast: () => ({ error: (m: string) => h.toasts.push(m) }) }))
 vi.mock('@cloistr/stash-core/authBridge', () => ({ authPort: { pubkey: 'me' } }))
 vi.mock('@cloistr/stash-core/drafts', () => ({
-  saveDraft: async (_p: string, id: string, text: string) => void h.drafts.set(id, { text, at: 1 }),
-  loadDraft: async (_p: string, id: string) => h.drafts.get(id) ?? null,
-  clearDraft: async (_p: string, id: string) => void h.drafts.delete(id),
+  holdEditor: () => () => {},
+  notOpenElsewhere: async (d: unknown) => d,
+  openDraftSlot: async (_f: unknown, _e: string, id: string) => {
+    let closed = false
+    return {
+      save: async (d: { text: string; base: string }) => {
+        if (closed) throw new Error('the editor was closed')
+        if (h.full) throw new Error('QuotaExceededError')
+        h.drafts.set(id, { ...d, at: 1 })
+      },
+      clear: async () => void h.drafts.delete(id),
+      close: () => { closed = true },
+    }
+  },
+  listDrafts: async (_f: unknown, id: string) => (h.drafts.has(id) ? [{ fileId: id, editor: 'e', name: 'a.txt', ...h.drafts.get(id)! }] : []),
+  clearDraft: async (_f: unknown, _e: string, id: string) => void h.drafts.delete(id),
 }))
+vi.mock('@cloistr/stash-core/keys', () => ({ Keys: { isAccount: () => h.sameAccount } }))
 vi.mock('./downloadFile', () => ({ downloadFile: async () => {} }))
 vi.mock('@cloistr/stash-core/textFormat', () => ({ UnsafeEncodingError: class extends Error {} }))
 vi.mock('@cloistr/stash-core/collaboration', () => {
@@ -36,7 +52,7 @@ vi.mock('@cloistr/stash-core/collaboration', () => {
       observe: () => {},
       unobserve: () => {},
     }
-    return { fileId: file.id, yDoc: { getText: () => y, transact: (f: () => void) => f() } }
+    return { fileId: file.id, fence: {}, yDoc: { getText: () => y, transact: (f: () => void) => f() } }
   }
   return {
     Collaboration: {
@@ -65,6 +81,7 @@ const show = async (f: unknown) => {
 const box = () => host.querySelector('textarea')!
 const type = (t: string) => act(async () => { box().value = t; box().dispatchEvent(new Event('input', { bubbles: true })) })
 const click = (label: string) => act(async () => {
+  await Promise.resolve()
   ;[...host.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === label)!.click()
 })
 const status = () => host.querySelector('#editor-status')!.textContent
@@ -72,7 +89,7 @@ const leaving = () => { const e = new Event('beforeunload', { cancelable: true }
 
 beforeEach(async () => {
   ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-  h.text = 'one'; h.saves.length = 0; h.drafts.clear(); h.toasts.length = 0
+  h.text = 'one'; h.saves.length = 0; h.drafts.clear(); h.toasts.length = 0; h.full = false; h.sameAccount = true
   onClose = vi.fn<() => void>()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   host = document.body.appendChild(document.createElement('div'))
@@ -173,7 +190,7 @@ it('a save that ends after closing does not clear newer kept text', async () => 
 describe('opening a file with kept text', () => {
   it('offers it, and puts it back when asked', async () => {
     await show(null)
-    h.drafts.set('f1', { text: 'lost work', at: 1 })
+    h.drafts.set('f1', { text: 'lost work', at: 1, base: 'x' })
     await show(file)
     expect(box().value).toBe('one')
     expect(host.textContent).toMatch(/changes.*never saved/i)
@@ -186,7 +203,7 @@ describe('opening a file with kept text', () => {
 
   it('discards it only when asked', async () => {
     await show(null)
-    h.drafts.set('f1', { text: 'lost work', at: 1 })
+    h.drafts.set('f1', { text: 'lost work', at: 1, base: 'x' })
     await show(file)
     await click('Discard them')
     await settle()
@@ -202,4 +219,75 @@ it('a list reload never remounts the editor: the dialogs keep one place in every
   const returns = body.match(/^ {2,4}(if \(loading\) )?return\b.*/gm)!
   expect(returns.length).toBeGreaterThanOrEqual(5)
   expect(returns.filter((r) => !r.includes('withModals('))).toEqual([])
+})
+
+describe('kept text on a file that changed since', () => {
+  it('says so, and offers to view or copy it', async () => {
+    await show(null)
+    h.drafts.set('f1', { text: 'lost work', at: 1, base: 'older' })
+    await show(file)
+    expect(host.textContent).toContain('This file was changed since')
+    expect(host.textContent).toContain('Using them replaces that text')
+    await click('View them')
+    expect(host.querySelector('.editor-kept-text')!.textContent).toBe('lost work')
+    expect(box().value).toBe('one')
+  })
+
+  it('says nothing of the kind when it did not', async () => {
+    await show(null)
+    h.drafts.set('f1', { text: 'lost work', at: 1, base: 'x' })
+    await show(file)
+    expect(host.textContent).not.toContain('changed since')
+  })
+})
+
+describe('the device cannot keep the text', () => {
+  it('closing says so instead of promising it is kept', async () => {
+    h.full = true
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await type('two')
+    await click('Close')
+    await settle()
+    expect(ask.mock.calls[0][0]).toMatch(/NOT kept on this device: copy your text/)
+    expect(ask.mock.calls[0][0]).not.toMatch(/offers them/)
+    expect(status()).toContain('NOT kept')
+  })
+
+  it('so does a failed save', async () => {
+    h.full = true
+    await type('two')
+    await click('Save')
+    await act(async () => h.saves[0].fail(new Error('relay down')))
+    await settle()
+    expect(status()).toMatch(/Not saved: relay down\. NOT kept on this device/)
+  })
+})
+
+describe('an account switch with the editor open', () => {
+  it('keeps the last words typed, and the text leaves the screen', async () => {
+    await type('typed just now')
+    await act(async () => root.render(null)) // what a new key on the screen does
+    await settle()
+    expect(h.drafts.get('f1')?.text).toBe('typed just now')
+    expect(host.textContent).toBe('')
+  })
+
+  it('a save that fails after it does not name the file to the next person', async () => {
+    await type('two')
+    await click('Save')
+    await act(async () => root.render(null))
+    h.sameAccount = false
+    await act(async () => h.saves[0].fail(new Error('account changed')))
+    await settle()
+    expect(h.toasts.join()).toMatch(/was not saved/)
+    expect(h.toasts.join()).not.toContain('a.txt')
+  })
+
+  it('says so when they could not be kept', async () => {
+    h.full = true
+    await type('two')
+    await act(async () => root.render(null))
+    await settle()
+    expect(h.toasts.join()).toMatch(/could not be kept/)
+  })
 })
