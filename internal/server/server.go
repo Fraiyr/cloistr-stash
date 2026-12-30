@@ -1433,8 +1433,9 @@ func isBlobHash(id string) bool {
 	return true
 }
 
-// setNoFraming stops other sites from framing a page (clickjacking).
+// setNoFraming stops other sites from framing a page (clickjacking), and holds
+// it to the app's own scripts.
 func setNoFraming(w http.ResponseWriter) {
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; "+scriptPolicy)
 	w.Header().Set("X-Frame-Options", "DENY")
 }

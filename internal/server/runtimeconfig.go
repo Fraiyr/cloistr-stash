@@ -100,12 +100,17 @@ func (s *Server) handleConfigJS(w http.ResponseWriter, r *http.Request) {
 // framed, and only by the configured parents; every other page refuses.
 func (s *Server) setFrameHeaders(w http.ResponseWriter, path string) {
 	if isEmbedPath(path) && s.runtimeConfig.EmbedParents != "" {
-		w.Header().Set("Content-Security-Policy", "frame-ancestors "+s.runtimeConfig.EmbedParents)
+		w.Header().Set("Content-Security-Policy", "frame-ancestors "+s.runtimeConfig.EmbedParents+"; "+scriptPolicy)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'; "+scriptPolicy)
 	w.Header().Set("X-Frame-Options", "DENY")
 }
+
+// scriptPolicy lets the app run only scripts this server serves. Pages made
+// from blob: addresses inherit it. 'wasm-unsafe-eval' allows WebAssembly, which
+// the encryption library needs, and nothing else.
+const scriptPolicy = "script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'"
 
 // isEmbedPath cleans first, so /embed/../ cannot carry the embed's framing
 // permission onto the main app.
