@@ -16,7 +16,6 @@ import { UploadButton, UploadProgress } from './components/UploadBar'
 import { SearchBar } from './components/SearchBar'
 import { NewButton } from './components/NewButton'
 import { NewFolderModal } from './components/NewFolderModal'
-import { MigrationModal } from './components/MigrationModal'
 import { BackupModal } from './components/BackupModal'
 import { ActivityModal } from './components/ActivityModal'
 import { NIP46Dialog } from './components/NIP46Dialog'
@@ -149,7 +148,7 @@ export default function App() {
     const e = authState.error as { message?: string } | string
     toast.error(`Could not sign in: ${typeof e === 'string' ? e : (e.message ?? 'your signer did not connect')}`)
   }, [connectFailed, screen, authState?.error, toast])
-  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, uploadFiles, uploadDirectory, view, currentFolderId, migrationFiles, dismissMigration } = useStash()
+  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, uploadFiles, uploadDirectory, view, currentFolderId } = useStash()
   // openAddress changes whenever the folder tree loads; read it through a ref so
   // the sign-in effect below does not re-run (and reload) each time.
   const openAddressRef = useRef(openAddress)
@@ -377,15 +376,6 @@ export default function App() {
               onClose={() => setNewFolderOpen(false)}
             />
             <KeyboardShortcuts onNewFolder={() => setNewFolderOpen(true)} />
-            <MigrationModal
-              unencryptedFiles={migrationFiles}
-              folderId={currentFolderId}
-              onClose={dismissMigration}
-              onComplete={() => {
-                dismissMigration()
-                void loadFiles()
-              }}
-            />
             <BackupModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} />
             <ActivityModal isOpen={activityOpen} onClose={() => setActivityOpen(false)} />
             <NotificationsModal
