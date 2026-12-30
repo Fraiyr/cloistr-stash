@@ -25,8 +25,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
 import { UnsafeEncodingError } from '@cloistr/stash-core/textFormat'
-import type { AccountFence } from '@cloistr/stash-core/keys'
-import { clearDraft, holdEditor, listDrafts, notOpenElsewhere, saveDraft, type Draft } from '@cloistr/stash-core/drafts'
+import { Keys, type AccountFence } from '@cloistr/stash-core/keys'
+import { clearDraft, holdEditor, listDrafts, notOpenElsewhere, openDraftSlot, type Draft, type DraftSlot } from '@cloistr/stash-core/drafts'
 import { useToast } from '@cloistr/ui/components'
 import { holdBusy } from '../pwaUpdate'
 import { downloadFile } from './downloadFile'
@@ -43,9 +43,9 @@ const NOT_KEPT = 'NOT kept on this device: copy your text before you close.'
 
 /** One opening of one file: its own kept text, for the account that opened it. */
 interface Opening {
-  editor: string
+  /** Its entry on this device; null when the device or the keys refused one. */
+  slot: DraftSlot | null
   fence: AccountFence | undefined
-  fileId: string
   name: string
   /** The version the text is typed on. */
   base: string
@@ -93,7 +93,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     o.lastText = text
     let timer: ReturnType<typeof setTimeout> | undefined
     const ok = await Promise.race([
-      saveDraft(o.fence, o.editor, o.fileId, { text, base: o.base, name: o.name }).then(
+      (o.slot?.save({ text, base: o.base, name: o.name }) ?? Promise.reject(new Error('no entry for this file'))).then(
         () => true,
         (err: Error) => {
           console.error('Editor: could not keep the text on this device', err)
@@ -106,8 +106,13 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     if (opening.current === o) setKeepFailed(!ok)
     return ok
   }
+  // For the cleanup below, which outlives the render it was made in.
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  const toastRef = useRef(toast)
+  toastRef.current = toast
   const forget = (o: Opening) =>
-    void clearDraft(o.fence, o.editor, o.fileId).catch((err: Error) => console.warn('Editor: kept text not removed', err.message))
+    void o.slot?.clear().catch((err: Error) => console.warn('Editor: kept text not removed', err.message))
 
   // Leaving or reloading the page with unstored text asks first.
   useEffect(() => {
@@ -149,7 +154,12 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
             console.error('Editor: could not read the kept text', err)
             return []
           })
+        const slot = await openDraftSlot(s.fence, editor, s.fileId).catch((err: Error) => {
+          console.error('Editor: no place to keep text on this device', err)
+          return null
+        })
         if (cancelled) {
+          slot?.close()
           void Collaboration.endSession(s.fileId)
           return
         }
@@ -157,9 +167,8 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
         setSession(s)
         setStatus('Ready')
         opening.current = {
-          editor,
+          slot,
           fence: s.fence,
-          fileId: s.fileId,
           name: file.name ?? '',
           base: file.sha256,
           lastText: '',
@@ -168,6 +177,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
         for (const d of stored) void clearDraft(s.fence, d.editor, d.fileId).catch(() => {})
         setViewKept(false)
         setKept(drafts.find((d) => !stored.includes(d)) ?? null)
+        setKeepFailed(!slot)
       })
       .catch((err: Error) => {
         console.error('Editor: could not open the file', err)
@@ -180,6 +190,18 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
 
     return () => {
       cancelled = true
+      // Closed, or taken away by an account switch or a sign-out: the last
+      // words typed are kept too, under the account that typed them.
+      const o = opening.current
+      const s = sessionRef.current
+      if (o && s && unsavedRef.current()) {
+        const text = currentText(s)
+        void keepRef.current(o, text).then((ok) => {
+          if (!ok) toastRef.current.error('Unsaved text from the editor could not be kept on this device.')
+        })
+      }
+      clearTimeout(draftTimer.current)
+      o?.slot?.close()
       opening.current = null
       release()
       // Resolve fileId the same way collaboration.ts does it.
@@ -270,7 +292,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     const o = opening.current
     if (!session || !o) return false
     // False once the editor was closed or shows another file.
-    const here = () => sessionRef.current === session
+    const here = () => opening.current === o
     const release = holdBusy()
     saving.current++
     setStatus('Saving...')
@@ -295,10 +317,12 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
       }
       // Closed already: the status line is gone, so say it where it is seen.
       else {
+        // Somebody else may be signed in by now: no file name for them.
+        const name = o.fence && Keys.isAccount(o.fence) ? `"${o.name}"` : 'A file edited with the previous account'
         toast.error(
           isKept
-            ? `"${o.name}" was not saved. Your text is kept on this device: open the file again to get it back.`
-            : `"${o.name}" was not saved, and its text could not be kept on this device.`,
+            ? `${name} was not saved. Your text is kept on this device: open the file again to get it back.`
+            : `${name} was not saved, and its text could not be kept on this device.`,
         )
       }
       return false
@@ -401,7 +425,8 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
           {kept && (
             <div className="editor-kept" role="alert">
               <span>You have changes to this file from {new Date(kept.at).toLocaleString()} that were never saved.</span>
-              {kept.base !== file?.sha256 && (
+              {!kept.base && <strong>This file may have changed since. Using them replaces its text.</strong>}
+              {kept.base && kept.base !== file?.sha256 && (
                 <strong>
                   This file was changed since
                   {file?.created_at ? `, on ${new Date(Number(file.created_at) * 1000).toLocaleString()}` : ''}. Using them

@@ -2,7 +2,7 @@
 // each person's own, each editor's own.
 import { beforeEach, expect, it, vi } from 'vitest'
 import { Crypto } from './crypto'
-import { clearDraft, listDrafts, saveDraft, setDraftStore, type DraftStore } from './drafts'
+import { clearDraft, listDrafts, openDraftSlot, setDraftStore, type DraftStore, type DraftText } from './drafts'
 import { MemoryDriveIndexStore } from './driveIndex'
 import { Keys, type AccountFence } from './keys'
 
@@ -25,6 +25,8 @@ const A: AccountFence = { pubkey: 'a'.repeat(64), epoch: 1 }
 const B: AccountFence = { pubkey: 'b'.repeat(64), epoch: 2 }
 const roots = { [A.pubkey]: new Uint8Array(32).fill(1), [B.pubkey]: new Uint8Array(32).fill(2) }
 const t = (text: string) => ({ text, base: 'sha', name: 'plan.txt' })
+const saveDraft = async (f: AccountFence | undefined, editor: string, fileId: string, d: DraftText) =>
+  (await openDraftSlot(f, editor, fileId)).save(d)
 let store: Store
 let signedIn: AccountFence
 
@@ -60,14 +62,27 @@ it('two tabs on one file keep their own text and never clear the other', async (
   expect((await listDrafts(A, 'f1')).map((d) => d.text)).toEqual(['one'])
 })
 
-it("a write that runs after an account switch is refused: A's text stays A's", async () => {
-  await saveDraft(A, 'e1', 'f1', t('good copy'))
+it("the last write after an account switch is A's: A can open it, B sees nothing", async () => {
+  const slot = await openDraftSlot(A, 'e1', 'f1')
+  await slot.save(t('good copy'))
   signedIn = B
-  await expect(saveDraft(A, 'e1', 'f1', t('late write'))).rejects.toThrow()
-  await expect(clearDraft(A, 'e1', 'f1')).rejects.toThrow()
+  await slot.save(t('last words'))
+  slot.close()
+  await expect(slot.save(t('too late'))).rejects.toThrow()
   expect(await listDrafts(B)).toEqual([])
+  await expect(listDrafts(A)).rejects.toThrow()
+  await expect(clearDraft(A, 'e1', 'f1')).rejects.toThrow()
+  await expect(openDraftSlot(A, 'e2', 'f1')).rejects.toThrow()
   signedIn = A
-  expect((await listDrafts(A, 'f1')).map((d) => d.text)).toEqual(['good copy'])
+  expect((await listDrafts(A, 'f1')).map((d) => d.text)).toEqual(['last words'])
+})
+
+it('a write asked for just before the editor closes still lands', async () => {
+  const slot = await openDraftSlot(A, 'e1', 'f1')
+  const writing = slot.save(t('last words'))
+  slot.close()
+  await writing
+  expect((await listDrafts(A, 'f1')).map((d) => d.text)).toEqual(['last words'])
 })
 
 it('a switch while the root key loads writes nothing', async () => {
@@ -89,7 +104,8 @@ it('a removal asked for after a write wins, however slow the write is', async ()
     await new Promise((r) => setTimeout(r, 20))
     await put(k, d)
   })
-  void saveDraft(A, 'e1', 'f1', t('old'))
-  await clearDraft(A, 'e1', 'f1')
+  const slot = await openDraftSlot(A, 'e1', 'f1')
+  void slot.save(t('old'))
+  await slot.clear()
   expect(await listDrafts(A)).toEqual([])
 })

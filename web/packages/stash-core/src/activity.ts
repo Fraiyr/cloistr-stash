@@ -8,6 +8,8 @@
 // localStorage under 'cloistr-activity-log' exactly as the legacy app did so
 // existing users retain their history after the React migration.
 
+import { authPort } from './authBridge'
+
 export type ActivityType =
   | 'upload'
   | 'download'
@@ -28,12 +30,19 @@ export interface ActivityEntry {
   timestamp: number
 }
 
-const ACTIVITY_STORAGE_KEY = 'cloistr-activity-log'
+// Per account: the entries name files. The first version kept one log for
+// everyone who used this browser; nobody can say whose it is, so it goes.
+const LEGACY_KEY = 'cloistr-activity-log'
+const storageKey = () => {
+  localStorage.removeItem(LEGACY_KEY)
+  return authPort.pubkey ? `${LEGACY_KEY}:${authPort.pubkey}` : null
+}
 const MAX_ACTIVITY_ITEMS = 500
 
 function load(): ActivityEntry[] {
   try {
-    const stored = localStorage.getItem(ACTIVITY_STORAGE_KEY)
+    const key = storageKey()
+    const stored = key && localStorage.getItem(key)
     return stored ? (JSON.parse(stored) as ActivityEntry[]) : []
   } catch {
     return []
@@ -43,7 +52,8 @@ function load(): ActivityEntry[] {
 function save(entries: ActivityEntry[]): void {
   try {
     const trimmed = entries.length > MAX_ACTIVITY_ITEMS ? entries.slice(-MAX_ACTIVITY_ITEMS) : entries
-    localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(trimmed))
+    const key = storageKey()
+    if (key) localStorage.setItem(key, JSON.stringify(trimmed))
   } catch (e) {
     console.error('Failed to save activity log:', e)
   }
@@ -67,7 +77,8 @@ export function getActivityEntries(filter: ActivityType | 'all' = 'all'): Activi
 /** Erase the entire log from localStorage. */
 export function clearActivity(): void {
   try {
-    localStorage.removeItem(ACTIVITY_STORAGE_KEY)
+    const key = storageKey()
+    if (key) localStorage.removeItem(key)
   } catch {
     // ignore
   }

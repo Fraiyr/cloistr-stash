@@ -169,6 +169,15 @@ export default function App() {
   // Folder-upload error notice (e.g. auth not ready when a folder is dropped).
   const [folderUploadError, setFolderUploadError] = useState<string | null>(null)
 
+  // Dialogs opened by one account do not stay open for the next.
+  useEffect(() => {
+    setNewFolderOpen(false)
+    setBackupOpen(false)
+    setActivityOpen(false)
+    setNotificationsOpen(false)
+    setFolderUploadError(null)
+  }, [pubkey])
+
   const toggleCollapsed = () =>
     setSidebarCollapsed((c) => {
       const next = !c
@@ -264,6 +273,10 @@ export default function App() {
       <main className="stash-main">
         {screen === 'app' ? (
           <AppShell
+            // One screen per account: a switch in the header keeps isConnected
+            // true, and without this the open editor, dialogs, search box and
+            // upload list went on showing the previous account's data.
+            key={pubkey ?? ''}
             serviceId="stash"
             // The shell's toggle drives STASH's collapse state, not a second
             // one of its own. Without these the shell flipped an internal flag
@@ -367,7 +380,7 @@ export default function App() {
                   </button>
                 </div>
               )}
-              <FileBrowser />
+              <FileBrowser account={pubkey ?? null} />
             </div>
             <UploadProgress />
             {/* New Folder modal — always in DOM; visibility via .hidden class. */}

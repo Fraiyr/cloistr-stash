@@ -60,7 +60,7 @@ interface RenameTarget {
   folder?: StashFolder
 }
 
-export function FileBrowser() {
+export function FileBrowser({ account }: { account: string | null }) {
   const {
     view,
     folders,
@@ -426,7 +426,7 @@ export function FileBrowser() {
   const withModals = (body: ReactNode) => (
     <>
       {modals}
-      {view === 'my-files' && !currentFolderId && <KeptTextList />}
+      {view === 'my-files' && !currentFolderId && <KeptTextList account={account} />}
       {body}
     </>
   )

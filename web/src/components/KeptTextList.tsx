@@ -6,24 +6,45 @@ import { useEffect, useState } from 'react'
 import { clearDraft, listDrafts, notOpenElsewhere, onDraftsChange, type Draft } from '@cloistr/stash-core/drafts'
 import { Keys } from '@cloistr/stash-core/keys'
 
-export function KeptTextList() {
+/** `account` is who the screen is for: nobody else's texts are ever shown. */
+export function KeptTextList({ account }: { account: string | null }) {
   const [drafts, setDrafts] = useState<Draft[]>([])
 
   useEffect(() => {
     let gone = false
-    const load = () =>
-      void listDrafts(Keys.accountFence())
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let tries = 0
+    setDrafts([])
+    const load = () => {
+      clearTimeout(retry)
+      const fence = Keys.accountFence()
+      // During a switch the keys still belong to the previous account.
+      if (!account || fence?.pubkey !== account) {
+        setDrafts([])
+        if (account) retry = setTimeout(load, 500)
+        return
+      }
+      const mine = () => !gone && Keys.isAccount(fence)
+      void listDrafts(fence)
         .then(notOpenElsewhere)
-        .then((d) => !gone && setDrafts(d), () => !gone && setDrafts([]))
+        .then(
+          (d) => mine() && setDrafts(d),
+          () => {
+            // The signer may still be waking up after a reload.
+            if (mine() && tries++ < 10) retry = setTimeout(load, 2000)
+          },
+        )
+    }
     load()
     const off = onDraftsChange(load)
     window.addEventListener('focus', load)
     return () => {
       gone = true
+      clearTimeout(retry)
       off()
       window.removeEventListener('focus', load)
     }
-  }, [])
+  }, [account])
 
   const remove = (d: Draft) => {
     if (!window.confirm(`Delete the unsaved text of "${d.name || 'this file'}" from this device? This cannot be undone.`)) return
