@@ -28,7 +28,19 @@
 // framing is "we stop serving it, but anything already downloaded is out of our
 // reach" — not "this is permanent", and not "this fully retracts it" either.
 
-import { beginPublicCopy, isServed, pastLanding, publicCopyFailed, publicCopyNotServed, settlePublicCopy, type PublicCopy } from './publicCopies'
+import {
+  askedOnce,
+  beginPublicCopy,
+  isServed,
+  isUploading,
+  mayTakeDownUnasked,
+  notedPublicCopy,
+  pastLanding,
+  publicCopyFailed,
+  publicCopyNotServed,
+  settlePublicCopy,
+  type PublicCopy,
+} from './publicCopies'
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -122,7 +134,10 @@ export async function publishPublicly(
   // encryptionMode 'none' is what makes this readable by other clients. Every
   // other upload path in stash uses 'e2e'.
   const noted = { pubkey: authPort.pubkey ?? '', sha256: hash, fileId: file.id ?? '' }
-  const copy: PublicCopy | null = wasPublic ? null : beginPublicCopy(noted)
+  // A copy that is there with a note is an earlier attempt's that landed late:
+  // noted again, so that no tab takes it down while this attempt runs.
+  const earlier = wasPublic && notedPublicCopy(noted.pubkey, hash) !== undefined
+  const copy: PublicCopy | null = wasPublic && !earlier ? null : beginPublicCopy(noted)
   try {
     const result = await API.uploadFile(blob, authHeader, 'none')
     const sha256 = (result.sha256 as string | undefined) ?? hash
@@ -134,7 +149,8 @@ export async function publishPublicly(
     if (!copy) {
       throw new Error(`Publishing failed (${why}). A copy with these contents was already public before, and still is.`)
     }
-    const failed = publicCopyFailed(copy)
+    const failed = publicCopyFailed(copy, wasPublic)
+    if (earlier) throw new MayBePublicError(`${why}, and an earlier try left a copy`)
     const found = await takeDownPublicCopy(failed)
     throw new Error(
       found === 'taken down'
@@ -195,11 +211,11 @@ export type PublicCopyState =
   | 'settled'
 
 /**
- * Look at a noted copy again. One that turns up after its publish failed is
- * taken down, when `takeDown` allows it: that asks the signer, so a caller
- * does it once, not on every look.
+ * Look at a noted copy again. One that turns up right after its publish failed
+ * in this page is taken down (once: it asks the signer). Any other is left for
+ * the person to decide: they may have published it on purpose since.
  */
-export async function lookAtPublicCopy(copy: PublicCopy, takeDown: boolean): Promise<PublicCopyState> {
+export async function lookAtPublicCopy(copy: PublicCopy): Promise<PublicCopyState> {
   let served: boolean
   try {
     served = await isServed(copy.sha256)
@@ -207,10 +223,12 @@ export async function lookAtPublicCopy(copy: PublicCopy, takeDown: boolean): Pro
     return 'may be public'
   }
   if (served) {
-    if (!copy.failed || !takeDown) return 'may be public'
+    if (copy.pubkey !== authPort.pubkey || !mayTakeDownUnasked(copy)) return 'may be public'
+    if (await isUploading(copy.sha256)) return 'watched' // a retry has just begun
     try {
       await takeDownPublicCopy(copy)
     } catch {
+      askedOnce(copy)
       return 'may be public'
     }
     return 'watched'

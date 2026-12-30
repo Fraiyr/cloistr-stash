@@ -44,7 +44,10 @@ vi.mock('./api', () => ({
 }))
 
 import { lookAtPublicCopy, MayBePublicError, PublishedBySomebodyElseError, publishPublicly, takeDownPublicCopy } from './publish'
-import { beginPublicCopy, LANDING_WINDOW_MS, publicCopyFailed, unsettledPublicCopies } from './publicCopies'
+import { beginPublicCopy, LANDING_WINDOW_MS, publicCopyFailed, settlePublicCopy, unsettledPublicCopies } from './publicCopies'
+
+const KEY = 'cloistr-stash-unsettled-public-copies'
+const MINUTE = 60_000
 
 const file = { id: 'f1', name: 'secret name.txt', sha256: 'enc' } as never
 const bytes = async () => new TextEncoder().encode('hello')
@@ -131,26 +134,81 @@ describe('"not there" is proof only once no upload can land any more', () => {
     vi.useFakeTimers()
     try {
       const note = failedNote()
-      expect(await lookAtPublicCopy(note, true)).toBe('watched')
+      expect(await lookAtPublicCopy(note)).toBe('watched')
       vi.advanceTimersByTime(5000)
       h.stored.add(FRESH.sha256)
-      expect(await lookAtPublicCopy(note, true)).toBe('watched')
+      expect(await lookAtPublicCopy(note)).toBe('watched')
       expect(h.stored.size).toBe(0)
       vi.advanceTimersByTime(LANDING_WINDOW_MS)
-      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0], true)).toBe('settled')
+      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('settled')
       expect(await unsettledPublicCopies('me')).toEqual([])
     } finally {
       vi.useRealTimers()
     }
   })
 
+  it('a long upload that fails after 20 minutes is watched from its failure on', async () => {
+    vi.useFakeTimers()
+    try {
+      const begun = beginPublicCopy(FRESH)
+      vi.advanceTimersByTime(20 * MINUTE)
+      const note = publicCopyFailed(begun)
+      expect(await lookAtPublicCopy(note)).toBe('watched')
+      expect(await unsettledPublicCopies('me')).toHaveLength(1)
+      vi.advanceTimersByTime(5000)
+      h.stored.add(FRESH.sha256)
+      await lookAtPublicCopy(note)
+      expect(h.stored.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a closed tab during a long upload: counted from the first look that finds nobody uploading', async () => {
+    vi.useFakeTimers()
+    try {
+      disk.set(KEY, JSON.stringify([{ ...FRESH, at: Date.now() - 25 * MINUTE }]))
+      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('watched')
+      vi.advanceTimersByTime(14 * MINUTE)
+      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('watched')
+      vi.advanceTimersByTime(2 * MINUTE)
+      expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('settled')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('published on purpose since: a failed note from another visit, or over a minute old, deletes nothing', async () => {
+    h.stored.add(FRESH.sha256)
+    disk.set(KEY, JSON.stringify([{ ...FRESH, at: Date.now() - 60 * MINUTE, failed: true }]))
+    expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('may be public')
+    vi.useFakeTimers()
+    try {
+      const note = failedNote()
+      vi.advanceTimersByTime(MINUTE + 1)
+      expect(await lookAtPublicCopy(note)).toBe('may be public')
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(h.stored.size).toBe(1)
+  })
+
+  it('a retry that has just begun is not taken down by a look', async () => {
+    const note = failedNote()
+    h.stored.add(FRESH.sha256)
+    const retry = beginPublicCopy(FRESH)
+    expect(await lookAtPublicCopy(note)).toBe('watched')
+    expect(h.stored.size).toBe(1)
+    settlePublicCopy(retry) // its upload ends
+  })
+
   it('a closed tab: its fresh note stays, and what landed is not taken down unasked', async () => {
     disk.set('cloistr-stash-unsettled-public-copies', JSON.stringify([{ ...FRESH, at: Date.now() - 3000 }]))
     const [note] = await unsettledPublicCopies('me')
-    expect(await lookAtPublicCopy(note, true)).toBe('watched')
+    expect(await lookAtPublicCopy(note)).toBe('watched')
     expect(await unsettledPublicCopies('me')).toHaveLength(1)
     h.stored.add(FRESH.sha256)
-    expect(await lookAtPublicCopy(note, true)).toBe('may be public')
+    expect(await lookAtPublicCopy(note)).toBe('may be public')
     expect(h.stored.size).toBe(1)
   })
 
@@ -176,4 +234,15 @@ it('a look that hangs gives up', async () => {
   vi.stubGlobal('fetch', async (_u: string, o: RequestInit) => { signal = o.signal!; return new Response('', { status: 404 }) })
   await publish()
   expect(signal).toBeInstanceOf(AbortSignal)
+})
+
+it('a failed retry over an earlier copy that landed says it may be public, and leaves it', async () => {
+  h.refuseDelete = true
+  await publish() // fails, lands, cannot be taken down
+  h.refuseDelete = false
+  const err = await publish()
+  expect(err).toBeInstanceOf(MayBePublicError)
+  expect((err as Error).message).not.toMatch(/already public before/)
+  expect(h.stored.size).toBe(1)
+  expect(await lookAtPublicCopy((await unsettledPublicCopies('me'))[0])).toBe('may be public')
 })

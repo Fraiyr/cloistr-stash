@@ -24,7 +24,7 @@ vi.mock('@cloistr/stash-core/api', () => ({
   },
 }))
 
-import { LANDING_WINDOW_MS } from '@cloistr/stash-core/publicCopies'
+import { beginPublicCopy, LANDING_WINDOW_MS, publicCopyFailed } from '@cloistr/stash-core/publicCopies'
 import { PublicCopyNotice } from './PublicCopyNotice'
 
 const KEY = 'cloistr-stash-unsettled-public-copies'
@@ -85,26 +85,42 @@ it('one that is not there yet is not forgotten: it says it will look again', asy
 
 it('an old one that never landed needs no notice', async () => {
   h.served = false
-  note(LANDING_WINDOW_MS + 1000)
+  note(LANDING_WINDOW_MS + 1000, { failed: true })
   await show()
   expect(host.textContent).toBe('')
   expect(notes()).toEqual([])
 })
 
-it('one that turns up after a failure is taken down, asking the signer only once', async () => {
-  note(3000, { failed: true })
+const fail = () => publicCopyFailed(beginPublicCopy({ pubkey: 'me', sha256: 'abc', fileId: 'f1' }))
+
+it('one that turns up right after a failure here is taken down without asking', async () => {
+  fail()
   await show()
   expect(h.served).toBe(false)
-  expect(host.textContent).toBe('')
-  h.served = true
+  expect(host.textContent).not.toContain('may still be public')
+})
+
+it('when that is refused, the signer is not asked again on every look', async () => {
   h.refuse = true
-  h.deletes = 0
-  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: KEY })))
-  await settle()
-  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: KEY })))
-  await settle()
+  fail()
+  await show()
+  for (let i = 0; i < 3; i++) {
+    await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: KEY })))
+    await settle()
+  }
   expect(h.deletes).toBe(1)
   expect(host.textContent).toContain('may still be public')
+})
+
+it('a failure from an earlier visit deletes nothing: they decide, and may keep it public', async () => {
+  note(60 * 60_000, { failed: true })
+  await show()
+  expect(h.deletes).toBe(0)
+  expect(host.textContent).toContain('“cat.png” may still be public')
+  await click('Keep it public')
+  expect(host.textContent).toBe('')
+  expect(notes()).toEqual([])
+  expect(h.served).toBe(true)
 })
 
 it('the same bytes published by somebody else: says so, and can be closed', async () => {

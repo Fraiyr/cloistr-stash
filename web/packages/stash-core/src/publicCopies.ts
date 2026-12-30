@@ -2,7 +2,7 @@
 // 2026-12-30: "Publish publicly" said "Upload failed" while the copy was
 // stored and served to anyone. Such a copy is noted BEFORE its upload starts
 // and stays noted, across tabs and reloads, until it is published, or not
-// served LANDING_WINDOW_MS after its upload began: before that, "not served"
+// served LANDING_WINDOW_MS after the upload ended: before that, "not served"
 // can still mean "not landed yet", also after one was taken down (a retry).
 //
 // Kept in localStorage: the copy's hash, the file's id and the account. Never
@@ -14,15 +14,17 @@ export interface PublicCopy {
   pubkey: string
   sha256: string
   fileId: string
-  /** When its upload began, in milliseconds. */
+  /** When its upload began or, once it failed, when it failed, in milliseconds. */
   at: number
+  /** Without a known end (a closed tab): when a look first found nobody uploading it. */
+  idle?: number
   /** The app was told that the upload failed; without it, its outcome is unknown (a closed tab). */
   failed?: boolean
   /** Seen and taken down: watched until its time is up, but no longer news. */
   down?: boolean
 }
 
-/** How long an upload may still land after it began. */
+/** How long an upload may still land after the browser stopped sending it. */
 export const LANDING_WINDOW_MS = 15 * 60_000
 const LOOK_TIMEOUT_MS = 15_000
 
@@ -69,8 +71,18 @@ function stopUploading(sha256: string): void {
   uploadingHere.delete(sha256)
 }
 
+/** Whether some tab is uploading these bytes right now. */
+export async function isUploading(sha256: string): Promise<boolean> {
+  return (await uploading()).has(lockName(sha256))
+}
+
+/** The note this account has for these bytes, if any. */
+export function notedPublicCopy(pubkey: string, sha256: string): PublicCopy | undefined {
+  return read().find((c) => c.pubkey === pubkey && c.sha256 === sha256)
+}
+
 /** Note the copy, before its upload starts. */
-export function beginPublicCopy(c: Omit<PublicCopy, 'at' | 'failed'>): PublicCopy {
+export function beginPublicCopy(c: Pick<PublicCopy, 'pubkey' | 'sha256' | 'fileId'>): PublicCopy {
   const copy = { ...c, at: Date.now() }
   const until = new Promise<void>((r) => uploadingHere.set(c.sha256, r))
   void globalThis.navigator?.locks?.request(lockName(c.sha256), () => until).then(changed, () => {})
@@ -78,9 +90,31 @@ export function beginPublicCopy(c: Omit<PublicCopy, 'at' | 'failed'>): PublicCop
   return copy
 }
 
-/** The upload failed: keep the note, its bytes may be there or still land. */
-export function publicCopyFailed(c: PublicCopy): PublicCopy {
-  const copy = { ...c, failed: true }
+// Failures in this page, by hash. Only these may be taken down unasked, and
+// only right after: later, or on another visit, the same bytes may be public
+// because the person published them on purpose, from here or another app.
+const failedHere = new Map<string, number>()
+const UNASKED_MS = 60_000
+
+/** Whether a copy that turns up now is surely the failed one. */
+export function mayTakeDownUnasked(c: PublicCopy, now = Date.now()): boolean {
+  const at = failedHere.get(c.sha256)
+  return at !== undefined && at === c.at && now - at < UNASKED_MS
+}
+
+/** Not again for this failure: the signer was asked once. */
+export function askedOnce(c: PublicCopy): void {
+  failedHere.delete(c.sha256)
+}
+
+/**
+ * The upload failed: keep the note, its bytes may be there or still land.
+ * `wasThere` says that they were served before this attempt.
+ */
+export function publicCopyFailed(c: PublicCopy, wasThere = false): PublicCopy {
+  const copy = { pubkey: c.pubkey, sha256: c.sha256, fileId: c.fileId, at: Date.now(), failed: true }
+  if (wasThere) failedHere.delete(c.sha256)
+  else failedHere.set(c.sha256, copy.at)
   stopUploading(c.sha256)
   write([...others(c), copy])
   return copy
@@ -100,13 +134,25 @@ export function settlePublicCopy(c: PublicCopy): void {
 
 /** Whether a copy that is not served now can no longer appear. */
 export function pastLanding(c: PublicCopy, now = Date.now()): boolean {
-  return now - c.at > LANDING_WINDOW_MS
+  const ended = c.failed ? c.at : c.idle
+  return ended !== undefined && now - ended > LANDING_WINDOW_MS
 }
 
 /** This account's noted copies; one being uploaded right now, in any tab, is left out. */
 export async function unsettledPublicCopies(pubkey: string | null | undefined): Promise<PublicCopy[]> {
   const busy = await uploading()
-  return read().filter((c) => c.pubkey === pubkey && !busy.has(lockName(c.sha256)))
+  const free = (c: PublicCopy) => c.pubkey === pubkey && !busy.has(lockName(c.sha256))
+  const all = read()
+  // A closed tab: nobody knows when its upload ended, so count from now.
+  if (all.some((c) => free(c) && !c.failed && c.idle === undefined)) {
+    memory = all.map((c) => (free(c) && !c.failed && c.idle === undefined ? { ...c, idle: Date.now() } : c))
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(memory))
+    } catch {
+      // Memory only.
+    }
+  }
+  return read().filter(free)
 }
 
 /** Called when the notes change, here or in another tab. */

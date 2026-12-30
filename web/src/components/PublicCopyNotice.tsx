@@ -1,10 +1,9 @@
 // What became of a "Publish publicly" that did not end cleanly. A copy that may
-// be served is named, with Retry and Take down. One that is not there yet is
-// looked for again until no upload can land any more, also on the next visit;
-// if it turns up after a failure it is taken down.
+// be served is named, with Take down and Keep it public. One that is not there
+// yet is looked for again until no upload can land any more, also on the next
+// visit; if it turns up right after a failure in this page it is taken down.
 
-import { useEffect, useRef, useState } from 'react'
-import { authPort } from '@cloistr/stash-core/authBridge'
+import { useEffect, useState } from 'react'
 import { onPublicCopiesChange, settlePublicCopy, unsettledPublicCopies, type PublicCopy } from '@cloistr/stash-core/publicCopies'
 import { lookAtPublicCopy, PublishedBySomebodyElseError, takeDownPublicCopy, type PublicCopyState } from '@cloistr/stash-core/publish'
 import type { StashFile } from '../state/types'
@@ -26,7 +25,6 @@ export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticePr
   const [said, setSaid] = useState<string | null>(null)
   // Still served after our own delete: somebody else's, so this note can be closed.
   const [elsewhere, setElsewhere] = useState<ReadonlySet<string>>(new Set())
-  const triedTakeDown = useRef(new Set<string>())
 
   useEffect(() => {
     let gone = false
@@ -42,9 +40,7 @@ export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticePr
       clearTimeout(timer)
       const seen: Array<{ copy: PublicCopy; state: PublicCopyState }> = []
       for (const copy of await unsettledPublicCopies(account)) {
-        const mayAct = authPort.isConnected && authPort.pubkey === copy.pubkey && !triedTakeDown.current.has(`${copy.sha256}:${copy.at}`)
-        const state = await lookAtPublicCopy(copy, mayAct)
-        if (mayAct && copy.failed && state === 'may be public') triedTakeDown.current.add(`${copy.sha256}:${copy.at}`)
+        const state = await lookAtPublicCopy(copy)
         if (state !== 'settled') seen.push({ copy, state })
       }
       looking = false
@@ -54,7 +50,7 @@ export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticePr
         again = false
         void look()
       } else if (seen.length > 0) {
-        const young = seen.some(({ copy }) => Date.now() - copy.at < LATER_MS)
+        const young = seen.some(({ copy }) => Date.now() - (copy.idle ?? copy.at) < LATER_MS)
         timer = setTimeout(() => void look(), young ? SOON_MS : LATER_MS)
       }
     }
@@ -118,6 +114,9 @@ export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticePr
             anyone who has its link. {retry}{' '}
             <button type="button" className="selection-btn" disabled={busy !== null} onClick={() => void takeDown(c)}>
               {busy === c.sha256 ? 'Taking down…' : 'Take down'}
+            </button>{' '}
+            <button type="button" className="selection-btn" disabled={busy !== null} onClick={() => settlePublicCopy(c)}>
+              Keep it public
             </button>{' '}
             Taking it down also ends any link you shared to it.
           </p>
