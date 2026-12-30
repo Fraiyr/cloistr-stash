@@ -89,5 +89,6 @@ export function isEncryptedFile(file: StashFile): boolean {
 
 /** A delete refused because the bytes are not there: for a retry, that is done. */
 export function isAlreadyGone(err: unknown): boolean {
-  return /\b404\b|not found/i.test((err as Error)?.message ?? '')
+  const status = (err as { status?: unknown } | null)?.status
+  return status === 404 || status === 410
 }
