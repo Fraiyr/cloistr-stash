@@ -226,8 +226,10 @@ describe('Editing refreshes the file list (STASH-10: same-session download retur
 
   it('EditorModal reports every successful save through onSaved', () => {
     expect(EDITOR).toMatch(/onSaved\?: \(\) => void/)
-    const saves = EDITOR.match(/\.then\(\(\) => \{[^}]*onSaved\?\.\(\)/g) ?? []
-    expect(saves.length, 'Save and Save & Close must both call onSaved').toBe(2)
+    // One save path for both buttons; it reports only after the save resolved.
+    expect(EDITOR.match(/onSaved\?\.\(\)/g)).toHaveLength(1)
+    expect(EDITOR.indexOf('onSaved?.()')).toBeGreaterThan(EDITOR.indexOf('await Collaboration.saveDocument(session)'))
+    expect(EDITOR.match(/void save\(\)/g)?.length, 'Save and Save & Close must both use it').toBe(2)
   })
 
   it('FileBrowser reloads the files after a save, so the row points at the new blob', () => {
