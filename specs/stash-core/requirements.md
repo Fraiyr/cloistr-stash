@@ -252,8 +252,15 @@ R48. IF part of a sealed drive cannot be read THEN deleting a folder SHALL be
      lists the files that will move to Trash, says how many unreadable files may
      be lost with the folder, and asks for a second confirmation. It SHALL NOT
      be offered while the signer or relay is unreachable, when a retry may be all
-     that is needed. Test: operations.folder-delete.test.ts (the refusal); GAP
-     (delete anyway). Live: NOT CHECKED
+     that is needed. Permanent delete, Empty Trash, Unpublish and Re-encrypt File
+     SHALL, for data stored unencrypted only, refuse in the same way when a sealed
+     file cannot be read, and SHALL offer the same way out: "Remove it anyway",
+     which says that an unreadable file may use the same data and would then lose
+     its contents, and asks for a second confirmation. For encrypted data an
+     unreadable file SHALL hold back nothing: no other file can have its bytes.
+     Test: operations.folder-delete.test.ts, blobUse.test.ts,
+     sharing.revoke-incomplete.test.ts (the refusals); GAP (delete anyway).
+     Live: NOT CHECKED
 R49. WHEN the file server answers 404 or 410 for a file's bytes, twice some
      seconds apart, THE app SHALL say, in Preview, Edit, Download and File Info,
      "The contents of this file are no longer stored", and SHALL offer "Remove
@@ -264,9 +271,17 @@ R50. WHEN a file's contents cannot be loaded THE editor SHALL say so and SHALL
      made the current version.) Test: collaboration.failed-load.test.ts;
      components/EditorModal.failed-load.test.ts. Live: NOT CHECKED
 R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
-     of the caller names those bytes. For a sealed record the server cannot see
-     the hash, so every client SHALL delete through `@cloistr/stash-core`, which
-     withdraws the record first and then the bytes. Test: GAP. Live: NOT CHECKED
+     of the caller names those bytes (Trash and earlier versions included), or
+     while the caller has sealed files, whose hashes the server cannot see; and
+     503 when the records cannot be read in full. The header
+     X-Stash-Record-Handled skips that check. Only `@cloistr/stash-core` SHALL
+     send it: for a revoke, and in a sealed drive once it has read the records
+     itself. A revoke SHALL send it only after the NEW record is published and
+     read back, so a failure in between leaves the file under its new key and
+     never a record without bytes. The header guards the person's own files
+     against mistakes; it is not an access check.
+     Test: internal/server/delete_listed_test.go; api.delete.test.ts.
+     Live: NOT CHECKED
 R52. WHERE an old-shape file names a folder that no longer exists (folder deletes
      before !284 left files so) THE app SHALL list it in My Files, and SHALL show
      a note once per account and browser: "N files from deleted folders are back
@@ -282,9 +297,34 @@ R53. Editing a text file SHALL keep its byte-order mark and line endings, and a
 R54. A file that is not text SHALL be indexed for search by name only, and
      indexing SHALL NOT hold an upload at "Publishing". Test: search.binary.test.ts.
      Live: FAIL (12 MB: stored in 6 s, then 130 s of indexing; fixed in !288)
+R55. THE app SHALL NOT delete stored bytes that another record of the same person
+     still names, Trash and earlier versions included. Permanent delete, Empty
+     Trash, Unpublish and Re-encrypt File SHALL read the records fresh from the
+     relay first, and IF that read fails THEN they SHALL delete no bytes and say
+     so. (Before !292 two unencrypted files with the same contents shared one
+     fate, and Unpublish deleted an unencrypted original.)
+     Test: blobUse.test.ts. Live: PASS (Unpublish kept the original; one of two
+     identical files deleted for good, the other opened; the last one took its
+     bytes with it; Empty Trash NOT CHECKED)
+R56. "Encrypt old files" SHALL replace a file stored unencrypted with an encrypted
+     copy, only when the user starts it; it SHALL NOT open by itself. The text and
+     the button SHALL say that the original is removed. For each file it SHALL
+     stop, changing nothing, unless the downloaded bytes hash to the file's
+     sha256; and it SHALL remove the original only after the new record is read
+     back from the relay. A file with earlier versions, those known only to this
+     device included, SHALL be skipped unless the user chooses it. Tags SHALL be
+     carried over; shares and a public link that stop working SHALL be named
+     before it starts. (Switched off in !292.) Test: GAP. Live: NOT CHECKED
+R57. WHEN a file with earlier versions is re-encrypted THE app SHALL say how many
+     there are and that they will be removed too, with Cancel, and SHALL delete
+     their bytes with the old copy. Tags SHALL be carried over. (Before !291 the
+     versions vanished unsaid and their bytes stayed under the old key.)
+     Test: sharing.revoke-incomplete.test.ts. Live: NOT CHECKED
 
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
+- Re-encrypt File re-encrypts the earlier versions too, instead of removing them
+  (R57).
 - File names, sizes, types and folders hidden from the relay (STASH-S06;
   `specs/drive-interop-phase1`, operator-signed 2026-10-16): partly shipped.
 - Real-time collaborative editing (STASH-S01): editor is single-user today.
