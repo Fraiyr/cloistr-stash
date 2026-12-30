@@ -28,6 +28,7 @@
 // framing is "we stop serving it, but anything already downloaded is out of our
 // reach" — not "this is permanent", and not "this fully retracts it" either.
 
+import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
 import { Keys } from './keys'
@@ -120,14 +121,37 @@ export async function publishPublicly(
   return { sha256, url: publicBlobUrl(sha256) }
 }
 
+/** The published bytes are also a stored file's own, so they were not removed. */
+export class PublishedFileInUseError extends Error {
+  constructor() {
+    super(
+      'Not unpublished: a file in your Stash is stored unencrypted with exactly these contents, so removing the public copy would delete that file too. Anyone with the link can still open it. To take the link down, encrypt that file or delete it permanently.',
+    )
+    this.name = 'PublishedFileInUseError'
+  }
+}
+
 /**
- * Stop serving a published blob.
+ * Stop serving a published blob. Refuses, deleting nothing, when one of the
+ * owner's own records names the same bytes (a file kept unencrypted has the
+ * same hash as its public copy), or when that cannot be checked.
  *
  * Returns normally on success. The caller is responsible for telling the user
  * the honest thing: our copy is gone, already-cached copies elsewhere are not.
  */
 export async function unpublish(sha256: string): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
+  let used: BlobUse
+  try {
+    used = await hashesInUse(fence)
+  } catch (err) {
+    if (!(err instanceof BlobUseUnknownError)) throw err
+    console.warn('unpublish: nothing removed -', err.message)
+    throw new Error(
+      'Not unpublished: Stash could not check whether one of your files uses this data. Nothing was removed; try again.',
+    )
+  }
+  if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
   const authHeader = await authPort.createDeleteAuth(sha256)
   Keys.assertAccount(fence)
   // Same endpoint any file removal uses; the published copy is an ordinary

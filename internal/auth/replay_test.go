@@ -3,56 +3,38 @@ package auth
 import (
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"math"
 	"strconv"
 	"testing"
 	"time"
 )
 
-// Speed is checked as a ratio, not against the clock, so a slow or busy CI
-// runner (and -race) cannot fail it: 4x the ids must cost about 4x the time.
-// Linear code lands near 4x; code whose per-call cost grows with the ids held
-// lands near 16x. maxGrowth sits between.
-const maxGrowth = 8.0
-
-// addsTook times n fresh Adds spaced so the window holds n/per ids, best of
-// three runs, and reports how many ids the cache held at the end.
-func addsTook(t *testing.T, n, per int) (time.Duration, int) {
+// assertLinear makes n fresh Adds spaced so the window holds n/per ids, and
+// checks the ids the cache dropped or moved for them. It counts instead of
+// timing, so a busy runner cannot fail it: linear code handles each id at most
+// a couple of times, while pruning that goes over the whole window on every
+// call handles thousands per Add. Returns how many ids were held at the end.
+func assertLinear(t *testing.T, what string, per int) int {
 	t.Helper()
-	best, held := time.Duration(math.MaxInt64), 0
+	const n = 100_000
 	step := 2 * MaxAuthClockSkew * time.Duration(per) / time.Duration(n)
-	for r := 0; r < 3; r++ {
-		c := NewReplayCache()
-		t0 := time.Unix(1_700_000_000, 0)
-		start := time.Now()
-		for i := 0; i < n; i++ {
-			if !c.Add(strconv.Itoa(i), t0.Add(time.Duration(i)*step)) {
-				t.Fatalf("fresh id %d refused", i)
-			}
+	c := NewReplayCache()
+	t0 := time.Unix(1_700_000_000, 0)
+	for i := 0; i < n; i++ {
+		if !c.Add(strconv.Itoa(i), t0.Add(time.Duration(i)*step)) {
+			t.Fatalf("fresh id %d refused", i)
 		}
-		if d := time.Since(start); d < best {
-			best = d
-		}
-		held = c.Len()
 	}
-	return best, held
-}
-
-func assertLinear(t *testing.T, what string, per int) (small, large int) {
-	t.Helper()
-	d1, h1 := addsTook(t, 25_000, per)
-	d4, h4 := addsTook(t, 100_000, per)
-	if g := float64(d4) / float64(d1); g > maxGrowth {
-		t.Fatalf("%s: 4x the ids took %.1fx the time (%v vs %v), want under %.0fx", what, g, d4, d1, maxGrowth)
+	if c.work > 3*n {
+		t.Fatalf("%s: %d ids handled for %d Adds, want at most %d", what, c.work, n, 3*n)
 	}
-	return h1, h4
+	return c.Len()
 }
 
 // cloistr-audit 2026-10-29: Add pruned by scanning every held id, so one
 // window of 40k ids (free to mint, since keys are free) cost 12s of CPU under
 // the one mutex. Each call must cost the same however many ids are held.
 func TestReplayCacheLargeWindowIsLinear(t *testing.T) {
-	if _, held := assertLinear(t, "one window", 1); held != 100_000 {
+	if held := assertLinear(t, "one window", 1); held != 100_000 {
 		t.Fatalf("window holds %d ids, want all 100k", held)
 	}
 }
@@ -94,7 +76,7 @@ func TestReplayCacheFullEvictsOldestAndAcceptsFreshIDs(t *testing.T) {
 // Steady traffic: every call expires one id and adds one, with a full window
 // held. Pruning must not copy the window on each call.
 func TestReplayCacheSteadyStateIsLinear(t *testing.T) {
-	if _, held := assertLinear(t, "steady window", 4); held < 24_000 || held > 25_001 {
+	if held := assertLinear(t, "steady window", 4); held < 24_000 || held > 25_001 {
 		t.Fatalf("window holds %d ids, want about 25k", held)
 	}
 }

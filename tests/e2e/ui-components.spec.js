@@ -27,7 +27,7 @@ test.describe('UI Components', () => {
 
     test('modal should have close button', async ({ page }) => {
       await page.goto('/');
-      await page.click('#connect-nip46');
+      await page.click('#sign-in');
 
       const closeBtn = page.locator('#nip46-modal-close');
       await expect(closeBtn).toBeVisible();
@@ -35,7 +35,7 @@ test.describe('UI Components', () => {
 
     test('clicking outside modal should close it', async ({ page }) => {
       await page.goto('/');
-      await page.click('#connect-nip46');
+      await page.click('#sign-in');
       await expect(page.locator('#nip46-modal')).not.toHaveClass(/hidden/);
 
       // Click on modal backdrop

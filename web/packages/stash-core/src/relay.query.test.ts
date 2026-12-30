@@ -47,4 +47,29 @@ describe('Relay.query', () => {
     await expect(Relay.query([])).rejects.toThrow(/filter/)
     expect(socket.sent).toHaveLength(0)
   })
+
+  it('a NOTICE before EOSE is a failed read, never an empty answer', async () => {
+    const p = Relay.query([{ kinds: [30078] }])
+    const subId = socket.sent[0][1]
+    Relay.handleMessage(JSON.stringify(['NOTICE', 'error: query failed']))
+    Relay.handleMessage(JSON.stringify(['EOSE', subId]))
+    await expect(p).rejects.toThrow(/query failed/)
+  })
+
+  it('a read whose socket closed still times out instead of hanging', async () => {
+    vi.useFakeTimers()
+    try {
+      socket.send = (raw) => {
+        if (socket.readyState !== 1) throw new Error('closed')
+        socket.sent.push(JSON.parse(raw))
+      }
+      const p = Relay.query([{ kinds: [30078] }], 50)
+      const settled = expect(p).rejects.toThrow('Subscription timeout')
+      socket.readyState = 3
+      await vi.advanceTimersByTimeAsync(60)
+      await settled
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

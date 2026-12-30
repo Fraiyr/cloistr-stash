@@ -5,14 +5,16 @@ import { API } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 
-// The server refuses to delete bytes a live record names (spec R51). A revoke
-// removes the old bytes before the old record on purpose, so stash-core says
-// it handles the record.
-it('deleteFile tells the server that stash-core handles the record', async () => {
+// The server refuses to delete bytes a live record names (spec R51). Only a
+// caller that checked the records itself may skip that, and must ask to.
+it('deleteFile lets the server check, unless the caller says the record is handled', async () => {
   const fetchMock = vi.fn(async (..._a: unknown[]) => new Response('{}'))
   vi.stubGlobal('fetch', fetchMock)
+  const headers = (i: number) => (fetchMock.mock.calls[i][1] as RequestInit).headers as Record<string, string>
   await API.deleteFile('a'.repeat(64), 'Nostr x')
-  expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ 'X-Stash-Record-Handled': '1', 'X-Blossom-Auth': 'Nostr x' })
+  expect(headers(0)).toEqual({ 'X-Blossom-Auth': 'Nostr x' })
+  await API.deleteFile('a'.repeat(64), 'Nostr x', { recordHandled: true })
+  expect(headers(1)).toEqual({ 'X-Blossom-Auth': 'Nostr x', 'X-Stash-Record-Handled': '1' })
 })
 
 // It deleted the old bytes and left the old record listing them.

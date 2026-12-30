@@ -181,6 +181,10 @@ export const Relay = {
 
         case 'NOTICE':
           console.log('Relay notice:', message[1])
+          // The relay reports a failed read this way and then still sends EOSE.
+          // It does not say which read, so none in flight counts as an answer.
+          for (const sub of this.pendingSubscriptions.values()) sub.reject(new Error(`Relay notice: ${message[1]}`))
+          this.pendingSubscriptions.clear()
           break
 
         case 'EOSE': {
@@ -383,8 +387,9 @@ export const Relay = {
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pendingSubscriptions.delete(subId)
-        this.send(['CLOSE', subId])
+        // Reject first: on a closed socket send throws, and the read would never settle.
         reject(new Error('Subscription timeout'))
+        if (this.isConnected()) this.send(['CLOSE', subId])
       }, timeout)
 
       this.pendingSubscriptions.set(subId, {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/relayprefs"
@@ -32,6 +33,7 @@ func truncateForLog(s string, maxLen int) string {
 type Store struct {
 	relayURL string
 	relay    *nostr.Relay
+	notices  atomic.Uint64 // NOTICEs received; see queryUntilEOSE
 	logger   *slog.Logger
 	mu       sync.RWMutex
 
@@ -93,7 +95,10 @@ func (s *Store) connectLocked(dialCtx context.Context) error {
 	ctx, cancel := context.WithTimeout(dialCtx, 15*time.Second)
 	defer cancel()
 
-	relay, err := nostr.RelayConnect(ctx, s.relayURL)
+	relay, err := nostr.RelayConnect(ctx, s.relayURL, nostr.WithNoticeHandler(func(notice string) {
+		s.notices.Add(1)
+		s.logger.Warn("relay notice", "notice", notice)
+	}))
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
 	}
@@ -1028,7 +1033,9 @@ var ErrNotConnected = errors.New("metadata store not connected to the relay")
 var ErrFolderNotFound = errors.New("folder not found")
 
 // queryUntilEOSE returns the stored events matching filter, or an error unless
-// the relay positively ended the stored set with EOSE.
+// the relay positively ended the stored set with EOSE. A relay whose lookup
+// failed says so in a NOTICE and then sends EOSE all the same. A NOTICE names
+// no subscription, so one that arrives while this read runs fails it.
 func (s *Store) queryUntilEOSE(ctx context.Context, filter nostr.Filter) ([]*nostr.Event, error) {
 	s.connMu.Lock()
 	relay := s.relay
@@ -1036,6 +1043,7 @@ func (s *Store) queryUntilEOSE(ctx context.Context, filter nostr.Filter) ([]*nos
 	if relay == nil {
 		return nil, ErrNotConnected
 	}
+	notices := s.notices.Load()
 	sub, err := relay.Subscribe(ctx, nostr.Filters{filter})
 	if err != nil {
 		return nil, err
@@ -1051,6 +1059,9 @@ func (s *Store) queryUntilEOSE(ctx context.Context, filter nostr.Filter) ([]*nos
 			}
 			events = append(events, ev)
 		case <-sub.EndOfStoredEvents:
+			if s.notices.Load() != notices {
+				return nil, fmt.Errorf("%w: NOTICE before EOSE", ErrRelayNoAnswer)
+			}
 			for {
 				select {
 				case ev, ok := <-sub.Events:

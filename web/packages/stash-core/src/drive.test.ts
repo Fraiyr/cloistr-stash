@@ -215,6 +215,11 @@ describe('fetchAll', () => {
     await expect(fetchAll(cappedRelay(events, 50), {}, 500)).rejects.toThrow(/could not be read in full/)
   })
 
+  it('throws when a short first page is one second cut off, with older events behind it', async () => {
+    const events = [...many(60, () => 1_760_000_100), ...many(5, (i) => 1_760_000_000 + i)]
+    await expect(fetchAll(cappedRelay(events, 50), {}, 500)).rejects.toThrow(/could not be read in full/)
+  })
+
   it('throws when the FIRST page is already one full second (cloistr-pr probe: 120 same-second at page 50)', async () => {
     const events = many(120, () => 1_760_000_000)
     await expect(fetchAll(cappedRelay(events, 500), {}, 50)).rejects.toThrow(/could not be read in full/)

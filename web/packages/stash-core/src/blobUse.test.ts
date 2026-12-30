@@ -1,0 +1,184 @@
+// cloistr-audit 2026-12-29: Stash deleted stored bytes that another of the
+// owner's records still named. Two unencrypted files with the same contents
+// have one hash, and so has the public copy of a file kept unencrypted. These
+// run the real delete paths against a relay and a blob store held in memory.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { ME, relay, stored } = vi.hoisted(() => {
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example' } })
+  return {
+    ME: 'a'.repeat(64),
+    relay: { events: [] as Array<Record<string, any>>, fail: null as Error | null, seq: 0 },
+    stored: new Set<string>(),
+  }
+})
+
+vi.mock('./authBridge', () => ({
+  authPort: {
+    isConnected: true,
+    pubkey: ME,
+    signEvent: async (e: object) => ({ ...e, id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '' }),
+    publishEvent: async (e: Record<string, any>) => { relay.events.push({ id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '', ...e }) },
+    createDeleteAuth: async () => 'Nostr x',
+    createUploadAuth: async () => 'Nostr x',
+  },
+  getSigner: () => ({}),
+}))
+
+import { Keys } from './keys'
+import { Relay, type SignedEvent } from './relay'
+import { BlobDeleteError, permanentDeleteFile, permanentDeleteFiles } from './operations'
+import { unpublish } from './publish'
+import { folderQ, randomD, rootContainerKey, sealFileEvent, sealRing } from './sealed'
+import type { StashFile } from './types'
+
+const X = '1'.repeat(64)
+const Y = '2'.repeat(64)
+/** The bytes deleted with the server's own check skipped. */
+const handled: string[] = []
+const ROOT = new Uint8Array(32).fill(1)
+
+/** An old-shape record on the relay, and the file as Stash lists it. */
+function record(id: string, sha256: string, extra: string[][] = []): StashFile {
+  relay.events.push({
+    id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '', kind: 30078, created_at: 1_760_000_000 + relay.seq,
+    tags: [['d', id], ['x', sha256], ...extra], content: JSON.stringify({ name: `${id}.txt` }),
+  })
+  return { id, sha256, name: `${id}.txt` } as StashFile
+}
+
+async function sealedRecord(id: string, sha256: string, inRing = true): Promise<void> {
+  const root = await rootContainerKey(ROOT)
+  const f = { id: id.padEnd(32, '0'), key: new Uint8Array(32).fill(9), d: randomD() }
+  const put = (e: object) => relay.events.push({ ...e, id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '' })
+  put(await sealRing({ folderKey: root, folderId: '', files: inRing ? [f] : [], folders: [], tombstones: [] }))
+  put(await sealFileEvent({
+    d: f.d, q: await folderQ(root, ''), fileKey: f.key,
+    meta: { id: f.id, name: 'sealed', folderId: null, sha256, plaintextHash: Y, size: 1, encryptedSize: 2, mimeType: 'text/plain' },
+  }))
+}
+
+beforeEach(() => {
+  relay.events.length = 0
+  relay.fail = null
+  stored.clear()
+  handled.length = 0
+  stored.add(X).add(Y)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(Keys, 'getRootKey').mockResolvedValue(ROOT)
+  vi.spyOn(Relay, 'query').mockImplementation(async (filters) => {
+    if (relay.fail) throw relay.fail
+    const f = filters[0] as { until?: number }
+    return relay.events.filter((e) => f.until === undefined || e.created_at <= f.until) as unknown as SignedEvent[]
+  })
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') {
+      const sha = String(url).split('/').pop()!
+      if ((init.headers as Record<string, string>)['X-Stash-Record-Handled']) handled.push(sha)
+      stored.delete(sha)
+    }
+    return new Response('{}', { status: 200 })
+  })
+})
+afterEach(() => vi.restoreAllMocks())
+
+describe('permanent delete keeps bytes another record names', () => {
+  it('two unencrypted files with the same contents: the other keeps its bytes, and the last one takes them', async () => {
+    const one = record('one', X)
+    const two = record('two', X)
+    await permanentDeleteFile(one)
+    expect(stored.has(X)).toBe(true)
+    await permanentDeleteFile(two)
+    expect(stored.has(X)).toBe(false)
+  })
+
+  it('a file in Trash still counts', async () => {
+    const one = record('one', X)
+    record('two', X, [['deleted_at', '1760000000']])
+    await permanentDeleteFile(one)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('so does an earlier version of another file', async () => {
+    const one = record('one', X)
+    record('two', Y, [['v', X, '1', '1760000000', ME]])
+    await permanentDeleteFile(one)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('and a sealed record', async () => {
+    const one = record('one', X)
+    await sealedRecord('5ea1ed', X)
+    await permanentDeleteFile(one)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('Empty Trash: both of a pair go, a hash a live file names stays', async () => {
+    const a = record('a', X)
+    const b = record('b', X)
+    const c = record('c', Y)
+    record('live', Y)
+    await permanentDeleteFiles([a, b, c])
+    expect([...stored]).toEqual([Y])
+  })
+})
+
+describe('records that cannot all be read keep the bytes, and it is said', () => {
+  it('the relay read fails', async () => {
+    const one = record('one', X)
+    relay.fail = new Error('Subscription timeout')
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('a sealed file cannot be opened', async () => {
+    const one = record('one', X)
+    await sealedRecord('5ea1ed', X, false)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('the root key is unavailable and there are sealed files', async () => {
+    const one = record('one', X)
+    await sealedRecord('5ea1ed', X)
+    vi.mocked(Keys.getRootKey).mockRejectedValue(new Error('signer down'))
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
+    expect(stored.has(X)).toBe(true)
+  })
+})
+
+describe("the server's own check is skipped only in a sealed drive", () => {
+  it('an old-shape drive leaves it on, for a permanent delete and for Unpublish', async () => {
+    await permanentDeleteFile(record('one', X))
+    await unpublish(Y)
+    expect([...stored]).toEqual([])
+    expect(handled).toEqual([])
+  })
+
+  it('a sealed drive skips it: the server cannot read those records', async () => {
+    const one = record('one', X)
+    await sealedRecord('5ea1ed', '3'.repeat(64))
+    await permanentDeleteFile(one)
+    expect(handled).toEqual([X])
+  })
+})
+
+describe('unpublish', () => {
+  it('never deletes the original of a file kept unencrypted, and says the link still works', async () => {
+    record('one', X)
+    await expect(unpublish(X)).rejects.toThrow(/stored unencrypted.*can still open it/)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('removes nothing when the records cannot be read', async () => {
+    relay.fail = new Error('Subscription timeout')
+    await expect(unpublish(X)).rejects.toThrow(/Nothing was removed/)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('removes a public copy no record names', async () => {
+    record('one', Y)
+    await unpublish(X)
+    expect([...stored]).toEqual([Y])
+  })
+})

@@ -3082,3 +3082,20 @@ body {
   cursor: pointer;
   color: var(--cloistr-text);
 }
+
+/* File menu groups (spec R44): a thin rule where the group changes. */
+.fb-menu-sep {
+  display: block;
+  height: 1px;
+  margin: 0.25rem 0;
+  background: var(--cloistr-border);
+}
+
+/* File Info: technical details behind a toggle (spec R44). */
+.file-info-details {
+  margin-top: 0.75rem;
+}
+.file-info-details > summary {
+  cursor: pointer;
+  color: var(--cloistr-text-muted);
+}

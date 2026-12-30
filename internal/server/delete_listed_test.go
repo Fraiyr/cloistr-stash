@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,75 @@ func relayWith(t *testing.T, events ...*nostr.Event) string {
 	return "ws" + strings.TrimPrefix(srv.URL, "http")
 }
 
+// strictRelay answers as a real relay does: only what the filter matches,
+// newest first, and never more than max events however many are asked for.
+func strictRelay(t *testing.T, max int, events ...*nostr.Event) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg []json.RawMessage
+			var f nostr.Filter
+			if json.Unmarshal(data, &msg) != nil || len(msg) < 3 || string(msg[0]) != `"REQ"` || json.Unmarshal(msg[2], &f) != nil {
+				continue
+			}
+			var hits []*nostr.Event
+			for _, ev := range events {
+				if f.Matches(ev) {
+					hits = append(hits, ev)
+				}
+			}
+			sort.SliceStable(hits, func(i, j int) bool { return hits[i].CreatedAt > hits[j].CreatedAt })
+			for i, ev := range hits {
+				if i == max {
+					break
+				}
+				b, _ := json.Marshal([]any{"EVENT", msg[1], ev})
+				_ = c.Write(r.Context(), websocket.MessageText, b)
+			}
+			b, _ := json.Marshal([]any{"EOSE", msg[1]})
+			_ = c.Write(r.Context(), websocket.MessageText, b)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http")
+}
+
+// noticeRelay fails every lookup the way khatru does: NOTICE, then EOSE.
+func noticeRelay(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.CloseNow() }()
+		for {
+			_, data, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var msg []json.RawMessage
+			if json.Unmarshal(data, &msg) != nil || len(msg) < 2 || string(msg[0]) != `"REQ"` {
+				continue
+			}
+			_ = c.Write(r.Context(), websocket.MessageText, []byte(`["NOTICE","failed to fetch events"]`))
+			b, _ := json.Marshal([]any{"EOSE", msg[1]})
+			_ = c.Write(r.Context(), websocket.MessageText, b)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http")
+}
+
 // DELETE /api/files/{sha256} removes bytes, not the record that lists them.
 // Space offered it on Stash files, which left files that could not be opened
 // (cloistr-space 2026-12-29, spec R51).
@@ -64,6 +134,14 @@ func TestDeleteRefusesBytesStashStillLists(t *testing.T) {
 	}
 	listed := file(100, nostr.Tag{"x", realHash})
 	del := func(at int64) *nostr.Event { return ev(sk, 5, at, nostr.Tag{"a", fmt.Sprintf("30078:%s:f1", me)}) }
+
+	// n records of other files, all in one second.
+	burst := func(n int, at int64) (out []*nostr.Event) {
+		for i := 0; i < n; i++ {
+			out = append(out, ev(sk, 30078, at, nostr.Tag{"d", fmt.Sprint("b", i)}, nostr.Tag{"x", other}))
+		}
+		return out
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -89,11 +167,25 @@ func TestDeleteRefusesBytesStashStillLists(t *testing.T) {
 		}, false, 200},
 		{"a sealed drive: cannot tell", func(t *testing.T) string { return relayWith(t, file(100, nostr.Tag{"q", "abc"})) }, false, 409},
 		{"the relay never answers", func(t *testing.T) string { return newRelayStub(t, "silent").URL }, false, 503},
+		{"the relay's lookup fails: NOTICE, then EOSE", noticeRelay, false, 503},
+		{"named by a record paging cannot reach, in a second longer than an answer", func(t *testing.T) string {
+			return strictRelay(t, 20, append(burst(30, 100), listed)...)
+		}, false, 409},
+		{"a second longer than an answer, with older records behind it", func(t *testing.T) string {
+			return strictRelay(t, 20, append(burst(30, 200), file(100, nostr.Tag{"x", other}))...)
+		}, false, 503},
+		{"many short pages, read to the end", func(t *testing.T) string {
+			var evs []*nostr.Event
+			for i := int64(0); i < 5; i++ {
+				evs = append(evs, ev(sk, 30078, 100+i, nostr.Tag{"d", fmt.Sprint("p", i)}, nostr.Tag{"x", other}))
+			}
+			return strictRelay(t, 2, evs...)
+		}, false, 200},
 		{"stash-core handles the record", func(t *testing.T) string { return relayWith(t, listed) }, true, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.want == 503 {
-				t.Parallel() // waits for the query timeout
+				t.Parallel() // may wait for the query timeout
 			}
 			s := setupTestServer(t)
 			deleted := 0

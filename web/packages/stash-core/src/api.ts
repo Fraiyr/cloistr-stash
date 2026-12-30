@@ -168,12 +168,16 @@ export const API = {
     return response.json()
   },
 
-  async deleteFile(sha256: string, authHeader?: string | null): Promise<unknown> {
+  /**
+   * Delete stored bytes. The server refuses (409) bytes a live record names,
+   * and any in a sealed drive, whose records it cannot read (spec R51).
+   * `recordHandled` skips that check: only for a caller that has made sure
+   * itself, from the records, that nothing else needs these bytes.
+   */
+  async deleteFile(sha256: string, authHeader?: string | null, opts: { recordHandled?: boolean } = {}): Promise<unknown> {
     const headers: Record<string, string> = {}
     if (authHeader) headers['X-Blossom-Auth'] = authHeader
-    // Every caller here withdraws or replaces the file's record itself; without
-    // this the server refuses to delete bytes Stash still lists (spec R51).
-    headers['X-Stash-Record-Handled'] = '1'
+    if (opts.recordHandled) headers['X-Stash-Record-Handled'] = '1'
 
     const response = await fetch(`${this.baseURL}/api/files/${sha256}`, { method: 'DELETE', headers })
     if (!response.ok) {

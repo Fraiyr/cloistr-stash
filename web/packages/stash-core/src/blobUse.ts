@@ -1,0 +1,71 @@
+// Which stored blobs the signed-in user's records still name. Two records can
+// name one blob: unencrypted files with the same contents have the same hash,
+// and so does the public copy of a file kept unencrypted. Permanent delete and
+// Unpublish ask here before they delete stored bytes (cloistr-audit,
+// 2026-12-29: unpublishing such a copy deleted the original's bytes).
+
+import { authPort, getSigner } from './authBridge'
+import { loadOwnDrive, type DriveSnapshot } from './drive'
+import { Keys, type AccountFence } from './keys'
+import { Relay } from './relay'
+import { SEALED_FILE_KIND } from './sealed'
+import { Versioning } from './versioning'
+
+/** Whether a blob is still in use cannot be told, so nothing may be deleted. */
+export class BlobUseUnknownError extends Error {
+  constructor(reason: string) {
+    super(`Could not check whether another file uses this data: ${reason}`)
+    this.name = 'BlobUseUnknownError'
+  }
+}
+
+export interface BlobUse {
+  hashes: Set<string>
+  /** The drive has sealed files, so the server cannot check for itself. */
+  sealed: boolean
+}
+
+/**
+ * Every blob hash the user's records name now: each file's current blob and
+ * its versions, Trash included, read fresh from the relay; and the versions
+ * only this device's history knows. Throws BlobUseUnknownError when the read
+ * fails or any sealed file cannot be opened, since that one may name the blob.
+ */
+export async function hashesInUse(fence?: AccountFence): Promise<BlobUse> {
+  const pubkey = authPort.pubkey
+  if (!pubkey) throw new BlobUseUnknownError('not signed in')
+  // Without the root key, sealed files come back unreadable and stop this
+  // below; a drive with none is still read in full.
+  const rootKey = await Keys.getRootKey().catch(() => null)
+  Keys.assertAccount(fence)
+  let drive: DriveSnapshot
+  try {
+    drive = await loadOwnDrive((filters) => Relay.query(filters), pubkey, rootKey, {
+      unwrapOwner: (envelope, d) => Keys.unwrapFileKeyFromOwner(envelope, d, getSigner()),
+    })
+  } catch (err) {
+    throw new BlobUseUnknownError((err as Error).message)
+  }
+  Keys.assertAccount(fence)
+  // Files under a folder or ring that cannot be opened are listed here too.
+  const unread = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).length
+  if (unread > 0) throw new BlobUseUnknownError(`${unread} file record(s) could not be read`)
+
+  const used = new Set<string>()
+  for (const file of drive.files) {
+    used.add(file.sha256)
+    for (const v of (file.versions ?? []) as Array<{ sha256?: string }>) if (v.sha256) used.add(v.sha256)
+  }
+  if (typeof indexedDB !== 'undefined') {
+    // The old app kept only a file's newest version on its record.
+    for (const file of drive.files) {
+      if (file.sealed === true || !file.id) continue
+      try {
+        for (const v of await Versioning.getVersionHistory(file.id)) used.add(v.sha256)
+      } catch (err) {
+        throw new BlobUseUnknownError(`version history: ${(err as Error)?.message}`)
+      }
+    }
+  }
+  return { hashes: used, sealed: drive.files.some((f) => f.sealed === true) }
+}

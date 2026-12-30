@@ -978,7 +978,9 @@ export const Sharing = {
         const deleteAuth = await createDeleteAuth(p.oldSha256)
         Keys.assertAccount(fence)
         try {
-          await API.deleteFile(p.oldSha256, deleteAuth)
+          // The old record still names these bytes; it goes last, on purpose. They
+          // are encrypted under this file's own key, so no other file has them.
+          await API.deleteFile(p.oldSha256, deleteAuth, { recordHandled: true })
         } catch (err) {
           // A retry after a delete whose answer was lost: already gone is done.
           if (!/\b404\b|not found/i.test((err as Error).message)) throw err

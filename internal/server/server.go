@@ -631,8 +631,9 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(metadata)
 }
 
-// recordHandledHeader is sent by @cloistr/stash-core, which withdraws or
-// replaces a file's record itself. It guards against accidents, not against the
+// recordHandledHeader is sent only by @cloistr/stash-core: by a revoke, once
+// the new record is on the relay, and by a permanent delete in a sealed drive,
+// whose records it has read and this server cannot. It guards against accidents, not against the
 // owner: the delete still needs the owner's signature.
 const recordHandledHeader = "X-Stash-Record-Handled"
 
