@@ -56,6 +56,14 @@ export interface UploadOptions {
   isCancelled?: (itemId: string) => boolean
 }
 
+/** Without a signer the file's record, which holds its only key, cannot be written. */
+export class UploadNotSignedInError extends Error {
+  constructor() {
+    super('Your signer is not connected, so this file was not added to your Stash. Reconnect and try again.')
+    this.name = 'UploadNotSignedInError'
+  }
+}
+
 const RELAY_UPLOAD_DELAY_MS = 500
 
 /** The target folder is not one of this account's folders (review on !276). */
@@ -115,7 +123,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   // Once, for the whole queue: a sealed drive takes sealed files only.
   let sealed = false
   try {
-    sealed = authPort.isConnected ? await writesSealed() : false
+    if (!authPort.isConnected) throw new UploadNotSignedInError()
+    sealed = await writesSealed()
     // Key first: an unverifiable key must be named as that, not as "not in your Stash".
     if (folderId && !sealed) {
       Keys.assertFolderKeyUsable(folderId)
@@ -234,6 +243,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
           })
           Keys.assertAccount(fence)
           await authPort.publishEvent(metadataEvent)
+        } else {
+          throw new UploadNotSignedInError()
         }
 
         // Index the plaintext for encrypted search (best-effort) before wiping.
@@ -298,7 +309,8 @@ export async function uploadEncryptedBytes(
 ): Promise<void> {
   await Crypto.init()
   const fence = Keys.accountFence() ?? undefined
-  const sealed = authPort.isConnected ? await writesSealed() : false
+  if (!authPort.isConnected) throw new UploadNotSignedInError()
+  const sealed = await writesSealed()
   if (folderId && !sealed) {
     Keys.assertFolderKeyUsable(folderId)
     await assertFolderHeld(folderId)
@@ -359,6 +371,8 @@ export async function uploadEncryptedBytes(
       })
       Keys.assertAccount(fence)
       await authPort.publishEvent(metadataEvent)
+    } else {
+      throw new UploadNotSignedInError()
     }
   } finally {
     Crypto.wipeKey(fileKey)

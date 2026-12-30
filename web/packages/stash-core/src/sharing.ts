@@ -13,6 +13,7 @@
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
 //   - UI.toast()                      → dropped (pure UI; callers handle feedback)
 
+import { hashesInUse } from './blobUse'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence } from './keys'
 import { API } from './api'
@@ -974,12 +975,15 @@ export const Sharing = {
         newEvent = undefined
       }
       if (stage === 'old-copy-remains') {
+        // Throws when the records cannot be read: unfinished, and Retry checks again.
+        if ((await hashesInUse(fence, p.fileId)).hashes.has(p.oldSha256)) {
+          throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
+        }
         Keys.assertAccount(fence)
         const deleteAuth = await createDeleteAuth(p.oldSha256)
         Keys.assertAccount(fence)
         try {
-          // The old record still names these bytes; it goes last, on purpose. They
-          // are encrypted under this file's own key, so no other file has them.
+          // The old record still names these bytes; it goes last, on purpose.
           await API.deleteFile(p.oldSha256, deleteAuth, { recordHandled: true })
         } catch (err) {
           // A retry after a delete whose answer was lost: already gone is done.

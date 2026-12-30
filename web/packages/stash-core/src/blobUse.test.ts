@@ -27,6 +27,7 @@ vi.mock('./authBridge', () => ({
 
 import { Keys } from './keys'
 import { Relay, type SignedEvent } from './relay'
+import { hashesInUse } from './blobUse'
 import { BlobDeleteError, permanentDeleteFile, permanentDeleteFiles } from './operations'
 import { unpublish } from './publish'
 import { folderQ, randomD, rootContainerKey, sealFileEvent, sealRing } from './sealed'
@@ -120,6 +121,46 @@ describe('permanent delete keeps bytes another record names', () => {
     record('live', Y)
     await permanentDeleteFiles([a, b, c])
     expect([...stored]).toEqual([Y])
+  })
+})
+
+describe('a long Empty Trash reads the records again as it goes', () => {
+  const sha = (n: number) => n.toString(16).padStart(64, '0')
+
+  it('a record that appears midway keeps its bytes', async () => {
+    const files = Array.from({ length: 30 }, (_, i) => record(`f${i}`, sha(i)))
+    files.forEach((f) => stored.add(f.sha256))
+    const real = globalThis.fetch
+    let n = 0
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (++n === 10) record('late', sha(25))
+      return real(url, init)
+    })
+    await permanentDeleteFiles(files)
+    expect(files.filter((f) => stored.has(f.sha256)).map((f) => f.id)).toEqual(['f25'])
+  })
+
+  it('a read that fails midway keeps the rest, and names them', async () => {
+    const files = Array.from({ length: 30 }, (_, i) => record(`f${i}`, sha(i)))
+    files.forEach((f) => stored.add(f.sha256))
+    const real = globalThis.fetch
+    let n = 0
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (++n === 10) relay.fail = new Error('Subscription timeout')
+      return real(url, init)
+    })
+    const err = await permanentDeleteFiles(files).catch((e: unknown) => e)
+    expect((err as BlobDeleteError).sha256s).toHaveLength(10)
+    expect(files.filter((f) => stored.has(f.sha256))).toHaveLength(10)
+  })
+})
+
+describe('the file being revoked is left out of the check', () => {
+  it('its own record does not count, another one does', async () => {
+    record('one', X)
+    expect((await hashesInUse(undefined, 'one')).hashes.has(X)).toBe(false)
+    record('two', X)
+    expect((await hashesInUse(undefined, 'one')).hashes.has(X)).toBe(true)
   })
 })
 

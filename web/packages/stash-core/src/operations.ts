@@ -257,24 +257,28 @@ async function localVersionBlobs(file: StashFile): Promise<string[]> {
 export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence): Promise<void> {
   const failed: string[] = []
   const local = await Promise.all(files.map(localVersionBlobs))
+  // Read again every so often: a long Empty Trash must not act on an old answer.
+  const RECHECK_EVERY = 20
   const blobs = [...new Set([...files.flatMap(blobsOf), ...local.flat()])]
   if (blobs.length === 0) return
-  let used: BlobUse
-  try {
-    used = await hashesInUse(fence)
-  } catch (err) {
-    if (err instanceof AccountChangedError) throw err
-    console.warn('deleteFileBlobs: keeping the blobs -', (err as Error).message)
-    throw new BlobDeleteError(blobs)
-  }
-  for (const sha256 of blobs) {
-    if (used.hashes.has(sha256)) continue
+  let used: BlobUse | undefined
+  for (const [i, sha256] of blobs.entries()) {
+    if (i % RECHECK_EVERY === 0) {
+      try {
+        used = await hashesInUse(fence)
+      } catch (err) {
+        if (err instanceof AccountChangedError) throw err
+        console.warn('deleteFileBlobs: keeping the remaining blobs -', (err as Error).message)
+        throw new BlobDeleteError([...failed, ...blobs.slice(i)])
+      }
+    }
+    if (used!.hashes.has(sha256)) continue
     try {
       Keys.assertAccount(fence)
       const authHeader = await authPort.createDeleteAuth(sha256)
       Keys.assertAccount(fence)
       // In an old-shape drive the server checks the records too.
-      await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+      await API.deleteFile(sha256, authHeader, { recordHandled: used!.sealed })
     } catch (err) {
       console.warn('deleteFileBlobs: could not delete blob', sha256.slice(0, 12), err)
       failed.push(sha256)

@@ -117,6 +117,15 @@ vi.mock('./api', () => ({
   },
 }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
+// Blobs another record names; 'unreadable' makes the check itself fail.
+const others = vi.hoisted(() => ({ inUse: [] as string[], unreadable: false }))
+vi.mock('./blobUse', () => ({
+  hashesInUse: async (_fence: unknown, except: string) => {
+    if (others.unreadable) throw new Error('could not check')
+    expect(except).toBe('file-1')
+    return { hashes: new Set(others.inUse), sealed: false }
+  },
+}))
 vi.mock('./sealedDrive', () => ({
   writesSealed: async () => drive.sealed,
   writeContext: async () => ({}),
@@ -225,6 +234,8 @@ beforeEach(async () => {
   gate.held = null
   gate.signed = false
   Sharing.clearPendingRevoke('file-1')
+  others.inUse = []
+  others.unreadable = false
 })
 
 afterEach(() => {
@@ -232,6 +243,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
   Keys.clearCache()
   Keys.storage = null
+})
+
+describe('a revoke never deletes bytes another record names', () => {
+  it.each([
+    ['another record names them', () => { others.inUse = [OLD] }, /another file/],
+    ['the records cannot be read', () => { others.unreadable = true }, /could not check/],
+  ])('%s: stops as unfinished with the old copy kept, and Retry finishes it', async (_name, arrange, why) => {
+    arrange()
+    const out = await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect((out as Error).message).toMatch(why)
+    expect((out as RevokeIncompleteError).pending.stage).toBe('old-copy-remains')
+    expect(calls.deleted).toEqual([])
+
+    others.inUse = []
+    others.unreadable = false
+    await Sharing.retryRevoke(FILE)
+    expect(calls.deleted).toEqual([OLD])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
 })
 
 describe('a revoke stopped by an account switch is reported, kept, and finished on retry', () => {

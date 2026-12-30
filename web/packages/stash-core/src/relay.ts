@@ -199,6 +199,16 @@ export const Relay = {
           break
         }
 
+        case 'CLOSED': {
+          // ["CLOSED", subscription_id, reason]: the relay refused or ended the read.
+          const closedSub = this.pendingSubscriptions.get(message[1])
+          if (closedSub) {
+            this.pendingSubscriptions.delete(message[1])
+            closedSub.reject(new Error(`Relay closed the read: ${message[2] || 'no reason given'}`))
+          }
+          break
+        }
+
         case 'EVENT': {
           // ["EVENT", subscription_id, event]
           const eventSubId = message[1]

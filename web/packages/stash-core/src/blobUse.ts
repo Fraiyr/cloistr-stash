@@ -30,8 +30,9 @@ export interface BlobUse {
  * its versions, Trash included, read fresh from the relay; and the versions
  * only this device's history knows. Throws BlobUseUnknownError when the read
  * fails or any sealed file cannot be opened, since that one may name the blob.
+ * `exceptFileId` leaves one file out: a revoke, whose old record still stands.
  */
-export async function hashesInUse(fence?: AccountFence): Promise<BlobUse> {
+export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): Promise<BlobUse> {
   const pubkey = authPort.pubkey
   if (!pubkey) throw new BlobUseUnknownError('not signed in')
   // Without the root key, sealed files come back unreadable and stop this
@@ -52,13 +53,14 @@ export async function hashesInUse(fence?: AccountFence): Promise<BlobUse> {
   if (unread > 0) throw new BlobUseUnknownError(`${unread} file record(s) could not be read`)
 
   const used = new Set<string>()
-  for (const file of drive.files) {
+  const files = drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId)
+  for (const file of files) {
     used.add(file.sha256)
     for (const v of (file.versions ?? []) as Array<{ sha256?: string }>) if (v.sha256) used.add(v.sha256)
   }
   if (typeof indexedDB !== 'undefined') {
     // The old app kept only a file's newest version on its record.
-    for (const file of drive.files) {
+    for (const file of files) {
       if (file.sealed === true || !file.id) continue
       try {
         for (const v of await Versioning.getVersionHistory(file.id)) used.add(v.sha256)

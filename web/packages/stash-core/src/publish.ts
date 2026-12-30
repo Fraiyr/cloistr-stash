@@ -125,7 +125,7 @@ export async function publishPublicly(
 export class PublishedFileInUseError extends Error {
   constructor() {
     super(
-      'Not unpublished: a file in your Stash is stored unencrypted with exactly these contents, so removing the public copy would delete that file too. Anyone with the link can still open it. To take the link down, encrypt that file or delete it permanently.',
+      'Not unpublished: a file in your Stash is stored unencrypted with exactly these contents, so removing the public copy would delete that file too. Anyone with the link can still open it. To take the link down, delete that file permanently.',
     )
     this.name = 'PublishedFileInUseError'
   }
