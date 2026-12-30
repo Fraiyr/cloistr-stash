@@ -18,7 +18,7 @@ import { NewButton } from './components/NewButton'
 import { NewFolderModal } from './components/NewFolderModal'
 import { BackupModal } from './components/BackupModal'
 import { ActivityModal } from './components/ActivityModal'
-import { NIP46Dialog } from './components/NIP46Dialog'
+import { LandingPage } from './components/LandingPage'
 import { RootKeyWarning } from './components/RootKeyWarning'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing } from '@cloistr/stash-core/sharing'
@@ -39,7 +39,7 @@ import { SIGNER_URL } from '@cloistr/stash-core/serviceConfig'
  * browser via the stash store. The file-manager UI is being ported module by
  * module (4b+); for now we render load status as proof the store is live.
  *
- * The unauthenticated state now renders NIP46Dialog — the ported landing page +
+ * The unauthenticated state now renders LandingPage — the ported landing page +
  * NIP-46 remote-signer connect flow — replacing the static LoginPrompt placeholder.
  *
  * Navigation: AppShell owns the single mobile hamburger. The sidebar nav (views
@@ -452,7 +452,7 @@ export default function App() {
             }}
           />
         ) : (
-          <NIP46Dialog onSignIn={() => setSignInOpen(true)} />
+          <LandingPage onSignIn={() => setSignInOpen(true)} />
         )}
       </main>
       <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />

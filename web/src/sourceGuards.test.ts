@@ -147,7 +147,7 @@ describe('a malformed configured value', () => {
       __CLOISTR_CONFIG__: { signerUrl: 'signer.staging.cloistr.xyz' },
       location: { origin: 'http://localhost:8081' },
     })
-    await expect(import('./components/NIP46Dialog')).resolves.toBeDefined()
+    await expect(import('./components/LandingPage')).resolves.toBeDefined()
   })
 })
 
