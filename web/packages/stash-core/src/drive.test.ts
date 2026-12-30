@@ -215,6 +215,17 @@ describe('fetchAll', () => {
     await expect(fetchAll(cappedRelay(events, 50), {}, 500)).rejects.toThrow(/could not be read in full/)
   })
 
+  it('an event written while the drive is read is not taken for a cut page', async () => {
+    const events = many(1, () => 1_760_000_000)
+    let asked = 0
+    const relay = cappedRelay(events, 500)
+    const read = fetchAll(async (f) => {
+      if (++asked === 2) events.push(...many(1, () => 1_760_000_000).map((e) => ({ ...e, tags: [['d', 'late']] })))
+      return relay(f)
+    }, {}, 500)
+    expect(await read).toHaveLength(2)
+  })
+
   it('throws when a short first page is one second cut off, with older events behind it', async () => {
     const events = [...many(60, () => 1_760_000_100), ...many(5, (i) => 1_760_000_000 + i)]
     await expect(fetchAll(cappedRelay(events, 50), {}, 500)).rejects.toThrow(/could not be read in full/)
