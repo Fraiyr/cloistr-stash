@@ -701,7 +701,11 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Delete from Blossom with auth
-	if err := s.blossom.Delete(r.Context(), sha256, authHeader); err != nil {
+	if err := s.blossom.Delete(r.Context(), sha256, authHeader); errors.Is(err, blossom.ErrNotFound) {
+		// Already gone, e.g. a retry after a delete whose answer was lost.
+		blobError(w, "File not found", http.StatusNotFound)
+		return
+	} else if err != nil {
 		s.logger.Error("failed to delete file",
 			"error", err,
 			"sha256", sha256,

@@ -8,7 +8,14 @@ const { ME, relay, stored } = vi.hoisted(() => {
   vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example' } })
   return {
     ME: 'a'.repeat(64),
-    relay: { events: [] as Array<Record<string, any>>, fail: null as Error | null, seq: 0 },
+    relay: { events: [] as Array<Record<string, any>>, fail: null as Error | null, seq: 0,
+      // How many kind 5s end half done: the first record it names goes, the kind 5 is not kept, the publish times out.
+      halfDone: 0,
+      halfDelete(e: Record<string, any>) {
+        const d = e.tags[0][1].split(':')[2]
+        this.events = this.events.filter((x) => !x.tags.some((t: string[]) => t[0] === 'd' && t[1] === d))
+      },
+    },
     stored: new Set<string>(),
   }
 })
@@ -18,7 +25,7 @@ vi.mock('./authBridge', () => ({
     isConnected: true,
     pubkey: ME,
     signEvent: async (e: object) => ({ ...e, id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '' }),
-    publishEvent: async (e: Record<string, any>) => { relay.events.push({ id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '', ...e }) },
+    publishEvent: async (e: Record<string, any>) => { if (e.kind === 5 && relay.halfDone > 0) { relay.halfDone--; relay.halfDelete(e); throw new Error('publish timed out') } relay.events.push({ id: (++relay.seq).toString(16).padStart(64, '0'), pubkey: ME, sig: '', ...e }) },
     createDeleteAuth: async () => 'Nostr x',
     createUploadAuth: async () => 'Nostr x',
   },
@@ -62,6 +69,7 @@ async function sealedRecord(id: string, sha256: string, inRing = true): Promise<
 beforeEach(() => {
   relay.events.length = 0
   relay.fail = null
+  relay.halfDone = 0
   stored.clear()
   handled.length = 0
   stored.add(X).add(Y)
@@ -172,7 +180,7 @@ describe('records that cannot all be read keep the bytes, and it is said', () =>
     expect(stored.has(X)).toBe(true)
   })
 
-  it('a sealed file cannot be opened', async () => {
+  it('a sealed file cannot be opened, for a file stored unencrypted', async () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', X, false)
     await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
@@ -188,6 +196,37 @@ describe('records that cannot all be read keep the bytes, and it is said', () =>
   })
 })
 
+describe('a kind 5 that ends half done', () => {
+  it('Empty Trash reads back what is left and goes on with it', async () => {
+    relay.halfDone = 2
+    await permanentDeleteFiles([record('a', X), record('b', Y), record('c', X)])
+    expect([...stored]).toEqual([])
+    expect(relay.events.at(-1)!.tags).toEqual([['a', `30078:${ME}:c`]])
+  })
+
+  it('records that never go keep their bytes, the others lose theirs, and it is an error', async () => {
+    const files = [record('a', X), record('b', Y)]
+    relay.halfDone = 99
+    relay.halfDelete = (e) => { if (e.tags.length > 1) relay.events = relay.events.filter((x) => x.tags[0][1] !== 'a') }
+    await expect(permanentDeleteFiles(files)).rejects.toThrow('publish timed out')
+    expect([...stored]).toEqual([Y])
+  })
+})
+
+describe('an encrypted file has bytes no other file can have', () => {
+  it('goes even when another record cannot be opened', async () => {
+    const one = { ...record('one', X), encrypted: true } as StashFile
+    await sealedRecord('5ea1ed', Y, false)
+    await permanentDeleteFile(one)
+    expect(stored.has(X)).toBe(false)
+  })
+})
+
+it('bytes that are already gone count as deleted', async () => {
+  vi.stubGlobal('fetch', async () => new Response('File not found\n', { status: 404 }))
+  await expect(permanentDeleteFile(record('one', X))).resolves.toBeUndefined()
+})
+
 describe("the server's own check is skipped only in a sealed drive", () => {
   it('an old-shape drive leaves it on, for a permanent delete and for Unpublish', async () => {
     await permanentDeleteFile(record('one', X))
@@ -200,7 +239,8 @@ describe("the server's own check is skipped only in a sealed drive", () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', '3'.repeat(64))
     await permanentDeleteFile(one)
-    expect(handled).toEqual([X])
+    await unpublish(Y)
+    expect(handled).toEqual([X, Y])
   })
 })
 
@@ -214,6 +254,12 @@ describe('unpublish', () => {
   it('removes nothing when the records cannot be read', async () => {
     relay.fail = new Error('Subscription timeout')
     await expect(unpublish(X)).rejects.toThrow(/Nothing was removed/)
+    expect(stored.has(X)).toBe(true)
+  })
+
+  it('removes nothing when one of the files cannot be opened, and says so', async () => {
+    await sealedRecord('5ea1ed', Y, false)
+    await expect(unpublish(X)).rejects.toThrow(/could not open 1 of your files.*Nothing was removed/)
     expect(stored.has(X)).toBe(true)
   })
 

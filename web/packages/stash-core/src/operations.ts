@@ -10,7 +10,7 @@ import { editOwnEvent, setTag, type EventDraft } from './editEvent'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
-import { hashesInUse, type BlobUse } from './blobUse'
+import { hashesInUse, isAlreadyGone, isEncryptedFile, type BlobUse } from './blobUse'
 import type { StashFile, StashFolder } from './types'
 import * as Sealed from './driveWrite'
 import type { SealedFileMeta } from './sealed'
@@ -246,20 +246,27 @@ async function localVersionBlobs(file: StashFile): Promise<string[]> {
   }
 }
 
+/** Every blob of a file, once each: current, recorded versions, this device's history. */
+export async function allBlobsOf(file: StashFile): Promise<string[]> {
+  return [...new Set([...blobsOf(file), ...(await localVersionBlobs(file))])]
+}
+
 /**
  * Delete these files' blobs from Blossom, each signed as the owner (kind 24242
  * t=delete): the ones the records name, and any version blob this device's
- * history names. A blob another of the owner's records still names is kept, and
- * when that cannot be checked every blob is. Tries every other blob, then throws
+ * history names. A blob another of the owner's records still names is kept.
+ * When the records cannot be read every blob is kept, and when only some of
+ * them cannot, the blobs of files stored unencrypted are (BlobUse.unread). Tries every other blob, then throws
  * BlobDeleteError naming the ones left behind (not the ones still in use).
  * Call it only after the records are gone, or they count as users themselves.
  */
 export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence): Promise<void> {
   const failed: string[] = []
-  const local = await Promise.all(files.map(localVersionBlobs))
+  const each = await Promise.all(files.map(allBlobsOf))
+  const plain = new Set(each.filter((_, i) => !isEncryptedFile(files[i])).flat())
   // Read again every so often: a long Empty Trash must not act on an old answer.
   const RECHECK_EVERY = 20
-  const blobs = [...new Set([...files.flatMap(blobsOf), ...local.flat()])]
+  const blobs = [...new Set(each.flat())]
   if (blobs.length === 0) return
   let used: BlobUse | undefined
   for (const [i, sha256] of blobs.entries()) {
@@ -273,6 +280,11 @@ export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence):
       }
     }
     if (used!.hashes.has(sha256)) continue
+    if (used!.unread > 0 && plain.has(sha256)) {
+      console.warn('deleteFileBlobs: keeping an unencrypted blob:', used!.unread, 'file record(s) could not be read')
+      failed.push(sha256)
+      continue
+    }
     try {
       Keys.assertAccount(fence)
       const authHeader = await authPort.createDeleteAuth(sha256)
@@ -280,12 +292,46 @@ export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence):
       // In an old-shape drive the server checks the records too.
       await API.deleteFile(sha256, authHeader, { recordHandled: used!.sealed })
     } catch (err) {
+      if (isAlreadyGone(err)) continue
       console.warn('deleteFileBlobs: could not delete blob', sha256.slice(0, 12), err)
       failed.push(sha256)
       if (err instanceof AccountChangedError) throw err
     }
   }
   if (failed.length > 0) throw new BlobDeleteError(failed)
+}
+
+/**
+ * Delete old-shape records with one kind:5, and return the files whose record
+ * is gone. A kind:5 naming many records can end half done (live 2026-12-30: the
+ * publish timed out with some records gone and the kind:5 itself not kept), so
+ * after a failure this reads back what is left and goes on with that, for as
+ * long as each try gets further. `error` is set when some would not go.
+ */
+async function deletePlainRecords(files: StashFile[], fence?: AccountFence): Promise<{ gone: StashFile[]; error?: unknown }> {
+  let left = files
+  while (left.length > 0) {
+    try {
+      const event = await Events.createBatchDeleteEvent(left.map(fileIdOf), [])
+      Keys.assertAccount(fence)
+      await authPort.publishEvent(event)
+      return { gone: files }
+    } catch (error) {
+      if (error instanceof AccountChangedError) throw error
+      let still: StashFile[]
+      try {
+        const { plainIds } = await hashesInUse(fence)
+        still = left.filter((f) => plainIds.has(fileIdOf(f)))
+      } catch (err) {
+        if (err instanceof AccountChangedError) throw err
+        // Unknown which went: count none of these, so their bytes stay.
+        return { gone: files.filter((f) => !left.includes(f)), error }
+      }
+      if (still.length === left.length) return { gone: files.filter((f) => !still.includes(f)), error }
+      left = still
+    }
+  }
+  return { gone: files }
 }
 
 /**
@@ -300,9 +346,8 @@ export async function permanentDeleteFile(file: StashFile): Promise<void> {
   } else {
     const fileId = fileIdOf(file)
     if (!fileId) throw new Error('Cannot permanently delete: file has no ID')
-    const event = await Events.createBatchDeleteEvent([fileId], [])
-    Keys.assertAccount(fence)
-    await authPort.publishEvent(event)
+    const { error } = await deletePlainRecords([file], fence)
+    if (error !== undefined) throw error
   }
   await deleteFileBlobs([file], fence)
 }
@@ -320,10 +365,9 @@ export async function permanentDeleteFiles(files: StashFile[]): Promise<void> {
   let recordErr: unknown
   try {
     if (plain.length > 0) {
-      const event = await Events.createBatchDeleteEvent(plain.map(fileIdOf), [])
-      Keys.assertAccount(fence)
-      await authPort.publishEvent(event)
-      gone.push(...plain)
+      const done = await deletePlainRecords(plain, fence)
+      gone.push(...done.gone)
+      if (done.error !== undefined) throw done.error
     }
     for (const file of files.filter((f) => f.sealed === true)) {
       await Sealed.deleteFile(await writeContext(), fileRef(file), (file.folder_id as string) || null)

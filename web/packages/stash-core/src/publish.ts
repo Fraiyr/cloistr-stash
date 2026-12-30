@@ -152,11 +152,18 @@ export async function unpublish(sha256: string): Promise<void> {
     )
   }
   if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
+  if (used.unread > 0) {
+    throw new Error(
+      `Not unpublished: Stash could not open ${used.unread} of your files, and one of them may use this data. Nothing was removed; check that your signer is connected and try again.`,
+    )
+  }
   const authHeader = await authPort.createDeleteAuth(sha256)
   Keys.assertAccount(fence)
   // Same endpoint any file removal uses; the published copy is an ordinary
   // blob, distinguished only by having been stored unencrypted.
-  await API.deleteFile(sha256, authHeader)
+  // Every record was read above. In a sealed drive the server cannot do that
+  // and would always refuse, so there it is told; elsewhere it checks as well.
+  await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
 }
 
 /**

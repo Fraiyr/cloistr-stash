@@ -55,7 +55,7 @@ vi.mock('./api', () => ({
 vi.mock('./relay', () => ({
   Relay: {
     subscribe: vi.fn(async () => []),
-    query: vi.fn(async (f: Array<{ ids?: string[] }>) => (f[0].ids ?? []).map((id) => ({ id }))), // holds what was published
+    query: vi.fn(async () => (capturedMetadataEvent ? [capturedMetadataEvent] : [])), // holds what was published
     queryFolderEvent: vi.fn(async () => ({
       kind: 30079,
       tags: [['d', 'folder-1']],
@@ -84,7 +84,7 @@ vi.mock('./upload', () => ({
 }))
 // An old-shape drive. The revoke asks which kind, as upload does; sealed drives
 // are covered in sharing.revoke-incomplete.test.ts.
-vi.mock('./blobUse', () => ({ hashesInUse: async () => ({ hashes: new Set(), sealed: false }) }))
+vi.mock('./blobUse', async (real) => ({ ...(await real<object>()), hashesInUse: async () => ({ hashes: new Set(), plainIds: new Set(), sealed: false, unread: 0 }) }))
 vi.mock('./sealedDrive', () => ({ writesSealed: async () => false, writeContext: async () => ({}) }))
 
 // Must import after mocks

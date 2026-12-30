@@ -10,6 +10,7 @@ import { Keys, type AccountFence } from './keys'
 import { Relay } from './relay'
 import { SEALED_FILE_KIND } from './sealed'
 import { Versioning } from './versioning'
+import type { StashFile } from './types'
 
 /** Whether a blob is still in use cannot be told, so nothing may be deleted. */
 export class BlobUseUnknownError extends Error {
@@ -21,22 +22,31 @@ export class BlobUseUnknownError extends Error {
 
 export interface BlobUse {
   hashes: Set<string>
+  /** Ids of the old-shape files whose record is still there. */
+  plainIds: Set<string>
   /** The drive has sealed files, so the server cannot check for itself. */
   sealed: boolean
+  /**
+   * Sealed files that could not be opened. One of them may name any blob
+   * stored UNENCRYPTED, so those must be kept. An encrypted blob is safe to
+   * delete all the same: every upload, copy and re-encrypt has its own key,
+   * so no other file can have the same bytes.
+   */
+  unread: number
 }
 
 /**
  * Every blob hash the user's records name now: each file's current blob and
  * its versions, Trash included, read fresh from the relay; and the versions
  * only this device's history knows. Throws BlobUseUnknownError when the read
- * fails or any sealed file cannot be opened, since that one may name the blob.
+ * fails; files it cannot open are counted in `unread`.
  * `exceptFileId` leaves one file out: a revoke, whose old record still stands.
  */
 export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): Promise<BlobUse> {
   const pubkey = authPort.pubkey
   if (!pubkey) throw new BlobUseUnknownError('not signed in')
-  // Without the root key, sealed files come back unreadable and stop this
-  // below; a drive with none is still read in full.
+  // Without the root key, every sealed file counts as unread; a drive with
+  // none is still read in full.
   const rootKey = await Keys.getRootKey().catch(() => null)
   Keys.assertAccount(fence)
   let drive: DriveSnapshot
@@ -50,7 +60,6 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
   Keys.assertAccount(fence)
   // Files under a folder or ring that cannot be opened are listed here too.
   const unread = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).length
-  if (unread > 0) throw new BlobUseUnknownError(`${unread} file record(s) could not be read`)
 
   const used = new Set<string>()
   const files = drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId)
@@ -69,5 +78,16 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
       }
     }
   }
-  return { hashes: used, sealed: drive.files.some((f) => f.sealed === true) }
+  const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
+  return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread }
+}
+
+/** Whether the file's bytes are encrypted, as its record says. */
+export function isEncryptedFile(file: StashFile): boolean {
+  return file.sealed === true || Boolean(file.encrypted) || Boolean(file.encryption)
+}
+
+/** A delete refused because the bytes are not there: for a retry, that is done. */
+export function isAlreadyGone(err: unknown): boolean {
+  return /\b404\b|not found/i.test((err as Error)?.message ?? '')
 }
