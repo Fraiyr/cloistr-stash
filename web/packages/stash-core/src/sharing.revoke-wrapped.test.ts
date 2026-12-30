@@ -84,7 +84,7 @@ vi.mock('./upload', () => ({
 }))
 // An old-shape drive. The revoke asks which kind, as upload does; sealed drives
 // are covered in sharing.revoke-incomplete.test.ts.
-vi.mock('./blobUse', async (real) => ({ ...(await real<object>()), hashesInUse: async () => ({ hashes: new Set(), plainIds: new Set(), sealed: false, unread: 0 }) }))
+vi.mock('./blobUse', async (real) => ({ ...(await real<object>()), hashesInUse: async () => ({ hashes: new Set(['reencrypted-hash']), plainIds: new Set(), sealed: false, unread: 0 }) }))
 vi.mock('./sealedDrive', () => ({ writesSealed: async () => false, writeContext: async () => ({}) }))
 
 // Must import after mocks

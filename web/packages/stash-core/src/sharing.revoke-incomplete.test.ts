@@ -113,7 +113,7 @@ vi.mock('./api', () => ({
       return { sha256: 'e'.repeat(64) }
     },
     deleteFile: async (sha: string) => {
-      if (gone.on) throw new Error('File not found')
+      if (gone.on) throw Object.assign(new Error('gone'), { status: 404 })
       calls.deleted.push(sha)
       calls.del++
       return {}
@@ -123,13 +123,13 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
 // Blobs another record names; 'unreadable' makes the check itself fail.
-const others = vi.hoisted(() => ({ inUse: [] as string[], unreadable: false, unread: 0 }))
+const others = vi.hoisted(() => ({ inUse: [] as string[], unreadable: false, unread: 0, newGone: false }))
 vi.mock('./blobUse', async (real) => ({
   ...(await real<object>()),
   hashesInUse: async (_fence: unknown, except: string) => {
     if (others.unreadable) throw new Error('could not check')
     expect(except).toBe('file-1')
-    return { hashes: new Set(others.inUse), plainIds: new Set(), sealed: false, unread: others.unread }
+    return { hashes: new Set([...others.inUse, ...(others.newGone ? [] : ['e'.repeat(64)])]), plainIds: new Set(), sealed: false, unread: others.unread }
   },
 }))
 vi.mock('./sealedDrive', () => ({
@@ -245,6 +245,7 @@ beforeEach(async () => {
   others.inUse = []
   others.unreadable = false
   others.unread = 0
+  others.newGone = false
   history.versions = []
   gone.on = false
 })
@@ -316,6 +317,42 @@ describe('a revoke and what it leaves of the old file', () => {
     gone.on = true
     await Sharing.revokeAndReencryptFile(FILE)
     expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  it('a page that only says "not found" is a failure, not a delete', async () => {
+    const { API } = await import('./api')
+    vi.spyOn(API, 'deleteFile').mockRejectedValue(Object.assign(new Error('404 page not found'), { status: 502 }))
+    const out = await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)
+    expect((out as RevokeIncompleteError).pending.stage).toBe('old-copy-remains')
+  })
+
+  it('a tab closed at any step after the new record is signed still has it to finish', async () => {
+    const { API } = await import('./api')
+    const { authPort } = await import('./authBridge')
+    const seen: Array<string | undefined> = []
+    const note = () => seen.push(Sharing.pendingRevoke('file-1')?.stage)
+    const publish = authPort.publishEvent.bind(authPort)
+    vi.spyOn(authPort, 'publishEvent').mockImplementation(async (e) => (note(), publish(e)))
+    const del = API.deleteFile.bind(API)
+    vi.spyOn(API, 'deleteFile').mockImplementation(async (...a: Parameters<typeof del>) => (note(), del(...a)))
+    await Sharing.revokeAndReencryptFile(FILE)
+    // New record, old bytes, share withdrawal, old record.
+    expect(seen).toEqual(['old-copy-remains', 'old-copy-remains', 'share-notices', 'old-record'])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  it.each([
+    ['its record is gone', () => { others.newGone = true }],
+    ['its bytes are gone', () => { vi.stubGlobal('fetch', async () => new Response('', { status: 404 })) }],
+  ])('the new copy deleted before Retry (%s): the old one is kept, and Retry starts over', async (_n, lose) => {
+    relay.metadata = 'lost'
+    await Sharing.revokeAndReencryptFile(FILE).catch(() => {})
+    relay.metadata = 'ok'
+    lose()
+    const out = await Sharing.retryRevoke(FILE).catch((e: unknown) => e)
+    expect((out as Error).message).toMatch(/old one was kept/)
+    expect(calls.deleted).toEqual([])
+    expect(Sharing.pendingRevoke('file-1')).toMatchObject({ stage: 'not-started', oldSha256: OLD })
   })
 
   it('the new record renamed before Retry: the newer one counts, nothing is published again', async () => {

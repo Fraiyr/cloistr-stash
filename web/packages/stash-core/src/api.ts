@@ -42,6 +42,17 @@ export interface FolderListResponse {
   folders: FolderMetadata[]
 }
 
+/** A request the server refused, with its HTTP status. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
 export const API = {
   baseURL: '',
 
@@ -182,7 +193,7 @@ export const API = {
     const response = await fetch(`${this.baseURL}/api/files/${sha256}`, { method: 'DELETE', headers })
     if (!response.ok) {
       const error = await response.text()
-      throw new Error(error || `Failed to delete file: ${response.status}`)
+      throw new ApiError(error || `Failed to delete file: ${response.status}`, response.status)
     }
     return response.json()
   },

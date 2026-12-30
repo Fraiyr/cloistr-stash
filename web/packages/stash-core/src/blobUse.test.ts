@@ -223,8 +223,10 @@ describe('an encrypted file has bytes no other file can have', () => {
 })
 
 it('bytes that are already gone count as deleted', async () => {
-  vi.stubGlobal('fetch', async () => new Response('File not found\n', { status: 404 }))
+  vi.stubGlobal('fetch', async () => new Response('gone', { status: 404 }))
   await expect(permanentDeleteFile(record('one', X))).resolves.toBeUndefined()
+  vi.stubGlobal('fetch', async () => new Response('404 page not found', { status: 502 }))
+  await expect(permanentDeleteFile(record('two', X))).rejects.toBeInstanceOf(BlobDeleteError)
 })
 
 describe("the server's own check is skipped only in a sealed drive", () => {
