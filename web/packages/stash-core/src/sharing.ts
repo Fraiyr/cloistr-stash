@@ -140,6 +140,14 @@ export class RevokeIncompleteError extends Error {
   }
 }
 
+/** The new copy was deleted before the revoke finished, so the old one is kept. */
+class NewCopyGoneError extends Error {
+  constructor() {
+    super('the new copy is no longer in your Stash, so the old one was kept')
+    this.name = 'NewCopyGoneError'
+  }
+}
+
 // Unfinished revokes by file id. Kept in localStorage so a reload or an account
 // switch does not forget one; memory only where localStorage is unavailable.
 // Ids, blob hashes and at most the new copy's signed record (whose only key
@@ -164,6 +172,11 @@ function savePendingRevokes(): void {
   } catch {
     // memory only
   }
+}
+
+function rememberRevoke(p: PendingRevoke): void {
+  pendingRevokeStore()[p.fileId] = p
+  savePendingRevokes()
 }
 
 /** Shape of an incoming share record returned by the API. */
@@ -803,6 +816,20 @@ export const Sharing = {
     // UI.toast dropped (pure UI)
     const old = { oldVersions: await this.earlierVersions(file), oldEncrypted: isEncryptedFile(file) }
     const userTags = (file.tags as string[] | undefined) ?? []
+    const pendingNow = (): PendingRevoke => ({
+      stage,
+      newEvent: unconfirmed,
+      pubkey: fence?.pubkey ?? '',
+      fileId,
+      oldSha256: file.sha256,
+      newFileId,
+      newHash: uploadedHash,
+      oldSealed,
+      ...old,
+    })
+    // Kept before the step it guards, not only after a failure: a closed tab
+    // throws nothing, and Retry must still be offered.
+    const remember = () => rememberRevoke(pendingNow())
 
     // Step 1: Download the encrypted file
     const downloadUrl = API.getDownloadURL(file.sha256)
@@ -875,6 +902,7 @@ export const Sharing = {
               if (fileRecord) {
                 stage = 'old-copy-remains'
                 unconfirmed = signed
+                remember()
               }
               await authPort.publishEvent(signed)
               return signed
@@ -895,20 +923,7 @@ export const Sharing = {
             },
           },
         )
-        return await this.completeRevoke(
-          {
-            stage,
-            newEvent: unconfirmed,
-            pubkey: fence?.pubkey ?? '',
-            fileId,
-            oldSha256: file.sha256,
-            newFileId,
-            newHash: uploadedHash,
-            oldSealed,
-            ...old,
-          },
-          fence,
-        )
+        return await this.completeRevoke(pendingNow(), fence)
       }
 
       const metadataEvent = await createEncryptedFileMetadataEvent({
@@ -930,41 +945,18 @@ export const Sharing = {
       // made a second revoke publish a second copy.
       stage = 'old-copy-remains'
       unconfirmed = metadataEvent
+      remember()
       await authPort.publishEvent(metadataEvent)
 
-      return await this.completeRevoke(
-        {
-          stage,
-          newEvent: unconfirmed,
-          pubkey: fence?.pubkey ?? '',
-          fileId,
-          oldSha256: file.sha256,
-          newFileId,
-          newHash: uploadedHash,
-          oldSealed,
-          ...old,
-        },
-        fence,
-      )
+      return await this.completeRevoke(pendingNow(), fence)
     } catch (err) {
       if (err instanceof RevokeIncompleteError) throw err
       // Before the publish a failure changed nothing visible, and only an
       // account switch is worth offering a retry for; after it, any failure
       // leaves the old copy readable.
       if (stage === 'not-started' && !(err instanceof AccountChangedError)) throw err
-      const pending: PendingRevoke = {
-        stage,
-        pubkey: fence?.pubkey ?? '',
-        fileId,
-        oldSha256: file.sha256,
-        newFileId,
-        newHash: uploadedHash,
-        oldSealed,
-        ...old,
-        newEvent: unconfirmed,
-      }
-      pendingRevokeStore()[fileId] = pending
-      savePendingRevokes()
+      const pending = pendingNow()
+      rememberRevoke(pending)
       throw new RevokeIncompleteError(pending, err)
     } finally {
       Crypto.wipeKey(oldFileKey)
@@ -982,6 +974,11 @@ export const Sharing = {
   async completeRevoke(p: PendingRevoke, fence?: AccountFence): Promise<ReencryptResult> {
     let stage = p.stage
     let newEvent = p.newEvent
+    const reached = (next: RevokeStage) => {
+      stage = next
+      rememberRevoke({ ...p, stage, newEvent })
+    }
+    rememberRevoke(p)
     try {
       if (stage === 'old-copy-remains' && newEvent) {
         // Never remove the old copy before the new one's record is on the relay.
@@ -1014,6 +1011,14 @@ export const Sharing = {
         if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed) {
           throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
         }
+        // Whoever deleted the new copy since must not lose the old one as well.
+        if (p.newHash) {
+          if (!used.hashes.has(p.newHash) && used.unread === 0) throw new NewCopyGoneError()
+          const copy = await fetch(API.getDownloadURL(p.newHash))
+          void copy.body?.cancel().catch(() => {}) // only the status matters
+          if (copy.status === 404 || copy.status === 410) throw new NewCopyGoneError()
+          if (!copy.ok) throw new Error(`the new copy could not be checked (${copy.status})`)
+        }
         // The earlier versions first: with the current copy gone last, "the old
         // copy is still stored" stays true for as long as any of this is left.
         for (const sha256 of [...(p.oldVersions ?? []).filter((sha) => !used.hashes.has(sha)), p.oldSha256]) {
@@ -1028,7 +1033,7 @@ export const Sharing = {
             if (!isAlreadyGone(err)) throw err
           }
         }
-        stage = 'share-notices'
+        reached('share-notices')
       }
 
       // Request deletion of stale share events from the relay.
@@ -1057,7 +1062,7 @@ export const Sharing = {
           if (err instanceof AccountChangedError) throw err
           // Otherwise best-effort: failure is expected and documented
         }
-        stage = 'old-record'
+        reached('old-record')
       }
 
       // The old file's record: left behind, it lists a file whose blob is gone
@@ -1073,9 +1078,13 @@ export const Sharing = {
         }
       }
     } catch (err) {
-      const pending: PendingRevoke = { ...p, stage, newEvent }
-      pendingRevokeStore()[p.fileId] = pending
-      savePendingRevokes()
+      // Without its new copy there is nothing to finish: Retry starts again
+      // from the old one, which is untouched.
+      const pending: PendingRevoke =
+        err instanceof NewCopyGoneError
+          ? { ...p, stage: 'not-started', newEvent: undefined, newFileId: undefined, newHash: undefined }
+          : { ...p, stage, newEvent }
+      rememberRevoke(pending)
       throw new RevokeIncompleteError(pending, err)
     }
 
