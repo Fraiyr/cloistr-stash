@@ -28,6 +28,7 @@
 // framing is "we stop serving it, but anything already downloaded is out of our
 // reach" — not "this is permanent", and not "this fully retracts it" either.
 
+import { beginPublicCopy, isServed, publicCopyUnsettled, settlePublicCopy, type PublicCopy } from './publicCopies'
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -110,15 +111,67 @@ export async function publishPublicly(
   // computed over the PLAINTEXT copy — not the encrypted original's sha256.
   const hash = await sha256Hex(bytes)
   Keys.assertAccount(fence)
+  // Asked before uploading: if this attempt fails, a copy that was public
+  // already (perhaps in use as a profile picture) must not be taken down.
+  const wasPublic = await isServed(hash).catch((err: Error) => {
+    throw new Error(`Not published: the file server could not be reached (${err.message}). Nothing was uploaded; try again.`)
+  })
   const authHeader = await authPort.createUploadAuth(hash, bytes.byteLength)
   Keys.assertAccount(fence)
 
   // encryptionMode 'none' is what makes this readable by other clients. Every
   // other upload path in stash uses 'e2e'.
-  const result = await API.uploadFile(blob, authHeader, 'none')
-  const sha256 = (result.sha256 as string | undefined) ?? hash
+  const copy: PublicCopy = { pubkey: authPort.pubkey ?? '', sha256: hash, fileId: file.id ?? '' }
+  if (!wasPublic) beginPublicCopy(copy)
+  try {
+    const result = await API.uploadFile(blob, authHeader, 'none')
+    const sha256 = (result.sha256 as string | undefined) ?? hash
+    const url = publicBlobUrl(sha256)
+    settlePublicCopy(copy)
+    return { sha256, url }
+  } catch (err) {
+    const why = (err as Error).message
+    if (wasPublic) {
+      throw new Error(`Publishing failed (${why}). A copy with these contents was already public before, and still is.`)
+    }
+    publicCopyUnsettled(copy)
+    await takeDownPublicCopy(copy)
+    throw new Error(`Not published: ${why}. No public copy was left behind.`)
+  }
+}
 
-  return { sha256, url: publicBlobUrl(sha256) }
+/** A publish did not end cleanly, and its copy is not known to be gone. */
+export class MayBePublicError extends Error {
+  constructor(reason: string) {
+    super(`This file may still be public: ${reason}. Take it down, or try to publish it again.`)
+    this.name = 'MayBePublicError'
+  }
+}
+
+/** Wait before the second look: an upload that "failed" here may still be landing. */
+const LANDING_MS = 3000
+
+/**
+ * Take down the copy of a publish that failed, and check that it is gone. What
+ * the file server says about serving it decides, not whether the delete was
+ * accepted. Throws MayBePublicError, keeping the note, when it is not gone.
+ */
+export async function takeDownPublicCopy(copy: PublicCopy): Promise<void> {
+  if (copy.pubkey !== authPort.pubkey) throw new Error('Sign in with the account that published this file to take it down.')
+  let why = 'it is still being served'
+  try {
+    for (let look = 0; look < 2; look++) {
+      if (look > 0) await new Promise((r) => setTimeout(r, LANDING_MS))
+      if (!(await isServed(copy.sha256))) continue
+      await unpublish(copy.sha256)
+      if (await isServed(copy.sha256)) throw new MayBePublicError(why)
+    }
+  } catch (err) {
+    if (err instanceof MayBePublicError) throw err
+    why = (err as Error).message.replace(/\.$/, '')
+    throw new MayBePublicError(why)
+  }
+  settlePublicCopy(copy)
 }
 
 /** The published bytes are also a stored file's own, so they were not removed. */

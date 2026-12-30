@@ -20,6 +20,7 @@
 //
 // Nothing here decides WHEN a drive is written sealed; see isSealedDrive.
 
+import { inPortions, repeatOnTimeout } from './deletions'
 import type { SignedEvent } from './api'
 import { Crypto } from './crypto'
 import type { QueryFn } from './drive'
@@ -240,9 +241,10 @@ export async function updateFolder(
 }
 
 /**
- * Delete a folder and everything under it: one kind 5 naming the folder's
- * event, its ring and every descendant's event and ring, then a tombstone in
- * the parent's ring. `subtree` is what the caller's snapshot holds under the
+ * Delete a folder and everything under it: kind 5s naming every descendant's
+ * event and ring, and last the folder's own, then a tombstone in the parent's
+ * ring. A few names at a time (deletions.ts), the folder last, so that one
+ * which stops halfway is still listed and can be deleted again. `subtree` is what the caller's snapshot holds under the
  * folder; anything it missed becomes unreachable once the folder is gone.
  */
 export async function deleteFolder(
@@ -251,12 +253,11 @@ export async function deleteFolder(
   parentId: string | null,
   subtree: { folders: ItemRef[]; files: ItemRef[] },
 ): Promise<void> {
-  const addrs: string[] = []
-  for (const f of [ref, ...subtree.folders]) {
-    addrs.push(`${SEALED_FOLDER_KIND}:${f.d}`, `${SEALED_FOLDER_KIND}:${await ringD(f.key, f.id)}`)
+  const addrs = subtree.files.map((f) => `${SEALED_FILE_KIND}:${f.d}`)
+  for (const f of [ref, ...subtree.folders].reverse()) {
+    addrs.push(`${SEALED_FOLDER_KIND}:${await ringD(f.key, f.id)}`, `${SEALED_FOLDER_KIND}:${f.d}`)
   }
-  for (const f of subtree.files) addrs.push(`${SEALED_FILE_KIND}:${f.d}`)
-  await ctx.publish(deletion(ctx.pubkey, addrs))
+  for (const portion of inPortions(addrs)) await repeatOnTimeout(() => ctx.publish(deletion(ctx.pubkey, portion)))
   await updateRing(ctx, parentId || null, (r) => ({
     ...r,
     folders: without(r.folders, ref.d),

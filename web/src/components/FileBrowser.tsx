@@ -30,6 +30,7 @@ import { Sharing, type DecryptedIncomingShare } from '@cloistr/stash-core/sharin
 import { CommentsModal } from './CommentsModal'
 import { FolderCustomizeModal, useFolderCustomizations } from './FolderCustomizeModal'
 import { PublishModal } from './PublishModal'
+import { PublicCopyNotice } from './PublicCopyNotice'
 import { SharedFolderView, saveAsDownload } from './SharedFolderView'
 import type { FolderCustomization } from './FolderCustomizeModal'
 
@@ -425,6 +426,7 @@ export function FileBrowser() {
   const withModals = (body: ReactNode) => (
     <>
       {modals}
+      <PublicCopyNotice files={rawFiles} onRetry={setPublishTarget} />
       {body}
     </>
   )
