@@ -10,6 +10,7 @@ import { editOwnEvent, setTag, type EventDraft } from './editEvent'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
+import { hashesInUse } from './blobUse'
 import type { StashFile, StashFolder } from './types'
 import * as Sealed from './driveWrite'
 import type { SealedFileMeta } from './sealed'
@@ -248,13 +249,26 @@ async function localVersionBlobs(file: StashFile): Promise<string[]> {
 /**
  * Delete these files' blobs from Blossom, each signed as the owner (kind 24242
  * t=delete): the ones the records name, and any version blob this device's
- * history names. Tries every blob, then throws BlobDeleteError naming the ones
- * that would not go. Call it only after the records are gone.
+ * history names. A blob another of the owner's records still names is kept, and
+ * when that cannot be checked every blob is. Tries every other blob, then throws
+ * BlobDeleteError naming the ones left behind (not the ones still in use).
+ * Call it only after the records are gone, or they count as users themselves.
  */
 export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence): Promise<void> {
   const failed: string[] = []
   const local = await Promise.all(files.map(localVersionBlobs))
-  for (const sha256 of new Set([...files.flatMap(blobsOf), ...local.flat()])) {
+  const blobs = [...new Set([...files.flatMap(blobsOf), ...local.flat()])]
+  if (blobs.length === 0) return
+  let used: Set<string>
+  try {
+    used = await hashesInUse(fence)
+  } catch (err) {
+    if (err instanceof AccountChangedError) throw err
+    console.warn('deleteFileBlobs: keeping the blobs -', (err as Error).message)
+    throw new BlobDeleteError(blobs)
+  }
+  for (const sha256 of blobs) {
+    if (used.has(sha256)) continue
     try {
       Keys.assertAccount(fence)
       const authHeader = await authPort.createDeleteAuth(sha256)

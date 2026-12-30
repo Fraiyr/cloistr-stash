@@ -36,13 +36,16 @@ beforeEach(() => {
   vi.mocked(rememberDrive).mockClear()
 })
 
+/** Relay requests in one full read of a small drive. */
+const PER_READ = 3
+
 describe('fetchDrive', () => {
   it('asks the relay by author and kind only (paging repeats that one filter), and needs no server call', async () => {
     const query = vi.spyOn(Relay, 'query').mockResolvedValue([legacyFile('f1', 'a.txt'), legacyFile('f2', 'b.txt', 'x')])
     vi.spyOn(Keys, 'getRootKey').mockResolvedValue(new Uint8Array(32).fill(1))
     const drive = await fetchDrive(OWNER)
     // A final page that adds nothing confirms the end (fetchAll); every request is the same filter.
-    expect(query).toHaveBeenCalledTimes(2)
+    expect(query).toHaveBeenCalledTimes(PER_READ)
     for (const call of query.mock.calls) {
       expect(call[0]).toEqual([expect.objectContaining({ authors: [OWNER], kinds: [5, 30078, 30079] })])
     }
@@ -68,7 +71,7 @@ describe('fetchDrive', () => {
 describe('fetchDrive shares one read', () => {
   const OTHER = getPublicKey(new Uint8Array(32).fill(8))
   // A relay that answers once released. Without the root key the listing is
-  // a plain full read: a page, then an empty page that ends it.
+  // a plain full read: a page, a page that adds nothing, and a look for anything older (PER_READ).
   function heldRelay() {
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
@@ -83,7 +86,7 @@ describe('fetchDrive shares one read', () => {
     const reads = [fetchDrive(OWNER), fetchDrive(OWNER), fetchDrive(OWNER)]
     release()
     for (const d of await Promise.all(reads)) expect(filesIn(d, '').map((f) => f.name)).toEqual(['a.txt'])
-    expect(query).toHaveBeenCalledTimes(2)
+    expect(query).toHaveBeenCalledTimes(PER_READ)
   })
 
   it('a call after the read finished starts a new one', async () => {
@@ -91,7 +94,7 @@ describe('fetchDrive shares one read', () => {
     release()
     await fetchDrive(OWNER)
     await fetchDrive(OWNER)
-    expect(query).toHaveBeenCalledTimes(4)
+    expect(query).toHaveBeenCalledTimes(2 * PER_READ)
   })
 
   it('a call after a publish does not join a read started before it (a refresh must see the write)', async () => {
@@ -101,7 +104,7 @@ describe('fetchDrive shares one read', () => {
     const after = fetchDrive(OWNER)
     release()
     await Promise.all([before, after])
-    expect(query).toHaveBeenCalledTimes(4)
+    expect(query).toHaveBeenCalledTimes(2 * PER_READ)
   })
 
   it('a read begun while a publish is still out is not joined once it settles', async () => {
@@ -115,7 +118,7 @@ describe('fetchDrive shares one read', () => {
     const after = fetchDrive(OWNER) // the refresh after an upload
     release()
     await Promise.all([during, after])
-    expect(query).toHaveBeenCalledTimes(4)
+    expect(query).toHaveBeenCalledTimes(2 * PER_READ)
   })
 
   it('after sign-out, a read started before it is neither joined nor remembered', async () => {
@@ -125,7 +128,7 @@ describe('fetchDrive shares one read', () => {
     const fresh = fetchDrive(OWNER)
     release()
     await Promise.all([old, fresh])
-    expect(query).toHaveBeenCalledTimes(4)
+    expect(query).toHaveBeenCalledTimes(2 * PER_READ)
     expect(rememberDrive).toHaveBeenCalledTimes(1)
   })
 
@@ -151,7 +154,7 @@ describe('fetchDrive shares one read', () => {
     const theirs = fetchDrive(OTHER)
     release()
     await Promise.all([mine, theirs])
-    expect(query.mock.calls.map(authorsOf).flat().sort()).toEqual([OTHER, OTHER, OWNER, OWNER].sort())
+    expect(query.mock.calls.map(authorsOf).flat().sort()).toEqual([...Array(PER_READ).fill(OTHER), ...Array(PER_READ).fill(OWNER)].sort())
     expect(vi.mocked(rememberDrive).mock.calls.map((c) => c[0]).sort()).toEqual([OTHER, OWNER].sort())
   })
 })

@@ -28,6 +28,8 @@ vi.mock('./authBridge', () => ({
   getSigner: () => ({}),
 }))
 vi.mock('./versioning', () => ({ Versioning: history }))
+// No other record names these blobs; that check has its own tests (blobUse.test.ts).
+vi.mock('./blobUse', () => ({ hashesInUse: async () => new Set() }))
 vi.mock('./driveWrite', () => ({ deleteFile: sealed.deleteFile }))
 vi.mock('./sealedDrive', () => ({
   writeContext: async () => ({}),
