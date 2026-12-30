@@ -248,7 +248,7 @@ func TestOnlyEmbedPagesMayBeFramed(t *testing.T) {
 	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": "https://space.cloistr.xyz"}))
 
 	h := staticHeaders(t, s, "/embed/files")
-	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors https://space.cloistr.xyz" {
+	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors https://space.cloistr.xyz; "+scriptPolicy {
 		t.Errorf("embed CSP = %q", got)
 	}
 	if got := h.Get("X-Frame-Options"); got != "" {
@@ -257,7 +257,7 @@ func TestOnlyEmbedPagesMayBeFramed(t *testing.T) {
 
 	for _, p := range []string{"/", "/index.html", "/files", "/embedded", "/embed/../index.html"} {
 		h := staticHeaders(t, s, p)
-		if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+		if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'; "+scriptPolicy {
 			t.Errorf("%s CSP = %q", p, got)
 		}
 		if got := h.Get("X-Frame-Options"); got != "DENY" {
@@ -270,7 +270,7 @@ func TestEmbedRefusesFramingWithAnEmptyParentList(t *testing.T) {
 	s := setupTestServer(t)
 	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": ","}))
 	h := staticHeaders(t, s, "/embed/files")
-	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'; "+scriptPolicy {
 		t.Errorf("CSP = %q, want 'none'", got)
 	}
 }
@@ -281,7 +281,7 @@ func TestEmbedRefusesFramingWithNoParentConfigured(t *testing.T) {
 	s := setupTestServer(t)
 	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
 	h := staticHeaders(t, s, "/embed/files")
-	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'; "+scriptPolicy {
 		t.Errorf("CSP = %q, want 'none'", got)
 	}
 }
