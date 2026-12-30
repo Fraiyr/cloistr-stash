@@ -10,19 +10,19 @@ variables:
 
 include:
   - project: 'coldforge/ci-templates'
-    ref: main
+    ref: feat/browser-nightly-schedule   # TEMP: drop this commit once ci-templates merges it
     file: '/templates/cloistr-rules.yml'
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/go-test.yml'
   - project: 'coldforge/ci-templates'
-    ref: main
+    ref: feat/browser-nightly-schedule   # TEMP: drop this commit once ci-templates merges it
     file: '/templates/kaniko-build.yml'
   - project: 'coldforge/ci-templates'
-    ref: main
+    ref: feat/browser-nightly-schedule   # TEMP: drop this commit once ci-templates merges it
     file: '/templates/frontend-smoke.yml'
   - project: 'coldforge/ci-templates'
-    ref: main
+    ref: feat/browser-nightly-schedule   # TEMP: drop this commit once ci-templates merges it
     file: '/templates/browser-nightly.yml'
 
 .go-cache: &go-cache
