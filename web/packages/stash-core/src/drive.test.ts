@@ -226,6 +226,15 @@ describe('fetchAll', () => {
     expect(await read).toHaveLength(2)
   })
 
+  it('a longer page later does not disprove a cap proven before', async () => {
+    // 2 per answer, proven by the second page; then three in one answer; then a
+    // second that holds more than the relay gives.
+    const ev = many(9, () => 0)
+    const pages = [[ev[0], ev[1]], [ev[2], ev[3]], [ev[4], ev[5], ev[6]], [ev[4], ev[5], ev[6]], []]
+    let i = 0
+    await expect(fetchAll(async () => pages[Math.min(i++, 4)], {}, 500)).rejects.toThrow(/could not be read in full/)
+  })
+
   it('throws when a short first page is one second cut off, with older events behind it', async () => {
     const events = [...many(60, () => 1_760_000_100), ...many(5, (i) => 1_760_000_000 + i)]
     await expect(fetchAll(cappedRelay(events, 50), {}, 500)).rejects.toThrow(/could not be read in full/)

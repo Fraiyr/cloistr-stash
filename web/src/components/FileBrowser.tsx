@@ -17,6 +17,7 @@ import type { StashFile, StashFolder, SortField } from '../state/types'
 import { formatDate, formatFileSize, getFileIcon } from './format'
 import { FileInfoModal } from './FileInfoModal'
 import { EditorModal } from './EditorModal'
+import { KeptTextList } from './KeptTextList'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
 import { PreviewModal } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
@@ -425,6 +426,7 @@ export function FileBrowser() {
   const withModals = (body: ReactNode) => (
     <>
       {modals}
+      {view === 'my-files' && !currentFolderId && <KeptTextList />}
       {body}
     </>
   )

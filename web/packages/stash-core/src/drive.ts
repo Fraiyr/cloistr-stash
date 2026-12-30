@@ -414,11 +414,10 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
       break
     }
     // The previous page was followed by new events: its length is a real cap,
-    // unless this page is longer. Then the relay was not cutting pages; an
-    // event arrived in between (a first sign-in writes its records while the
-    // drive loads, and "could not load your files" was the result).
-    if (page.length > lastLength) capProven = false
-    else if (lastLength >= cap) capProven = true
+    // unless this page is longer. Then an event arrived in between (a first
+    // sign-in writes its records while the drive loads), which proves nothing
+    // either way; a cap proven before stays proven.
+    if (page.length <= lastLength && lastLength >= cap) capProven = true
     cap = Math.max(cap, page.length)
     lastLength = page.length
     // Inclusive of the oldest second, so events sharing it are not skipped;
