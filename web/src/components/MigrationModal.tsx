@@ -17,7 +17,7 @@
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { API } from '@cloistr/stash-core/api'
-import { authPort } from '@cloistr/stash-core/authBridge'
+import { BlobDeleteError, blobsOf, permanentDeleteFile } from '@cloistr/stash-core/operations'
 import { uploadEncryptedBytes } from '@cloistr/stash-core/upload'
 import type { StashFile } from '../state/types'
 
@@ -38,6 +38,7 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
   const [done, setDone] = useState(false)
 
   const isOpen = unencryptedFiles.length > 0
+  const withVersions = unencryptedFiles.filter((f) => blobsOf(f).some((sha) => sha !== f.sha256)).length
 
   const handleClose = () => {
     if (running) return
@@ -54,6 +55,7 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
 
     let migrated = 0
     let failed = 0
+    let left = 0
 
     for (let i = 0; i < unencryptedFiles.length; i++) {
       const file = unencryptedFiles[i]
@@ -75,12 +77,14 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
           folderId || null,
         )
 
-        // 3. Delete the original plaintext blob via Blossom delete auth.
-        let deleteAuth: string | null = null
-        if (authPort.isConnected) {
-          deleteAuth = await authPort.createDeleteAuth(file.sha256)
+        // 3. Delete the original: its record, then its bytes unless another
+        // file still uses them. Bytes left behind are readable, so say so.
+        try {
+          await permanentDeleteFile(file)
+        } catch (err) {
+          if (!(err instanceof BlobDeleteError)) throw err
+          left++
         }
-        await API.deleteFile(file.sha256, deleteAuth)
 
         migrated++
       } catch (err) {
@@ -89,11 +93,11 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
       }
     }
 
-    setStatusText(
+    const outcome =
       failed > 0
         ? `Done: ${migrated} migrated, ${failed} failed`
-        : `Done: ${migrated} file${migrated === 1 ? '' : 's'} encrypted`,
-    )
+        : `Done: ${migrated} file${migrated === 1 ? '' : 's'} encrypted`
+    setStatusText(left > 0 ? `${outcome}. The unencrypted data of ${left} could not be removed from storage.` : outcome)
     setProgress(100)
     setRunning(false)
     setDone(true)
@@ -115,6 +119,13 @@ export function MigrationModal({ unencryptedFiles, folderId, onClose, onComplete
           <li>…and {unencryptedFiles.length - 10} more</li>
         )}
       </ul>
+
+      {withVersions > 0 && (
+        <p className="migration-description">
+          {withVersions} of them {withVersions === 1 ? 'has' : 'have'} earlier versions. Only the current
+          contents are encrypted; the earlier versions are deleted.
+        </p>
+      )}
 
       {(running || done) && (
         <div className="migration-progress">

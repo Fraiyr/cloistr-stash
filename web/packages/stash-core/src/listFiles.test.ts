@@ -76,7 +76,7 @@ describe('listFiles', () => {
     const files = await listFiles(signer, relay, OWNER)
 
     // One filter by author and kind; paging repeats it once to confirm the end.
-    expect(relay.reqs.length).toBeLessThanOrEqual(2)
+    expect(relay.reqs.length).toBeLessThanOrEqual(3)
     for (const req of relay.reqs) expect(req).toEqual([expect.objectContaining({ authors: [OWNER], kinds: [5, 30078, 30079] })])
     expect(signer.calls).toEqual(['nip44']) // the root key only, nothing per file
     expect(files.map((f) => f.name).sort()).toEqual(['in-a-folder.txt', 'old.png', 'sealed.pdf'])

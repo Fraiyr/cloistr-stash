@@ -58,7 +58,7 @@ import type { FolderPathItem, StashFile, StashFolder, StashNotification, StashVi
 const STARRED_KEY = 'cloistr-starred'
 const RECENT_KEY = 'cloistr-recent'
 /** The records went, but a blob would not: the file is gone, its stored copy is not. */
-const BLOB_LEFT = 'Deleted, but its encrypted data could not be removed from storage'
+const BLOB_LEFT = 'Deleted, but Stash could not remove its data from storage'
 /** Poll for new received shares every 30 s (mirrors legacy startNotificationPolling). */
 const NOTIFICATION_POLL_MS = 30_000
 /** First check is deferred 5 s after auth, so the initial file load completes first. */

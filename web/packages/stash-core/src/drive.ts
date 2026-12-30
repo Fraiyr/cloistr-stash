@@ -381,9 +381,10 @@ export async function buildOwnDrive(
  * thrown, never returned as a complete drive (cloistr-pr review of !193).
  * A page that adds nothing but is as long as the limit asked for is the same
  * case on the first page, before any cap is proven. Its one false alarm is a
- * drive of exactly `pageSize` events all in one second. Blind spot: a relay
- * that caps below `pageSize` on a first page that is all one second cannot be
- * told apart from a complete answer.
+ * drive of exactly `pageSize` events all in one second. With no cap proven, a
+ * shorter page is checked by asking for anything older: events there mean the
+ * page was cut short, which is thrown too. Blind spot: a relay that caps below
+ * `pageSize` on a drive whose events all share one second.
  */
 export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = DEFAULT_PAGE): Promise<SignedEvent[]> {
   const byId = new Map<string, SignedEvent>()
@@ -403,6 +404,12 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
     if (added === 0) {
       if (page.length > 0 && (page.length >= pageSize || (capProven && page.length >= cap))) {
         throw new Error(`the drive could not be read in full: more events share one second than the relay returns per request (${page.length})`)
+      }
+      if (page.length > 0 && !capProven) {
+        const older = await query([{ ...filter, limit: pageSize, until: until! - 1 }])
+        if (older.some((ev) => !byId.has(ev.id))) {
+          throw new Error(`the drive could not be read in full: the relay cut a page short (${page.length})`)
+        }
       }
       break
     }
