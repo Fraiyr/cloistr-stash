@@ -49,6 +49,11 @@ func relayWith(t *testing.T, events ...*nostr.Event) string {
 // strictRelay answers as a real relay does: only what the filter matches,
 // newest first, and never more than max events however many are asked for.
 func strictRelay(t *testing.T, max int, events ...*nostr.Event) string {
+	return growingRelay(t, max, func(int) []*nostr.Event { return events })
+}
+
+// growingRelay is a strictRelay whose events may differ per REQ (counted from 1).
+func growingRelay(t *testing.T, max int, at func(req int) []*nostr.Event) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
@@ -56,6 +61,7 @@ func strictRelay(t *testing.T, max int, events ...*nostr.Event) string {
 			return
 		}
 		defer func() { _ = c.CloseNow() }()
+		reqs := 0
 		for {
 			_, data, err := c.Read(r.Context())
 			if err != nil {
@@ -66,8 +72,9 @@ func strictRelay(t *testing.T, max int, events ...*nostr.Event) string {
 			if json.Unmarshal(data, &msg) != nil || len(msg) < 3 || string(msg[0]) != `"REQ"` || json.Unmarshal(msg[2], &f) != nil {
 				continue
 			}
+			reqs++
 			var hits []*nostr.Event
-			for _, ev := range events {
+			for _, ev := range at(reqs) {
 				if f.Matches(ev) {
 					hits = append(hits, ev)
 				}
@@ -174,6 +181,16 @@ func TestDeleteRefusesBytesStashStillLists(t *testing.T) {
 		{"a second longer than an answer, with older records behind it", func(t *testing.T) string {
 			return strictRelay(t, 20, append(burst(30, 200), file(100, nostr.Tag{"x", other}))...)
 		}, false, 503},
+		{"a record written while the records are read", func(t *testing.T) string {
+			first := file(100, nostr.Tag{"x", other})
+			late := ev(sk, 30078, 100, nostr.Tag{"d", "late"}, nostr.Tag{"x", other})
+			return growingRelay(t, 500, func(req int) []*nostr.Event {
+				if req < 4 { // by hash twice, then the first page
+					return []*nostr.Event{first}
+				}
+				return []*nostr.Event{first, late}
+			})
+		}, false, 200},
 		{"many short pages, read to the end", func(t *testing.T) string {
 			var evs []*nostr.Event
 			for i := int64(0); i < 5; i++ {

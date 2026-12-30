@@ -201,7 +201,7 @@ export default function App() {
               file as Parameters<typeof Versioning.createVersion>[0],
               data,
               opts,
-            ).then(() => undefined),
+            ),
           autoSaveVersion: (file, data, fence) =>
             Versioning.autoSaveVersion(
               file as Parameters<typeof Versioning.autoSaveVersion>[0],

@@ -19,7 +19,7 @@ async function open(data: Uint8Array) {
   await Crypto.init()
   const saved: Uint8Array[] = []
   const keep = async (_f: unknown, d: Uint8Array) => { saved.push(d) }
-  Collaboration.configure({ downloadFileData: async () => data, createVersion: keep, autoSaveVersion: keep } as never)
+  Collaboration.configure({ downloadFileData: async () => data, createVersion: async (...a: Parameters<typeof keep>) => (await keep(...a), { sha256: 's' }), autoSaveVersion: keep } as never)
   const session = await Collaboration.startSession(file as never)
   return { session, saved, text: session.yDoc.getText('content') }
 }

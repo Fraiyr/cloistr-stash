@@ -87,7 +87,7 @@ export class IndexedDBDriveIndexStore implements DriveIndexStore {
     return this.db
   }
 
-  private async run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  protected async run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<T> {
     const db = await this.open()
     return new Promise((resolve, reject) => {
       const req = op(db.transaction(this.storeName, mode).objectStore(this.storeName))

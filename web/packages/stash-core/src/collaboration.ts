@@ -79,6 +79,8 @@ export interface CollabSession {
   startedAt: number
   /** The account the session was opened for; its saves and signals refuse once that changes. */
   fence?: AccountFence
+  /** The hash of the file's contents as last saved from this session, once it was. */
+  savedSha256?: string
   /** The file's BOM, line endings and bytes as opened, so a save keeps them. */
   format?: TextFormat
   callbacks: {
@@ -99,7 +101,7 @@ export interface CollabDepsPort {
     file: CollabFile,
     data: Uint8Array,
     opts: { versionNote: string; autoSave: boolean; fence?: AccountFence },
-  ) => Promise<void>
+  ) => Promise<{ sha256: string }>
   autoSaveVersion?: (file: CollabFile, data: Uint8Array, fence?: AccountFence) => Promise<void>
   shareFile?: (
     file: CollabFile,
@@ -580,13 +582,14 @@ export const Collaboration = {
     const data = saveText(content, session.format)
 
     Keys.assertAccount(session.fence)
-    if (this.deps?.createVersion) {
-      await this.deps.createVersion(session.file, data, {
-        versionNote: 'Collaborative edit',
-        autoSave: false,
-        fence: session.fence,
-      })
-    }
+    // Never report a save that nothing carried out.
+    if (!this.deps?.createVersion) throw new Error('saving is not ready yet')
+    const version = await this.deps.createVersion(session.file, data, {
+      versionNote: 'Collaborative edit',
+      autoSave: false,
+      fence: session.fence,
+    })
+    session.savedSha256 = version.sha256
 
     console.log('Collaboration: Document saved')
     return content

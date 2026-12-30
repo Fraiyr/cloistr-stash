@@ -102,10 +102,9 @@ func (s *Store) BlobUse(ctx context.Context, pubkey, sha256 string) (BlobUse, er
 			break
 		}
 		// The page before this one was followed by more, so its length is a
-		// cap, unless this page is longer: then a record arrived in between.
-		if len(page) > last {
-			relayCap = 0
-		} else {
+		// cap, unless this page is longer: then a record arrived in between,
+		// which proves nothing either way.
+		if len(page) <= last {
 			relayCap = max(relayCap, last)
 		}
 		last = len(page)

@@ -231,7 +231,7 @@ describe('an account switch mid-action writes nothing for the new account', () =
     vi.spyOn(Versioning, 'storeVersionMeta').mockResolvedValue()
     Collaboration.configure({
       downloadFileData: async () => null,
-      createVersion: (file, data, opts) => Versioning.createVersion(file as never, data, opts).then(() => undefined),
+      createVersion: (file, data, opts) => Versioning.createVersion(file as never, data, opts),
     })
     const session = await Collaboration.startSession({ ...(FILE as object), file_id: 'file-1' } as never)
     session.yDoc.getText('content').insert(0, 'hello')
