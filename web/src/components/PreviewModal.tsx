@@ -24,6 +24,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { StashFile } from '../state/types'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
+import { previewUrl } from './previewUrl'
 
 // ─── type detection ─────────────────────────────────────────────────────────
 
@@ -150,9 +151,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           })
         } else if (pType === 'image' || pType === 'video' || pType === 'audio') {
           if (prevBlobUrl.current) URL.revokeObjectURL(prevBlobUrl.current)
-          // Cast to Uint8Array<ArrayBuffer> to satisfy Blob constructor type.
-          const blob = new Blob([data.buffer as ArrayBuffer], { type: mimeType })
-          const url = URL.createObjectURL(blob)
+          const url = previewUrl(data, mimeType)
           prevBlobUrl.current = url
           if (cancelled) { URL.revokeObjectURL(url); prevBlobUrl.current = null; return }
           setState({
