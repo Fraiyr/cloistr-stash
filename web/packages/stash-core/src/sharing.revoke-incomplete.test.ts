@@ -107,10 +107,13 @@ vi.mock('./authBridge', () => ({
   },
   getSigner: () => signer,
 }))
+// Off: every upload is stored as 'eee…'. On: a real store, which can fail.
+const server = vi.hoisted(() => ({ on: false, keep: (_b: Uint8Array): Promise<{ sha256: string }> => Promise.reject(new Error('off')) }))
 vi.mock('./api', () => ({
   API: {
-    uploadFile: async () => {
+    uploadFile: async (b: Blob) => {
       calls.upload++
+      if (server.on) return server.keep(new Uint8Array(await b.arrayBuffer()))
       return { sha256: 'e'.repeat(64) }
     },
     deleteFile: async (sha: string) => {
@@ -124,13 +127,13 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
 // Blobs another record names; 'unreadable' makes the check itself fail.
-const others = vi.hoisted(() => ({ inUse: [] as string[], unreadable: false, unread: 0, newGone: false }))
+const others = vi.hoisted(() => ({ inUse: [] as string[], stored: [] as string[], unreadable: false, unread: 0, newGone: false }))
 vi.mock('./blobUse', async (real) => ({
   ...(await real<object>()),
   hashesInUse: async (_fence: unknown, except: string) => {
     if (others.unreadable) throw new Error('could not check')
     expect(except).toBe('file-1')
-    return { hashes: new Set([...others.inUse, ...(others.newGone ? [] : ['e'.repeat(64)])]), plainIds: new Set(), sealed: false, unread: others.unread }
+    return { hashes: new Set([...others.inUse, ...others.stored, ...(others.newGone ? [] : ['e'.repeat(64)])]), plainIds: new Set(), sealed: false, unread: others.unread }
   },
 }))
 vi.mock('./sealedDrive', () => ({
@@ -655,11 +658,27 @@ describe('encrypting a file stored unencrypted', () => {
   const PLAIN = new TextEncoder().encode('old and plain')
   let old: never
   let served: Uint8Array
+  // The new copy: what the server says its hash is, and what it gives back.
+  let answer: { hash?: string; back?: (b: Uint8Array) => Uint8Array }
   beforeEach(async () => {
     served = PLAIN
-    vi.stubGlobal('fetch', async () => new Response(served as BodyInit))
+    answer = {}
+    others.stored = []
+    const copies = new Map<string, Uint8Array>()
+    server.on = true
+    server.keep = async (b) => {
+      const sha256 = await Crypto.hash(b)
+      copies.set(sha256, b)
+      others.stored = [sha256]
+      return { sha256: answer.hash ?? sha256 }
+    }
+    vi.stubGlobal('fetch', async (u: string) => {
+      const copy = copies.get(u.split('/').pop()!)
+      return new Response((copy ? (answer.back?.(copy) ?? copy) : served) as BodyInit)
+    })
     old = { ...(FILE as object), sha256: await Crypto.hash(PLAIN), tags: ['tax'], mime_type: 'text/plain' } as never
   })
+  afterEach(() => { server.on = false; others.stored = [] })
   const run = () => Sharing.encryptOldFile(old).catch((e: unknown) => e) as Promise<Error>
   const untouched = () => {
     expect([calls.upload, calls.deleted, published]).toEqual([0, [], []])
@@ -686,6 +705,18 @@ describe('encrypting a file stored unencrypted', () => {
     arrange()
     expect((await run()).message).toMatch(why)
     untouched()
+  })
+
+  // The only readable original is deleted afterwards.
+  it.each([
+    ['is stored under another hash', () => { answer.hash = 'f'.repeat(64) }, /stored something else/],
+    ['comes back different', () => { answer.back = (b) => b.slice(0, -1) }, /came back different/],
+    ['does not open with the key its record would hold', () => vi.spyOn(Keys, 'unwrapFileKeyFromOwner').mockImplementation(async () => new Uint8Array(32)), /does not open/],
+  ])('a new copy that %s: nothing is published or deleted', async (_n, arrange, why) => {
+    arrange()
+    expect((await run()).message).toMatch(why)
+    expect([calls.deleted, published]).toEqual([[], []])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
   })
 
   it('a file that is encrypted after all, without saying so, is left alone', async () => {

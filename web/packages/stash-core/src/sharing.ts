@@ -821,6 +821,26 @@ export const Sharing = {
     return this.replaceWithNewCopy(file, true)
   },
 
+  /**
+   * The new copy, as anyone will get it from now on: stored under the hash
+   * computed here, and opened with the key its record will hold. Before its
+   * record exists: the only readable original is deleted afterwards.
+   */
+  async assertOpens(hash: string, stored: string, plain: Uint8Array, key: () => Promise<Uint8Array>): Promise<void> {
+    if (stored !== hash) throw new Error('The file server stored something else than what was sent')
+    const res = await fetch(API.getDownloadURL(hash), { cache: 'no-store' })
+    if (!res.ok) throw new Error(`The new copy could not be read back (${res.status})`)
+    const back = new Uint8Array(await res.arrayBuffer())
+    if ((await Crypto.hash(back)) !== hash) throw new Error('The new copy came back different')
+    const fileKey = await key()
+    try {
+      const opened = await Crypto.decryptFile(back, fileKey).catch(() => null)
+      if (!opened || (await Crypto.hash(opened)) !== (await Crypto.hash(plain))) throw new Error('The new copy does not open')
+    } finally {
+      Crypto.wipeKey(fileKey)
+    }
+  },
+
   async replaceWithNewCopy(file: StashFile, encryptOnly: boolean): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
@@ -906,6 +926,9 @@ export const Sharing = {
         type: 'application/octet-stream',
       })
       const uploadResult = (await API.uploadFile(encryptedBlob, authHeader, 'e2e', { renewAuth: sign })) as { sha256: string }
+      if (encryptOnly) await this.assertOpens(newHash, uploadResult.sha256, decryptedData, async () =>
+        ownerEnvelope ? Keys.unwrapFileKeyFromOwner(ownerEnvelope, newFileId!, getSigner()) : newFileKey.slice(),
+      )
       uploadedHash = uploadResult.sha256
 
       // The folder's wrapped copy only once the blob exists, as upload does: a

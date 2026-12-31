@@ -42,6 +42,7 @@ import {
   type PublicCopy,
 } from './publicCopies'
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
+import { notePublished } from './publicUse'
 import { API } from './api'
 import { authPort } from './authBridge'
 import { uploadSigner } from './uploadAuth'
@@ -144,6 +145,7 @@ export async function publishPublicly(
     const sha256 = (result.sha256 as string | undefined) ?? hash
     const url = publicBlobUrl(sha256)
     settlePublicCopy(copy ?? { ...noted, at: 0 })
+    notePublished(sha256, true)
     return { sha256, url }
   } catch (err) {
     const why = (err as Error).message.replace(/\.$/, '')
@@ -294,6 +296,7 @@ export async function unpublish(sha256: string): Promise<void> {
   // Every record was read above. In a sealed drive the server cannot do that
   // and would always refuse, so there it is told; elsewhere it checks as well.
   await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  notePublished(sha256, false)
 }
 
 /**

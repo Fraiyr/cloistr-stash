@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   versions: {} as Record<string, string[]>,
   shares: new Map<string, number>(),
   unread: 0,
+  used: [] as string[],
+  postsRead: true,
   pending: new Set<string>(),
   calls: [] as string[],
   fail: null as Error | null,
@@ -21,6 +23,7 @@ vi.mock('@cloistr/ui/components', async () => {
   const { createElement: el } = await import('react')
   return { Modal: (p: { isOpen: boolean; children: unknown; footer: unknown }) => (p.isOpen ? el('div', null, p.children as never, p.footer as never) : null) }
 })
+vi.mock('@cloistr/stash-core/publicUse', () => ({ publicUse: async () => ({ used: new Set(h.used), complete: h.postsRead }) }))
 vi.mock('../state/driveSource', () => ({ fetchDrive: async () => ({ files: h.files }) }))
 vi.mock('@cloistr/stash-core/sharing', () => {
   class RevokeIncompleteError extends Error {}
@@ -54,7 +57,7 @@ const click = (re: RegExp) => act(async () => { button(re)!.click(); await new P
 const open = () => act(async () => { root.render(createElement(EncryptOldFilesModal, { isOpen: true, account: 'me', onClose: () => {}, onChanged: changed })); await new Promise((r) => setTimeout(r, 20)) })
 
 beforeEach(() => {
-  Object.assign(h, { files: [old('a'), old('b')], versions: {}, shares: new Map(), unread: 0, pending: new Set(), calls: [], fail: null, kept: false })
+  Object.assign(h, { files: [old('a'), old('b')], versions: {}, shares: new Map(), unread: 0, used: [], postsRead: true, pending: new Set(), calls: [], fail: null, kept: false })
   changed.mockReset()
   box = document.body.appendChild(document.createElement('div'))
   root = createRoot(box)
@@ -64,11 +67,11 @@ afterEach(async () => { await act(async () => root.unmount()); box.remove() })
 describe('EncryptOldFilesModal', () => {
   it('says that the originals are removed, and does nothing until asked', async () => {
     await open()
-    expect(text()).toMatch(/2 files in your Stash are stored unencrypted.*removes the original.*stop working/)
+    expect(text()).toMatch(/2 files in your Stash are stored unencrypted.*saved and opens, and then removes the original from your Stash\. Copies others made stay readable\..*stop working/)
     expect(h.calls).toEqual([])
     await click(/^Encrypt 2 files and remove the originals$/)
     expect(h.calls).toEqual(['encrypt:a', 'encrypt:b'])
-    expect(text()).toContain('Encrypted. The original is removed.')
+    expect(text()).toContain('The original is removed from your Stash. Copies others made stay readable.')
     expect(changed).toHaveBeenCalledTimes(1)
     expect(button(/^Encrypt/)).toBeUndefined()
   })
@@ -88,6 +91,21 @@ describe('EncryptOldFilesModal', () => {
     await open()
     expect(text()).toMatch(/These shares stop working: a\.txt \(2 people\)\./)
     expect(text()).toMatch(/1 share record could not be opened/)
+  })
+  it('a file whose public address is in use is left out unless it is chosen, and then named', async () => {
+    h.files = [old('a'), old('b', { sha256: 'b'.repeat(64) })]
+    h.used = ['b'.repeat(64)]
+    await open()
+    expect(text()).toMatch(/b\.txtIts public address is in use/)
+    expect(text()).not.toContain('These public addresses stop working')
+    expect(button(/^Encrypt 1 file and remove the original$/)).toBeTruthy()
+    await act(async () => box.querySelectorAll('input')[1].click())
+    expect(text()).toContain('These public addresses stop working: b.txt.')
+  })
+  it('says when the profile and posts could not be read', async () => {
+    h.postsRead = false
+    await open()
+    expect(text()).toContain('Your profile and posts could not be read')
   })
   it('a file that failed says that nothing changed, the others go on, and it can be tried again', async () => {
     h.fail = new Error('The downloaded bytes are not the ones')
