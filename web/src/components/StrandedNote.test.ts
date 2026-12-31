@@ -8,10 +8,10 @@ import { StrandedNote } from './StrandedNote'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root
 let box: HTMLElement
-const visit = async (account: string, count: number) => {
+const visit = async (account: string, count: number, folders = 0) => {
   if (root) await act(async () => root.unmount())
   root = createRoot(box)
-  await act(async () => root.render(createElement(StrandedNote, { account, count })))
+  await act(async () => root.render(createElement(StrandedNote, { account, count: { files: count, folders } })))
   return box.textContent
 }
 beforeEach(() => {
@@ -24,10 +24,11 @@ afterEach(() => { box.remove(); vi.unstubAllGlobals() })
 it('is said once per account, and not before there is something to say', async () => {
   expect(await visit('me', 0)).toBe('')
   expect(await visit('me', 3)).toContain('3 files from deleted folders are back in My Files')
-  await act(async () => root.render(createElement(StrandedNote, { account: 'me', count: 2 })))
+  await act(async () => root.render(createElement(StrandedNote, { account: 'me', count: { files: 2, folders: 0 } })))
   expect(box.textContent).toContain('3 files')
   expect(await visit('me', 3)).toBe('')
-  expect(await visit('you', 1)).toContain('1 file from a deleted folder is back')
+  expect(await visit('you', 1)).toContain('1 file from deleted folders is back')
   await act(async () => box.querySelector('button')!.click())
   expect(box.textContent).toBe('')
+  expect(await visit('they', 2, 1)).toContain('1 folder and 2 files from deleted folders are back')
 })

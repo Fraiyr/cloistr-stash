@@ -52,13 +52,22 @@ async function readDrive(pubkey: string): Promise<DriveSnapshot> {
   return drive
 }
 
+const readInFull = (drive: DriveSnapshot) => drive.shape !== 'unknown' && drive.unreadable.length === 0
+
+/** The same for old-shape folders whose parent folder no longer exists. */
+export function strandedFolders(drive: DriveSnapshot): StashFolder[] {
+  if (!readInFull(drive)) return []
+  const folders = new Set(drive.folders.map((f) => f.id))
+  return drive.folders.filter((f) => f.sealed !== true && f.parent_id && !folders.has(f.parent_id))
+}
+
 /**
  * Live old-shape files whose folder no longer exists: folder deletes before
  * !284 left them so, in no list at all (spec R52). None while part of the
  * drive could not be read, when their folder may just be missing from it.
  */
 export function strandedFiles(drive: DriveSnapshot): StashFile[] {
-  if (drive.shape === 'unknown' || drive.unreadable.length > 0) return []
+  if (!readInFull(drive)) return []
   const folders = new Set(drive.folders.map((f) => f.id))
   return drive.files.filter((f) => f.sealed !== true && f.folder_id && !folders.has(f.folder_id as string) && !f.deleted_at)
 }
@@ -73,9 +82,10 @@ export function filesIn(drive: DriveSnapshot, folderId: string): StashFile[] {
   return folderId ? here : [...here, ...strandedFiles(drive)]
 }
 
-/** Folders directly under `parentId` ('' = root). */
+/** Folders directly under `parentId` ('' = root, stranded ones too). */
 export function foldersIn(drive: DriveSnapshot, parentId: string): StashFolder[] {
-  return drive.folders.filter((f) => (f.parent_id || '') === parentId)
+  const here = drive.folders.filter((f) => (f.parent_id || '') === parentId)
+  return parentId ? here : [...here, ...strandedFolders(drive)]
 }
 
 /**

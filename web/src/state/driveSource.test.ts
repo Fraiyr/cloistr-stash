@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Relay } from '@cloistr/stash-core/relay'
 import { Keys } from '@cloistr/stash-core/keys'
 import { Crypto } from '@cloistr/stash-core/crypto'
-import { fetchDrive, filesFound, filesIn, foldersIn, strandedFiles } from './driveSource'
+import { fetchDrive, filesFound, filesIn, foldersIn, strandedFiles, strandedFolders } from './driveSource'
 import { forgetDriveIndex, IndexedDBDriveIndexStore } from '@cloistr/stash-core/driveIndex'
 import { rememberDrive } from '@cloistr/stash-core/sealedDrive'
 import type { DriveSnapshot } from '@cloistr/stash-core/drive'
@@ -210,6 +210,16 @@ describe('files whose folder no longer exists (spec R52)', () => {
     expect(ids(filesIn(d, ''))).toEqual(['here', 'lost'])
     expect(ids(filesIn(d, 'x'))).toEqual(['in'])
     expect(filesIn(d, '')[1].folder_id).toBe('dead')
+  })
+  it('so are folders whose parent no longer exists, with what is in them', () => {
+    const folders = [{ id: 'x' }, { id: 'sub', parent_id: 'x' }, { id: 'orphan', parent_id: 'dead' }, { id: 'below', parent_id: 'orphan' }, { id: 's', parent_id: 'dead', sealed: true }]
+    const d = drive({ folders, files: [f('inside', 'orphan')] })
+    expect(ids(foldersIn(d, ''))).toEqual(['x', 'orphan'])
+    expect(ids(foldersIn(d, 'orphan'))).toEqual(['below'])
+    expect(ids(filesIn(d, 'orphan'))).toEqual(['inside'])
+    expect(filesIn(d, '')).toEqual([])
+    expect(strandedFolders(drive({ folders, shape: 'unknown' }))).toEqual([])
+    expect(ids(foldersIn(drive({ folders, unreadable: [{}] }), ''))).toEqual(['x'])
   })
   it.each([
     ['the root key is unavailable', { shape: 'unknown' }],
