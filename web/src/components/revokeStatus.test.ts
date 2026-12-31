@@ -62,7 +62,7 @@ describe('an unfinished revoke never reads as done', () => {
   it('the modal shows a kept unfinished revoke on open, catches it on failure, and retries it', () => {
     expect(MODAL).toMatch(/Sharing\.pendingRevoke\(/)
     expect(MODAL).toMatch(/instanceof RevokeIncompleteError/)
-    expect(MODAL).toMatch(/Sharing\.retryRevoke\(file, \{ anyway \}\)/)
+    expect(MODAL).toMatch(/Sharing\.retryRevoke\(file, \{ agreed \}\)/)
     expect(MODAL).toMatch(/revokeStatus\(/)
     // Success wording only after a revoke that returned.
     const ok = MODAL.indexOf('All prior shares are invalid')

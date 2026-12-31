@@ -11,6 +11,8 @@ export interface AnywayOffer {
   action: string
   /** Files that move to Trash, by name. */
   toTrash?: string[]
+  /** What else goes, where it is true. */
+  also?: string
   /** What may be lost. */
   warning: string
   run: () => Promise<void>
@@ -65,6 +67,7 @@ export function RemoveAnywayDialog() {
             ) : (
               <p>No file that can be read is in it.</p>
             ))}
+          {offer.also && <p>{offer.also}</p>}
           <p role="alert">
             <strong>{offer.warning}</strong> This cannot be undone.
           </p>

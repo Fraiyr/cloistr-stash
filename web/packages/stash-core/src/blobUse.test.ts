@@ -198,18 +198,26 @@ describe('records that cannot all be read stop a permanent delete of unencrypted
     expect([stored.has(X), listed('one')]).toEqual([true, true])
   })
 
-  it('goes when the person says so, in Empty Trash and Unpublish too', async () => {
+  it('goes on only for the files the person was told of, in Empty Trash and Unpublish too', async () => {
+    const dOf = () => relay.events.filter((e) => e.kind === 30078 && e.tags.some((t: string[]) => t[0] === 'q')).map((e) => e.tags.find((t: string[]) => t[0] === 'd')![1] as string)
     await sealedRecord('5ea1ed', Y, false)
-    await permanentDeleteFile(record('one', X), { anyway: true })
+    const [first] = dOf()
+    await sealedRecord('5ea1ee', Y, false)
+    const one = record('one', X)
+    for (const go of [() => permanentDeleteFile(one, { agreed: [first] }), () => permanentDeleteFiles([one], { agreed: [first] })]) {
+      await expect(go()).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 2 })
+      expect([stored.has(X), listed('one')]).toEqual([true, true])
+    }
+    const agreed = dOf()
+    await permanentDeleteFile(one, { agreed })
     expect([stored.has(X), listed('one')]).toEqual([false, false])
     stored.add(X)
-    const two = record('two', X)
-    await expect(permanentDeleteFiles([two])).rejects.toBeInstanceOf(MayBeUsedError)
-    expect(listed('two')).toBe(true)
-    await permanentDeleteFiles([two], { anyway: true })
+    await permanentDeleteFiles([record('two', X)], { agreed })
     expect(stored.has(X)).toBe(false)
     stored.add(X)
-    await unpublish(X, { anyway: true })
+    await expect(unpublish(X, { agreed: [first] })).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 2 })
+    expect(stored.has(X)).toBe(true)
+    await unpublish(X, { agreed })
     expect(stored.has(X)).toBe(false)
   })
 })

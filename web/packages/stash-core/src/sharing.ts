@@ -13,7 +13,7 @@
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
 //   - UI.toast()                      → dropped (pure UI; callers handle feedback)
 
-import { hashesInUse, MayBeUsedError, isAlreadyGone, isEncryptedFile } from './blobUse'
+import { hashesInUse, MayBeUsedError, notAgreed, type Agreed, isAlreadyGone, isEncryptedFile } from './blobUse'
 import { allBlobsOf } from './operations'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence } from './keys'
@@ -115,8 +115,8 @@ export interface PendingRevoke {
   oldVersions?: string[]
   /** The old copy was stored encrypted, so no other file can have its bytes. */
   oldEncrypted?: boolean
-  /** The person said to remove the old data although an unreadable file may use it. */
-  anyway?: boolean
+  /** Unreadable files the person agreed may lose their contents with the old data. */
+  agreed?: readonly string[]
   /** Started by encryptOldFile: the original is stored unencrypted. */
   encryptOnly?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
@@ -813,12 +813,12 @@ export const Sharing = {
    * back from the relay, and one that stopped is finished by retryRevoke.
    * Changes nothing unless the stored bytes are the ones the record names.
    */
-  async encryptOldFile(file: StashFile, { anyway = false }: { anyway?: boolean } = {}): Promise<ReencryptResult> {
+  async encryptOldFile(file: StashFile, { agreed }: Agreed = {}): Promise<ReencryptResult> {
     if (isEncryptedFile(file)) throw new Error('This file is already encrypted')
     // Known before anything changes, not after the new copy is there.
     const used = await hashesInUse(Keys.accountFence() ?? undefined, file.id)
-    if (used.unread > 0 && !anyway) throw new MayBeUsedError(used.unread)
-    return this.replaceWithNewCopy(file, true, anyway)
+    if (notAgreed(used.unreadIds, agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
+    return this.replaceWithNewCopy(file, true, agreed)
   },
 
   /**
@@ -855,7 +855,7 @@ export const Sharing = {
     }
   },
 
-  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, anyway = false): Promise<ReencryptResult> {
+  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, agreed?: readonly string[]): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
     }
@@ -892,7 +892,7 @@ export const Sharing = {
       oldSealed,
       ...old,
       ...(encryptOnly ? { encryptOnly } : {}),
-      ...(anyway ? { anyway } : {}),
+      ...(agreed ? { agreed } : {}),
     })
     // Kept before the step it guards, not only after a failure: a closed tab
     // throws nothing, and Retry must still be offered.
@@ -1090,10 +1090,14 @@ export const Sharing = {
         if (used.hashes.has(p.oldSha256) && !originalKept) {
           throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
         }
-        if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed && !p.anyway) throw new MayBeUsedError(used.unread)
+        if (!p.oldEncrypted && !p.oldSealed && notAgreed(used.unreadIds, p.agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
         // Whoever deleted the new copy since must not lose the old one as well.
         if (p.newHash) {
-          if (!used.hashes.has(p.newHash) && used.unread === 0) throw new NewCopyGoneError()
+          if (!used.hashes.has(p.newHash)) {
+            if (used.unread === 0) throw new NewCopyGoneError()
+            // It may be the one that cannot be read, whatever was agreed about others.
+            throw new Error('the new copy cannot be read yet, so the old one was kept')
+          }
           const copy = await fetch(API.getDownloadURL(p.newHash))
           void copy.body?.cancel().catch(() => {}) // only the status matters
           if (copy.status === 404 || copy.status === 410) throw new NewCopyGoneError()
@@ -1189,7 +1193,7 @@ export const Sharing = {
    * account that started it may finish it: another account holds neither the
    * file's key nor the right to remove its blob.
    */
-  async retryRevoke(file: StashFile, { anyway = false }: { anyway?: boolean } = {}): Promise<ReencryptResult> {
+  async retryRevoke(file: StashFile, { agreed }: Agreed = {}): Promise<ReencryptResult> {
     const fileId = (file.file_id ?? file.fileId ?? file.id ?? file.d) as string | undefined
     const pending = fileId ? this.pendingRevoke(fileId) : null
     if (!pending) throw new Error('No unfinished re-encryption for this file')
@@ -1197,8 +1201,8 @@ export const Sharing = {
     if (!fence || fence.pubkey !== pending.pubkey) {
       throw new Error('Sign in with the account that started this re-encryption to finish it')
     }
-    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file, { anyway }) : this.revokeAndReencryptFile(file)
-    return this.completeRevoke(anyway ? { ...pending, anyway } : pending, fence)
+    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file, { agreed }) : this.revokeAndReencryptFile(file)
+    return this.completeRevoke(agreed ? { ...pending, agreed } : pending, fence)
   },
 
   // Accept a shared file/folder.

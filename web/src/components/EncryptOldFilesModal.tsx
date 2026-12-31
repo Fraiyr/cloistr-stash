@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
-import { isEncryptedFile } from '@cloistr/stash-core/blobUse'
+import { isEncryptedFile, MayBeUsedError } from '@cloistr/stash-core/blobUse'
 import { publicUse } from '@cloistr/stash-core/publicUse'
 import { RevokeIncompleteError, Sharing } from '@cloistr/stash-core/sharing'
 import type { StashFile } from '../state/types'
@@ -100,9 +100,9 @@ export function EncryptOldFilesModal({
     }
   }, [isOpen, account])
 
-  const encrypt = async (file: StashFile, anyway: boolean): Promise<Outcome> => {
+  const encrypt = async (file: StashFile, agreed?: readonly string[]): Promise<Outcome & { refused?: unknown }> => {
     try {
-      const { originalKept } = Sharing.pendingRevoke(file.id!) ? await Sharing.retryRevoke(file, { anyway }) : await Sharing.encryptOldFile(file, { anyway })
+      const { originalKept } = Sharing.pendingRevoke(file.id!) ? await Sharing.retryRevoke(file, { agreed }) : await Sharing.encryptOldFile(file, { agreed })
       return {
         ok: true,
         text: originalKept
@@ -111,20 +111,29 @@ export function EncryptOldFilesModal({
       }
     } catch (err) {
       const why = (err as Error).message
-      await offerRemoveAnyway(refusedFor(err), () => run([file], true))
-      if (err instanceof RevokeIncompleteError) return { ok: false, retry: true, text: `${why} Nothing is lost; try again to finish it.` }
-      return { ok: false, retry: true, text: `Not encrypted, nothing was changed: ${why}` }
+      const refused = refusedFor(err)
+      if (err instanceof RevokeIncompleteError) return { ok: false, retry: true, refused, text: `${why} Nothing is lost; try again to finish it.` }
+      return { ok: false, retry: true, refused, text: `Not encrypted, nothing was changed: ${why}` }
     }
   }
 
-  const run = async (files: StashFile[], anyway = false): Promise<void> => {
-    for (const file of files) {
+  const run = async (files: StashFile[], agreed?: readonly string[]): Promise<void> => {
+    let refused: unknown
+    let rest: StashFile[] = []
+    for (const [i, file] of files.entries()) {
       setRunning(file.id!)
-      const outcome = await encrypt(file, anyway)
+      const outcome = await encrypt(file, agreed)
       setOutcomes((all) => new Map(all).set(file.id!, outcome))
+      // The same would stop each of the others: ask once, for all that are left.
+      if (outcome.refused instanceof MayBeUsedError) {
+        refused = outcome.refused
+        rest = files.slice(i)
+        break
+      }
     }
     setRunning(null)
     onChanged()
+    if (refused) await offerRemoveAnyway(refused, (ok) => run(rest, ok))
   }
 
   const files = found?.files ?? []

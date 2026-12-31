@@ -25,7 +25,7 @@ vi.mock('./authBridge', () => ({
 }))
 vi.mock('./blobUse', async (real) => ({
   ...(await real<object>()),
-  hashesInUse: async () => ({ hashes: new Set(), plainIds: new Set(), sealed: false, unread: 0 }),
+  hashesInUse: async () => ({ hashes: new Set(), plainIds: new Set(), sealed: false, unread: 0, unreadIds: [] }),
 }))
 vi.mock('./api', () => ({
   API: {

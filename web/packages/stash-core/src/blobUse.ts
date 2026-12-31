@@ -22,16 +22,28 @@ export class BlobUseUnknownError extends Error {
 
 /**
  * Data stored unencrypted was kept: a file that cannot be opened may use it
- * too. The person may say to remove it all the same (`anyway`, spec R48).
+ * too. The person may agree to lose those files (`agreed`, spec R48).
  */
 export class MayBeUsedError extends Error {
-  constructor(readonly unread: number) {
+  readonly unread: number
+  /** @param ids The record ids of the files that cannot be opened. */
+  constructor(readonly ids: readonly string[]) {
+    const unread = ids.length
     super(
       `Nothing was removed. ${unread === 1 ? '1 of your files cannot be opened, and it' : `${unread} of your files cannot be opened, and one of them`} may use the same stored data. Check that your signer is connected, reload and try again.`,
     )
     this.name = 'MayBeUsedError'
+    this.unread = unread
   }
 }
+
+/** What the person agreed to: the record ids of the unreadable files they were told about. Never "whatever cannot be read". */
+export interface Agreed {
+  agreed?: readonly string[]
+}
+
+/** The unreadable files that the person has not agreed to lose. */
+export const notAgreed = (ids: readonly string[], agreed: readonly string[] = []): string[] => ids.filter((d) => !agreed.includes(d))
 
 const SIGNER_WAIT_MS = 15_000
 
@@ -70,6 +82,8 @@ export interface BlobUse {
    * so no other file can have the same bytes.
    */
   unread: number
+  /** Their record ids. */
+  unreadIds: string[]
 }
 
 /**
@@ -96,7 +110,8 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
   }
   Keys.assertAccount(fence)
   // Files under a folder or ring that cannot be opened are listed here too.
-  const unread = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).length
+  const unreadIds = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).map((u) => u.d)
+  const unread = unreadIds.length
 
   const used = new Set<string>()
   const files = drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId)
@@ -116,7 +131,7 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
     }
   }
   const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
-  return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread }
+  return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread, unreadIds }
 }
 
 /** Whether the file's bytes are encrypted, as its record says. */

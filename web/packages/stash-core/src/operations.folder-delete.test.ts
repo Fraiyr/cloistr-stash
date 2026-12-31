@@ -101,9 +101,12 @@ describe('deleting a folder sends its files to Trash', () => {
     sealed.ids.add('dir')
     const files = [file('ok', 'dir', { sealed: true })]
     const d = { folders: [folder('dir', null, true)], files, unreadable: [{ d: 'x' }] }
-    const err = (await deleteFolders(['dir'], d).catch((e: unknown) => e)) as { unread: number }
-    expect([err.unread, calls]).toEqual([1, []])
-    await deleteFolders(['dir'], d, { anyway: true })
+    const err = (await deleteFolders(['dir'], d).catch((e: unknown) => e)) as { ids: string[] }
+    expect([err.ids, calls]).toEqual([['x'], []])
+    // Agreed for one, two unreadable now: refused anew, nothing gone.
+    await expect(deleteFolders(['dir'], { ...d, unreadable: [{ d: 'x' }, { d: 'y' }] }, { agreed: ['x'] })).rejects.toMatchObject({ ids: ['x', 'y'] })
+    expect(calls).toEqual([])
+    await deleteFolders(['dir'], d, { agreed: ['x'] })
     expect(calls.map((c) => c.split(':').slice(0, 2).join(':'))).toEqual(['sealed-file:ok', 'sealed-folder:dir'])
   })
 

@@ -125,11 +125,11 @@ export function ManageSharesModal({
     }
   }
 
-  const retryRevoke = async (anyway = false): Promise<void> => {
+  const retryRevoke = async (agreed?: readonly string[]): Promise<void> => {
     setRekeying(true)
     setStatus({ text: 'Finishing re-encryption…', kind: 'info' })
     try {
-      await Sharing.retryRevoke(file, { anyway })
+      await Sharing.retryRevoke(file, { agreed })
       setPending(null)
       setStatus({ text: 'File re-encrypted with new key. All prior shares are invalid.', kind: 'success' })
       setShares([])
@@ -139,7 +139,7 @@ export function ManageSharesModal({
       if (err instanceof RevokeIncompleteError) {
         setStatus(null)
         setPending(err.pending)
-        await offerRemoveAnyway(err.reason, () => retryRevoke(true))
+        await offerRemoveAnyway(err.reason, retryRevoke)
         return
       }
       const msg = err instanceof Error ? err.message : String(err)

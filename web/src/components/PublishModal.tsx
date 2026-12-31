@@ -62,13 +62,13 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
       setResult(await publishPublicly(file, getPlaintextBytes))
     })
 
-  const doUnpublish = (anyway = false): Promise<void> =>
+  const doUnpublish = (agreed: readonly string[] = []): Promise<void> =>
     run(async () => {
       if (!result) return
       try {
-        await unpublish(result.sha256, { anyway })
+        await unpublish(result.sha256, { agreed })
       } catch (err) {
-        if (await offerRemoveAnyway(err, () => doUnpublish(true))) return
+        if (await offerRemoveAnyway(err, doUnpublish)) return
         throw err
       }
       setResult(null)
