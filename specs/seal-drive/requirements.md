@@ -35,6 +35,11 @@ you can open, and one button brings them back, which makes the names public agai
 **How many people today:** 30 accounts have files in the old form, the largest 12
 files; most are our own test accounts. No drive is sealed yet (counted 2026-12-31).
 
+**What differs from what you signed on 2026-10-16:** that design seals every Stash by
+itself at the next sign-in. Here Stash OFFERS it, and an old Stash stays readable for
+others until its owner accepts. New accounts are sealed from the start. Signing this
+changes that point (D1).
+
 ## Starting
 
 T1. Sealing SHALL be off for everybody until it is switched on for the deployment.
@@ -48,9 +53,13 @@ T2. Stash SHALL offer sealing and never start it by itself: a notice in My Files
 T3. Before it starts, THE dialog SHALL say how many files and folders it rewrites,
     about how often the signer is asked (three times per file: open its key, wrap it again, sign), what is still visible
     afterwards (S7), that copies made earlier are not called back, and that Stash
-    can be brought back for 30 days. Cancel SHALL change nothing.
+    can be brought back for 30 days, and about how long it takes (our relay takes 5
+    records a second from most accounts: 5,000 files need at least 21 minutes).
+    Cancel SHALL change nothing.
 T4. IF any record or any file cannot be read or opened THEN it SHALL NOT start, and
     SHALL name those files. The person can remove them from their list, or try again.
+    An EARLIER VERSION that cannot be opened today does not stop it: it is carried
+    over as it is, and named.
 T5. IF files are stored unencrypted THEN it SHALL NOT start, and SHALL offer "Encrypt
     old files" first: a sealed record has no way to say that its file is unencrypted.
 
