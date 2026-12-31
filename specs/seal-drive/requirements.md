@@ -32,6 +32,17 @@ goes on where it stopped, or puts things back as they were.
 **The way back:** for 30 days your old records are kept in an encrypted copy that only
 you can open, and one button brings them back, which makes the names public again.
 
+**What it asks of you while it runs:** every file is downloaded once, to be sure it
+opens. Until the new records are checked you cannot change anything in your Stash, on
+any device. For a large Stash the whole takes 21 minutes and more, longer if it stops.
+
+**What depends on your root key afterwards:** your folder names. If that key is lost,
+files still open one by one, but folder names are gone once the 30 days are over. So
+its backup matters more than before.
+
+**One small loss:** an old public link that carries only a key still opens its file,
+but saves it under a plain name.
+
 **How many people today:** 30 accounts have files in the old form, the largest 12
 files; most are our own test accounts. No drive is sealed yet (counted 2026-12-31).
 
@@ -69,7 +80,8 @@ T6. No old record SHALL be removed before ALL of these hold, checked by reading
     everything back from the relay: every file and folder has its sealed record; the
     tree built from them is the same as before (names, folders, sizes, types, tags,
     Trash, earlier versions, dates); every file's stored data was fetched and opened
-    once with the key from its NEW record.
+    once with the key its NEW record holds, and is still
+    there just before the first old record is removed.
 T7. Before the first old record is removed, an encrypted copy of all old records
     SHALL be stored on the file server, read back and opened (T14).
 T8. The contents of files SHALL NOT be uploaded again. Shares of files, public links,
@@ -77,13 +89,17 @@ T8. The contents of files SHALL NOT be uploaded again. Shares of files, public l
     old public link that carries only a key SHALL still open its file, but the server
     can no longer name it: it is saved under a plain name, and T3 SHALL say so when
     public links may exist (Stash keeps no list of them).
-T9. WHILE sealing runs, uploads and every other change SHALL be refused in all of the
-    person's Stash tabs and devices, with "Your Stash is being sealed (12 of 40)",
-    and each file SHALL be listed once, never twice.
+T9. UNTIL the new records are checked (T6) and the copy is stored (T7), uploads and
+    every other change SHALL be refused in all of the person's Stash tabs and devices,
+    with "Your Stash is being sealed (12 of 40)"; also when it cannot be told whether
+    sealing runs. From the removal of the first old record on, changes SHALL work
+    again, so a run that stops there never locks anybody out. Each file SHALL be
+    listed once at all times, never twice.
 T10. A record that another device or an older version of Stash writes in the old form
      during or after sealing SHALL be found when Stash next loads, sealed in the same
      way, and only then removed. Nothing SHALL be lost, and Stash SHALL say that it
      happened: its name was readable for that time.
+     A file deleted for good in the old form SHALL go to Trash, not vanish.
 T11. IF it stops partway THEN every device SHALL say so on the next load, with "Go on"
      and, until the first old record is removed, "Put back", which withdraws the new
      records and leaves the drive as it was. Going on SHALL repeat nothing that is
@@ -96,7 +112,8 @@ T13. Records in kinds 30078 and 30079 that are not Stash files or folders (the r
 
 ## The way back
 
-T14. For 30 days "Bring back the old form" SHALL republish every old record from the
+T14. From the removal of the first old record and for 30 days, also without the root
+     key as long as the signer works, "Bring back the old form" SHALL republish every old record from the
      encrypted copy, with the changes made since then carried over, check them as in
      T6, and only then remove the sealed ones. It SHALL say first that names, sizes,
      types and folders become readable for everybody again.
@@ -136,7 +153,7 @@ T21. The operator's own Stash SHALL be sealed only on the operator's word, after
   their records rewritten unasked. New accounts are sealed from the start (T19).
 - D2. 30 days for the way back, and the copy lies on our file server, encrypted. A
   copy on the device alone would be lost with the browser's data.
-- D3. No change while it runs (T9). Allowing changes would make every step a race
+- D3. No change until the new records are checked (T9). Allowing changes would make every step a race
   between two forms.
 - D4. Every file is opened once (T6), so all of it is downloaded: for a large Stash
   that takes long. The other way, checking only that the key fits the first part,

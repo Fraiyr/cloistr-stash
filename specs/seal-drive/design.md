@@ -37,9 +37,13 @@ measured there. It is measured before the switch is turned on, and the portion f
   key. After sealing, a new device could not find that folder key any more.
 - **Folder content**: `src`.
 - **The journal**, one per account. Kind 30078, `d` = HMAC(root container key,
-  "stash-seal-journal"), no other tag; content sealed under a key made from the root
+  "stash-seal-journal"), content sealed under a key made from the root
   container key. It holds: a random run id, the step, when it was reached, and for the
-  copy of the old records its address, key and end date. No list of files, so its size
+  copy of the old records its address, key and end date. One tag beside `d`, once the
+  copy exists: `copy`, the same three encrypted by the signer to the owner's own key.
+  With the root key lost, the journal's content is lost as well; the copy is then found
+  as the account's only record of kind 30078 with a `copy` tag, and opened by the
+  signer. No list of files, so its size
   does not grow with the drive.
 
 A release that does not know the fields keeps them when it edits (it copies the
@@ -84,13 +88,26 @@ exactly one new one with `src` = the id of the old record AS IT IS NOW, and name
 folder, size, type, tags, Trash, versions, dates, stored data and key must be equal,
 compared through the same reader the app uses. The key and address were opened in
 step 0, so equality proves that the new record opens the file (T6) without a second
-download. An old record that changed meanwhile is converted again. Then the copy
-(T7): all old records, signed as they were, as one encrypted file on the file server,
-downloaded again, opened, compared.
+download. An old record that changed meanwhile is converted again, and its file opened
+again if the stored data is another one. Then the copy
+(T7): all old records, signed as they were, and the key of every file (the oldest
+files have theirs only from the root key), as one encrypted file on the file server,
+downloaded again, opened, compared. Its key goes into the journal and, by the signer,
+into the `copy` tag, read back and opened by the signer before step 4. Last, the file
+server is asked once per file whether its data is still there: it may have been deleted
+since step 0.
 
-**4. `removing`.** From here there is no "Put back", only the way back. Old records go
-by id, 50 at a time, in random order, folders last. Each id is one that step 3
-compared. If a device wrote a newer version in between, that version stays and is
+A file that fails here (its data gone, or a changed record that does not open) stops the
+run with its name, and with "Put back" or "Remove it from my list and go on".
+
+**4. `removing`.** From here there is no "Put back", only the way back, and changes work again,
+written sealed: the drive IS sealed, and T10 handles old records that turn up. A run
+that cannot finish leaves names readable, never a locked Stash. Old records go
+by id, 50 at a time, in random order, folders last. An old record goes if its new one names it in `src`, whatever
+the person changed in the new one since. If they deleted the new one, its `d` (S1) is in
+the ring's tombstones, and the old record goes with it; it is never converted again.
+Deleting for good or "Stop sharing" on a file whose old record is still there removes
+that record first, since it still names the data. If a device wrote a newer version in between, that version stays and is
 found in step 5.
 
 **5. The look.** At least 60 s after the last removal, all is read again. An old
@@ -107,8 +124,9 @@ a new record was only written after its file opened.
 | 1 journal, or some new records | the old records, each once | refuse changes, "being sealed (12 of 40)" | Go on, Put back |
 | 2 the root ring | the new records, each once | the same | Go on, Put back |
 | 3 checked, copy stored | the same | the same | Go on, Put back |
-| 4 some old records removed | the same | the same | Go on |
-| 5 removed, not looked at yet | the same | the same | Go on (only the look) |
+| 4 some old records removed | the same | work as usual; "3 names are still readable" | Go on, the way back |
+| 4 an old record that does not open | the same, and that one with its reason | the same | Go on; remove it from the list; the way back |
+| 5 removed, not looked at yet | the same | work as usual | Go on (only the look), the way back |
 
 **Put back**: step `undoing`, the root ring first, then the other new records, by id
 and by address (their addresses are used by nothing else, and the release of today
@@ -122,22 +140,26 @@ only knows deletion by address), then the journal. The old records were never to
    device's drive index would keep showing removed old records for up to a day.
 2. **Each file once.** While an old and a new record of one id exist, the new one
    counts from the root ring on, the old one before it.
-3. **The journal**: read with the drive. While the step is not `done`, every publish of
-   a file, folder, ring or deletion is refused with T9's sentence. The check sits in
+3. **The journal**: read with the drive. In the steps `writing`, `checking` and
+   `undoing`, every publish of a file, folder, ring or deletion is refused with T9's
+   sentence, and also when the relay does not answer the question. The check sits in
    the one place everything is published through and asks the relay each time; only the
    sealing code passes. Uploads ask before the first byte as well.
 4. **T10**, below.
 
 ## Another device writes the old form (T10)
 
-Found on load, in a sealed drive whose journal says `done`, and in steps 3 and 5:
+Found on load, in a sealed drive whose journal says `removing` or `done`, and
+in step 3. In this order, so that a new record is taken in before a deletion that belongs
+to it is acted on:
 
 - **A new old-shape record**: opened, converted, compared, then removed by id.
 - **An old record of a file that is sealed, with a different id than `src`**: the
   newer of the two counts. If their stored data differ, the other one's becomes an
   earlier version. Nothing is thrown away.
-- **Deleted for good in the old form**: the author's own deletion by address, newer
-  than the record named by `src`: the new record goes too.
+- **Deleted for good in the old form**: the author's own deletion by address, newer than the record named by `src`: the new record goes to Trash, not away. "Stop
+  sharing" in the release of today sends the same deletion beside a new record; if only
+  the deletion were seen, the file would be lost.
 - **An old record gone without such a deletion** (a half-done one, 2026-12-30): the
   new record stays. It may show a file whose data is missing; that is better than
   losing one.
@@ -172,7 +194,15 @@ change, so the signer signs once per file; for files added since then it wraps t
 as well. Folders added since then get their key wrapped to the owner. Then the
 comparison of step 3 the other way round, then the root ring goes, the other sealed
 records, the journal last. An item whose sealed record does not open is taken from the
-copy as it was, and named.
+copy as it was, and named. Changes are refused until the comparison is done; until then
+"Stay sealed" withdraws the old-shape records again, so this cannot lock anybody out
+either.
+
+**Without the root key** the copy opens by the signer, and the sealed files by their
+owner envelopes; folders come from the copy, as they were at sealing. The copy holds the
+file keys, which are wrapped to the owner in the records brought back. A folder made
+after sealing cannot be read then: its files go to the top level, and are named. The
+journal of this run is a new one, under the new root key.
 
 **After 30 days** the next visit deletes the copy on the file server and its key in the
 journal. "Download the old records" gives the same content as a readable file.
@@ -212,14 +242,12 @@ journal. "Download the old records" gives the same content as a readable file.
   many deletions. Random order keeps it from telling which new record was which old one.
 - Today a file and its folder can be read as long as the signer works. Afterwards the
   folder tree hangs on the root key. If that were lost, files still open one by one by
-  their owner envelope, but folder names would be gone. The backup of the root key
+  their owner envelope; folder names come back from the copy for 30 days and are gone
+  after that. The backup of the root key
   ("Backup" in the menu) matters more than before, and the dialog says so.
 - A tab of an older release open during sealing can show files twice.
 
-## Questions for audit
+## Answered by the audit (2026-12-31)
 
-1. Step 3 takes equality of key and stored address for "opens with the key of its new
-   record". Enough, or shall the data be fetched a second time?
-2. A stopped run refuses changes until somebody presses "Go on" or "Put back", on every
-   device, without an end date. The alternative, letting changes through after a day,
-   brings back two forms at once. Is refusing right?
+Equality of key and address is enough: the address is the hash of the data. Refusing
+changes without an end date is right as long as "Put back" exists, and only then.
