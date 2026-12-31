@@ -107,14 +107,15 @@ vi.mock('./authBridge', () => ({
   },
   getSigner: () => signer,
 }))
-// Off: every upload is stored as 'eee…'. On: a real store, which can fail.
-const server = vi.hoisted(() => ({ on: false, keep: (_b: Uint8Array): Promise<{ sha256: string }> => Promise.reject(new Error('off')) }))
+// Off: every upload is taken. On: a real store, which can fail.
+const server = vi.hoisted(() => ({ on: false, lies: false, last: '', keep: (_b: Uint8Array): Promise<{ sha256: string }> => Promise.reject(new Error('off')) }))
 vi.mock('./api', () => ({
   API: {
     uploadFile: async (b: Blob) => {
       calls.upload++
       if (server.on) return server.keep(new Uint8Array(await b.arrayBuffer()))
-      return { sha256: 'e'.repeat(64) }
+      server.last = await Crypto.hash(new Uint8Array(await b.arrayBuffer()))
+      return { sha256: server.lies ? 'f'.repeat(64) : server.last }
     },
     deleteFile: async (sha: string) => {
       if (gone.on) throw Object.assign(new Error('gone'), { status: 404 })
@@ -133,7 +134,7 @@ vi.mock('./blobUse', async (real) => ({
   hashesInUse: async (_fence: unknown, except: string) => {
     if (others.unreadable) throw new Error('could not check')
     expect(except).toBe('file-1')
-    return { hashes: new Set([...others.inUse, ...others.stored, ...(others.newGone ? [] : ['e'.repeat(64)])]), plainIds: new Set(), sealed: false, unread: others.unread }
+    return { hashes: new Set([...others.inUse, ...others.stored, ...(others.newGone ? [] : [server.last])]), plainIds: new Set(), sealed: false, unread: others.unread }
   },
 }))
 vi.mock('./sealedDrive', () => ({
@@ -255,6 +256,7 @@ beforeEach(async () => {
   others.newGone = false
   history.versions = []
   gone.on = false
+  server.lies = false
 })
 
 afterEach(() => {
@@ -262,6 +264,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
   Keys.clearCache()
   Keys.storage = null
+})
+
+describe('a revoke and the copy it uploads', () => {
+  it('stored under another hash than ours: stops, and the old copy stays', async () => {
+    server.lies = true
+    const err = (await Sharing.revokeAndReencryptFile(FILE).catch((e: unknown) => e)) as Error
+    expect(err.message).toMatch(/stored something else/)
+    expect([calls.deleted, published]).toEqual([[], []])
+  })
 })
 
 describe('a revoke never deletes bytes another record names', () => {
@@ -715,8 +726,18 @@ describe('encrypting a file stored unencrypted', () => {
   ])('a new copy that %s: nothing is published or deleted', async (_n, arrange, why) => {
     arrange()
     expect((await run()).message).toMatch(why)
-    expect([calls.deleted, published]).toEqual([[], []])
+    // Its own copy goes again, or each try would leave one more in the person's
+    // space. One stored as something else is not ours to name.
+    expect(calls.deleted).toEqual(answer.hash ? [] : others.stored)
+    expect(calls.deleted).not.toContain((old as { sha256: string }).sha256)
+    expect(published).toEqual([])
     expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+
+  it('a copy that cannot be removed again does not hide why it stopped', async () => {
+    answer.back = (b) => b.slice(0, -1)
+    gone.on = true
+    expect((await run()).message).toMatch(/came back different/)
   })
 
   it('a file that is encrypted after all, without saying so, is left alone', async () => {
