@@ -49,13 +49,13 @@ describe('App wiring', () => {
   })
   it('the shared LoginModal is mounted outside the screen switch, so connecting cannot unmount it', () => {
     const modal = app.indexOf('<LoginModal isOpen={signInOpen')
-    expect(modal).toBeGreaterThan(app.indexOf('<NIP46Dialog'))
-    expect(app.slice(app.indexOf('<NIP46Dialog'), modal)).toMatch(/\)\}\s*<\/main>/)
+    expect(modal).toBeGreaterThan(app.indexOf('<LandingPage'))
+    expect(app.slice(app.indexOf('<LandingPage'), modal)).toMatch(/\)\}\s*<\/main>/)
   })
 })
 
 describe('signed out, the landing page uses the shared Sign In', () => {
-  const dialog = readFileSync(join(__dirname, '..', 'components', 'NIP46Dialog.tsx'), 'utf8')
+  const dialog = readFileSync(join(__dirname, '..', 'components', 'LandingPage.tsx'), 'utf8')
   it('has no Connect with Extension / Connect with Remote Signer buttons', () => {
     expect(dialog).not.toMatch(/>\s*Connect with Extension\s*</)
     expect(dialog).not.toMatch(/>\s*Connect with Remote Signer\s*<\/button>/)
@@ -64,5 +64,9 @@ describe('signed out, the landing page uses the shared Sign In', () => {
     expect(dialog).toContain('id="sign-in"')
     expect(dialog).toContain('onClick={onSignIn}')
     expect(dialog).not.toContain('<LoginModal')
+  })
+  it('Stash starts no connection of its own: it would not count for the shared session', () => {
+    const appSrc = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8')
+    expect(dialog + appSrc).not.toMatch(/\bconnect(ViaNostrConnect|Nip07|Nip46)\b/)
   })
 })
