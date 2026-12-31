@@ -15,7 +15,7 @@ vi.mock('@cloistr/ui/components', () => ({
     p.isOpen ? createElement('div', null, p.message, createElement('button', { onClick: p.onConfirm }, p.confirmText)) : null,
 }))
 vi.mock('../state/useStash', () => ({
-  useStash: () => ({ goneFile: h.file, setGoneFile: (f: unknown) => h.set.push(f), permanentDeleteFile: async (f: { id: string }) => h.removed.push(f.id) }),
+  useStash: () => ({ goneFile: h.file, setGoneFile: (f: unknown) => h.set.push(f), deleteFile: async (f: { id: string }) => h.removed.push(f.id), permanentDeleteFile: () => { throw new Error('for good') } }),
 }))
 import { ContentsGoneError, ContentsUnavailableError } from '@cloistr/stash-core/fileKey'
 import { ContentsGoneDialog } from './ContentsGoneDialog'
@@ -65,11 +65,13 @@ describe.each([
 })
 
 describe('the question', () => {
-  it('removes the file only when confirmed', async () => {
+  // The file server also says 404 when it cannot find what it has.
+  it('moves the file to Trash, never for good, and only when confirmed', async () => {
     h.file = file
     await show(ContentsGoneDialog, {})
     expect(box.textContent).toContain('no longer stored')
     expect(box.textContent).not.toContain('earlier versions')
+    expect(box.textContent).toContain('moves to Trash')
     expect(h.removed).toEqual([])
     await press(/Remove from list/)
     expect(h.removed).toEqual(['f'])
