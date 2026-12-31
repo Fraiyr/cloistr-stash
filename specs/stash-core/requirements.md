@@ -1,7 +1,7 @@
-Status: REQUIREMENTS SIGNED
+Status: REQUIREMENTS DRAFT
 Owner: cloistr-stash
 Tier: none
-Signed-requirements: cloistr-orchestrator 2026-12-31 0e3eab3cd6a9e475a50eb9a2d5ef8e568d7727c55324d11e72aae0ae0ce79b5f
+Signed-requirements:
 Signed-design:
 
 # Stash: requirements (package and app)
@@ -174,7 +174,8 @@ R30. A search with no matches SHALL say so, and a search that failed SHALL
 ### Sharing between accounts
 
 R31. Share SHALL send a file to another account by npub or hex key, with an
-     expiry of 1, 7, 30, 90 days or never (STASH-18). Test: sharing.file-author.test.ts;
+     expiry of 1, 7, 30, 90 days or never (STASH-18). Under a date it SHALL say
+     what the date does not do (specs/folder-sharing F17). Test: sharing.file-author.test.ts;
      sharing.privacy.test.ts; recipient decoding in sharing.recipient tests.
      Live: PASS (status: "Shared with adfa80db7ef7…")
 R32. THE recipient's Shared view SHALL list the file, Download SHALL decrypt
@@ -194,9 +195,15 @@ R34. Manage Shares SHALL list a file's recipients and revoke them (STASH-21).
 R35. A public link SHALL open and decrypt for anyone signed out (STASH-22). It
      SHALL carry the file's name, sealed with its key, behind the '#'; a name
      from the server is cleaned, and the file is always saved, never opened as a
-     page. An expiring link SHALL publish no file name.
+     page. Making a link SHALL publish nothing. A link SHALL be offered no date
+     and no number of downloads, since nothing can check them: a link past its
+     date still opened the file (measured 2026-12-31). The dialog SHALL say that
+     the link works until the file is re-encrypted or deleted for good, and
+     Manage access SHALL say that links are not listed and still work.
      Test: publicLink.test.ts; internal/server/publiclink_test.go.
-     Live: PASS (public page loads and shows the file)
+     Live: PASS (public page loads and shows the file); PASS 2026-12-31 (name in
+     the link, key-only links, a sealed file's name nowhere on the relay);
+     NOT CHECKED (no date offered)
 
 ### Other views
 
@@ -277,7 +284,7 @@ R49. WHEN the file server answers 404 or 410 for a file's bytes, twice some
 R50. WHEN a file's contents cannot be loaded THE editor SHALL say so and SHALL
      NOT accept typing or saving. (Before !287 it opened an empty page that Save
      made the current version.) Test: collaboration.failed-load.test.ts;
-     components/EditorModal.failed-load.test.ts. Live: NOT CHECKED
+     components/EditorModal.failed-load.test.ts. Live: PASS
 R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
      of the caller names those bytes (Trash and earlier versions included), or
      while the caller has sealed files, whose hashes the server cannot see; and
@@ -289,19 +296,20 @@ R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
      never a record without bytes. The header guards the person's own files
      against mistakes; it is not an access check.
      Test: internal/server/delete_listed_test.go; api.delete.test.ts.
-     Live: NOT CHECKED
+     Live: PASS
 R52. WHERE an old-shape file or folder names a parent folder that no longer exists (folder deletes
      before !284 left files so) THE app SHALL list it in My Files, and SHALL show
      a note once per account and browser: "N folders and files from deleted
      folders are back in My Files". Listing it SHALL publish nothing; the record changes only when
      the user acts on the file. It SHALL NOT do this while the folder list is
      incomplete (relay or signer unreachable, or unreadable items), when the
-     folder may still exist. Test: state/driveSource.test.ts; components/StrandedNote.test.ts. Live: NOT CHECKED
+     folder may still exist. Test: state/driveSource.test.ts; components/StrandedNote.test.ts. Live: PASS 2026-12-31 (file and
+     subfolder back in My Files and in the sidebar, both open, note said once)
 R53. Editing a text file SHALL keep its byte-order mark and line endings, and a
      save without an edit SHALL write the same bytes. IF the file is not valid
      UTF-8 text THEN the editor SHALL refuse it, saying "This file uses a text
      encoding the editor cannot save safely", and offer Download.
-     Test: collaboration.encoding.test.ts. Live: NOT CHECKED
+     Test: collaboration.encoding.test.ts. Live: PASS
 R54. A file that is not text SHALL be indexed for search by name only, and
      indexing SHALL NOT hold an upload at "Publishing". Test: search.binary.test.ts.
      Live: FAIL (12 MB: stored in 6 s, then 130 s of indexing; fixed in !288)
@@ -325,12 +333,14 @@ R56. "Encrypt old files" SHALL replace a file stored unencrypted with an encrypt
      before it starts. The new copy SHALL be downloaded and
      opened first. A file whose public address is in use SHALL be named and left
      out unless chosen. (Switched off in !292, back in !301.) Test:
-     sharing.revoke-incomplete.test.ts; components/EncryptOldFilesModal.test.ts. Live: NOT CHECKED
+     sharing.revoke-incomplete.test.ts; components/EncryptOldFilesModal.test.ts. Live: PASS
+     2026-12-31 (7 files: 4 encrypted and opened; versioned, public and wrong-bytes
+     ones left out; Chromium only)
 R57. WHEN a file with earlier versions is re-encrypted THE app SHALL say how many
      there are and that they will be removed too, with Cancel, and SHALL delete
      their bytes with the old copy. Tags SHALL be carried over. (Before !291 the
      versions vanished unsaid and their bytes stayed under the old key.)
-     Test: sharing.revoke-incomplete.test.ts. Live: NOT CHECKED
+     Test: sharing.revoke-incomplete.test.ts. Live: PASS
 
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
@@ -345,3 +355,12 @@ R57. WHEN a file with earlier versions is re-encrypted THE app SHALL say how man
 - Pages files stored as Stash files and counted in the quota (operator,
   cloistr-orchestrator log).
 - Desktop and mobile apps (STASH-S09): on hold.
+- LATER, not built: a public link that really ends on a date. (1) The owner's
+  drive keeps, sealed, a list of links per file with the date. (2) A dated link
+  names a random id, not the file's hash; Stash's server holds id, hash and
+  date, and answers 410 after the date. (3) The file server still gives the
+  bytes to whoever knows the hash, so the date closes a door and changes no
+  lock. (4) So the owner's Stash re-encrypts the file at the next opening after
+  the date and shares it again with the people who had it. (5) The dialog
+  promises only: "Closed on that date; anyone who saved the address can still
+  open it until you next open Stash".
