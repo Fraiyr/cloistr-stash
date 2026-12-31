@@ -30,6 +30,7 @@ const { ME, OTHER, acct, published, calls, gate, holdAt, relay, drive } = vi.hoi
   },
   drive: {
     sealed: false,
+    fileKey: null as Uint8Array | null,
     added: [] as Array<{ id: string; name: string; folderId: string | null }>,
     // Makes the sealed add throw before it signs anything, as wrapForOwner does on an account switch.
     failBeforeSign: null as Error | null,
