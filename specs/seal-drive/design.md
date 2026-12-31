@@ -36,13 +36,13 @@ measured there. It is measured before the switch is turned on, and the portion f
   Versions saved before 2026-10-07 can be encrypted with a key made from the folder's
   key. After sealing, a new device could not find that folder key any more.
 - **Folder content**: `src`.
-- **The journal**, one per account. Kind 30078, `d` = HMAC(root container key,
-  "stash-seal-journal"), content sealed under a key made from the root
+- **The journal**, one per account. Kind 30078, `d` = `stash-sealing`, the same for everybody, so
+  that it is found without the root key; content sealed under a key made from the root
   container key. It holds: a random run id, the step, when it was reached, and for the
-  copy of the old records its address, key and end date. One tag beside `d`, once the
-  copy exists: `copy`, the same three encrypted by the signer to the owner's own key.
-  With the root key lost, the journal's content is lost as well; the copy is then found
-  as the account's only record of kind 30078 with a `copy` tag, and opened by the
+  copy of the old records its address, key and end date. Two tags beside `d`. `locked`, in the clear, in the steps in which
+  changes are refused: if it stood in the sealed content, a person whose root key is lost
+  or away could change nothing any more. And, once the copy exists, `copy`, the same three encrypted by the signer to the owner's own key.
+  With the root key lost, the journal's content is lost as well; the copy is then opened by the
   signer. No list of files, so its size
   does not grow with the drive.
 
@@ -142,7 +142,8 @@ only knows deletion by address), then the journal. The old records were never to
    counts from the root ring on, the old one before it.
 3. **The journal**: read with the drive. In the steps `writing`, `checking` and
    `undoing`, every publish of a file, folder, ring or deletion is refused with T9's
-   sentence, and also when the relay does not answer the question. The check sits in
+   sentence, and also when the relay does not answer the question. The question needs no
+   root key: it reads the `locked` tag only. The check sits in
    the one place everything is published through and asks the relay each time; only the
    sealing code passes. Uploads ask before the first byte as well.
 4. **T10**, below.
@@ -238,8 +239,8 @@ journal. "Download the old records" gives the same content as a readable file.
 - Whoever copied the old records knows which stored file had which name, for good: the
   stored files keep their addresses. "Encrypt old files" and "Stop sharing" give a file
   a new address; sealing does not.
-- The relay and anyone watching it sees that an account seals: many new records, then
-  many deletions. Random order keeps it from telling which new record was which old one.
+- The relay and anyone watching it sees that an account seals, by the journal's address
+  and by many new records followed by many deletions. Random order keeps it from telling which new record was which old one.
 - Today a file and its folder can be read as long as the signer works. Afterwards the
   folder tree hangs on the root key. If that were lost, files still open one by one by
   their owner envelope; folder names come back from the copy for 30 days and are gone
