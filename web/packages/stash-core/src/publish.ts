@@ -130,7 +130,7 @@ export async function publishPublicly(
   const wasPublic = await isServed(hash).catch((err: Error) => {
     throw new Error(`Not published: the file server could not be reached (${err.message}). Nothing was uploaded; try again.`)
   })
-  const sign = uploadSigner(hash, bytes.byteLength, fence)
+  const sign = uploadSigner(hash, bytes.byteLength, fence, false)
   const authHeader = await sign()
 
   // encryptionMode 'none' is what makes this readable by other clients. Every

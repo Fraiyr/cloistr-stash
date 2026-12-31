@@ -13,6 +13,7 @@ import { Keys } from './keys'
 import { Relay } from './relay'
 import type { SignedEvent, UnsignedEvent } from './relay'
 import { RelayPrefs } from './relayprefs'
+import { assertNotSealing, changesDrive } from './sealJournal'
 
 /** Structural shape of collab-common's SignerInterface (avoids a hard type import). */
 export interface Signer {
@@ -94,7 +95,10 @@ const authPort = {
     return requireSigner().signEvent(event)
   },
 
+  // Every change to a file, folder or key ring goes through here.
   async publishEvent(event: unknown): Promise<void> {
+    const ev = event as SignedEvent
+    if (changesDrive(ev)) await assertNotSealing(ev.pubkey)
     await Relay.publish(event as SignedEvent)
   },
 
