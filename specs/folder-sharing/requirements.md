@@ -1,7 +1,7 @@
-Status: REQUIREMENTS SIGNED
+Status: REQUIREMENTS DRAFT
 Owner: cloistr-stash
 Tier: none
-Signed-requirements: cloistr-orchestrator 2026-12-31 bfb6bd48af2f096eb59a120e80ad17739cb4d17a50f34759440517596f0d1300
+Signed-requirements:
 Signed-design:
 
 # Sharing a folder: requirements
@@ -31,7 +31,11 @@ F4. A file uploaded, copied, moved or restored into a shared folder SHALL be
     a move: "N people can open files in this folder."
 F5. WHEN a file or subfolder is moved out of a shared folder THE app SHALL say
     that these people can still open it, and SHALL offer to re-encrypt it.
-    Saying no SHALL move it all the same.
+    Saying no SHALL move a file all the same, and the app SHALL remember that it
+    is still open to them: Manage access SHALL name it, and stopping SHALL count
+    and re-encrypt it (F12). A SUBFOLDER moved out SHALL always get new keys, for
+    itself and all below it, so that nothing added to it later is readable for
+    them.
 F6. A person SHALL only read: view and download. They SHALL NOT add, change or
     delete anything.
 
@@ -45,7 +49,13 @@ F7. A shared folder SHALL be marked in the list and the tree. "Manage access…"
 
 F8. THE owner SHALL be able to stop sharing with one person or with everybody.
     With one person removed, the others SHALL keep access without doing
-    anything.
+    anything, at every moment, also when it stops partway and the owner comes
+    back weeks later. This holds for people with a share of a subfolder too. IF
+    the removed person also has a share of their own of a subfolder THEN the app
+    SHALL ask whether that ends as well.
+F8a. WHILE stopping is not finished, THE app SHALL NOT start another removal or
+    a new share for the same folder, one above it or one inside it, and SHALL say
+    which one has to be finished first.
 F9. Before it starts, THE app SHALL say how many files it has to re-encrypt and
     their total size, how many earlier versions are removed, and that copies
     the person already downloaded stay readable. Cancel SHALL change nothing.
@@ -79,10 +89,13 @@ F17. For the same reason the FILE share dialog SHALL say under Expires: "After
      this date the share is gone from their list. If they accepted it before,
      they can still open the file until you re-encrypt it."
 
-## Both kinds of drive, and without a browser
+## Sealed drives only, and without a browser
 
-F18. F1 to F15 SHALL hold for old-shape and for sealed drives, and for a folder
-     that holds files of both kinds.
+F18. Folders SHALL be shared only in a sealed drive (decided by
+     cloistr-orchestrator, 2026-12-31). In an old-shape drive "Share with a
+     person…" on a folder SHALL say that the Stash has to be sealed first, and
+     offer that; it SHALL share nothing before the whole drive is sealed. This
+     needs the sealing step (drive-interop-phase1 T6), which does not exist yet.
 F19. Everything the app does here SHALL be a function of `@cloistr/stash-core`
      that a key-holding session can call without a browser.
 F20. Nothing here SHALL put a file or folder name on the relay in the clear for

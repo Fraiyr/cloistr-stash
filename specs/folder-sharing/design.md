@@ -1,173 +1,189 @@
-Status: REQUIREMENTS SIGNED
+Status: DESIGN DRAFT
 Owner: cloistr-stash
 Tier: none
-Signed-requirements: cloistr-orchestrator 2026-12-31 bfb6bd48af2f096eb59a120e80ad17739cb4d17a50f34759440517596f0d1300
+Signed-requirements:
 Signed-design:
 
 # Sharing a folder: design
 
-For cloistr-audit before anything is built. The heart is F8 (the others keep
-access), F10 (nothing new readable from the first step on) and F12 (never done
-while something is still open).
+Second version, after cloistr-audit's review of 2026-12-31 (eight points, A1 to A8
+below). Not built. The heart is F8 (the others keep access), F10 (nothing new
+readable from the switch on) and F12 (never done while something is still open).
 
-## What exists
+## What it stands on
 
+- **Sealed drives only** (F18). Measured on production 2026-12-31: 0 sealed
+  drives, 30 old-shape ones, the largest with 12 files. The sealing step
+  (drive-interop-phase1 T6) is not built, and may not run before Space shows files
+  through the Stash embed; Space's live version still lists them itself, and would
+  show an empty drive. So the order is: Space's view, sealing, this.
+- A folder's key opens its **ring**; the ring holds the key of every file and
+  subfolder in it. The ring's `d` is made from the folder's key, so a new key means
+  a new ring beside the old one.
 - `Sharing.shareFolder` sends the folder's key to one person: kind 30080,
-  encrypted to them, replaceable by its `d`. The recipient decrypts the key from
-  that record each time they open the folder (`sharedFolderKey`).
-- Sealed drive: the folder key opens the folder's ring; the ring holds the key of
-  every file and subfolder in it. Old-shape drive: the folder event holds its own
-  key, encrypted to the owner (`key` tag), and per file a key wrapped under the
-  folder key (`wk` tag). Files from before wrapped keys have neither `owner_key`
-  nor `wk`; their key is derived from the folder key.
+  replaceable by its `d`, read each time they open the folder.
 - `replaceWithNewCopy` and `completeRevoke` give one file a new id, key and data,
   resumable, the original last (audited 2026-12-31).
 
-## Gaps in the code today
+## Two records of the owner
 
-1. Old-shape subfolders cannot be reached: their keys are wrapped to the owner only.
-2. Moving an old-shape file writes no `wk` on the target folder and leaves the old
-   one on the source.
-3. A file without a `wk` is left out of the person's list without a word.
-4. Files derived from the folder key would be lost to the owner by a rotation.
-5. `addWrappedKeyToFolder` reads the folder event, changes it and publishes it
-   without reading back: two uploads at once can lose an entry.
-6. Nothing rotates a folder key, and re-encrypting a file ends every share of that
-   file, also those of people who should stay.
+Both are sealed under a key made from the root key, never by the signer: NIP-44 ends
+at 65,535 bytes, about a thousand files (A6). Their `d` is made from the root key
+too, so every device finds them and the relay cannot tell what they are.
 
-## Step 1: everything in a shared folder has its own key, reachable from the folder
+- **Share list**, one per shared folder: people, since when (F7), and `left`: the
+  files that were moved out and are still open to them (A3), with the people they
+  are open to. It is written BEFORE the move. A file leaves it when it is
+  re-encrypted or deleted for good.
+- **Job**, one per stop: a head (folders with old and new keys, people removed and
+  staying, the step reached) and `open`, the files a removed person can still open,
+  in portions of 500. A portion is rewritten when files in it are done. Test: 5,000
+  files.
 
-`makeReachable(folder)`, for the folder and all below it:
+## Stop sharing
 
-- Old-shape file without `owner_key`: its present key is wrapped to the owner and
-  under the folder key. One record, no upload; `moveFile` does the first half
-  today. After this no file depends on a folder key by derivation, which removes
-  gap 4 before any rotation can happen.
-- Old-shape file without `wk`: added.
-- Old-shape subfolder: new tag `['fk', subfolderId, envelope]` on the parent, the
-  subfolder's key wrapped under the parent's. `addLegacyLevel` lists it.
-- Sealed: nothing to do, the rings hold it.
+`stopSharing(folder, removed[])`. Refused while a job is open for this folder, one
+above it or one inside it (F8a, A5). Every step may be done twice with the same
+result: the clocks of two devices differ, so the lock by time only saves work, it
+protects nothing.
 
-It returns the items it could not reach. Share runs it before it sends a key and
-names them (F3). Move, copy, restore, upload and new subfolder run it for the one
-item, and moving out removes the entry at the source (F4, F5). Every change of an
-old-shape folder event goes through `editOwnEvent` with a read-back, which closes
-gap 5.
+0. **Job**, written and read back. If that fails, nothing has started. `open` is
+   every file in the folder at any depth, Trash included, and those in `left` for a
+   removed person.
+1. **New rings, unlinked.** For the folder and all below it: a new random key, a new
+   folder record and a new ring. Nothing points to them yet. A subfolder the removed
+   person keeps by a share of their own (they were asked, F8) keeps its key, and its
+   files are not in `open`.
+2. **Those who stay get both keys** (A1), old and new, in their one share record:
+   people of this folder, and people with a share of a subfolder (A2). They try the
+   new key first. The new key in their hands harms nobody. From here on they can
+   open the folder whatever happens next.
+3. **The removed person's share records are withdrawn**: of the folder, of files
+   inside, and of the subfolders they agreed to end.
+4. **The switch**: one write to the parent's ring replaces the folder's entry. It
+   switches the folder and everything below it at once.
+5. **The old rings are closed**, each replaced by `{closed: true}`. Not deleted: a
+   device that finds no ring starts a new one, readable for the removed person.
+6. **First look** (below), at least 60 s after the last ring was closed.
+7. **Those who stay get the new key only.**
+8. **Files, one after another**: `replaceWithNewCopy` into the folder where the file
+   is now. Shares of that file to people who stay are reissued with the new key
+   before the old record goes. Then it leaves `open` (or `left`).
+9. **Last look.** If it finds anything, back to 8. Then, and only then, done; the
+   job is withdrawn.
 
-## Step 2: stop sharing
+### The look (A4)
 
-Everything below is one function, `stopSharing(folder, removed[])`. Fixed before
-the first write: the folder and all folders below it, the people who stay, the
-files in them (Trash included), and a new random key for each folder.
+Rings and folder records are replaced whole, and the last write wins. A second
+device that read the old version may write a moment after the switch. So the look
+reads everything afresh from the relay and checks:
 
-0. **Job record**, encrypted to the owner, written and read back. If that fails,
-   nothing has started. It holds: folder ids with old and new keys, removed and
-   staying people, and `open`: the ids of all files whose key a removed person
-   holds.
-1. **Rotate, deepest folder first, the shared folder last.**
-   - Sealed: publish the new ring and folder record under the new key, unlinked;
-     then one write to the parent ring replaces the folder's entry. That write is
-     the switch for the folder and all below it.
-   - Old shape: one new version of the folder event with the new key, its `wk` and
-     `fk` entries wrapped under it. Each is its own switch; the subfolders go
-     first, so the parent never leads to an old key.
-2. **Staying people**: their share record is replaced, same `d`, with the new key.
-   **Removed people**: their share record is withdrawn, and so are separate shares
-   of files inside, to them.
-3. Sealed: the old rings are replaced by a closed one, `{closed: true}`, not
-   deleted. A device of the owner that still holds the old key reads it before it
-   writes and refuses with "reload"; a deleted ring would let it start a new one
-   that the removed person can read.
-4. **Files, one after another**, each in `open`: `replaceWithNewCopy` into the
-   folder where it is now. Shares of that file to people who stay are reissued with
-   the new key before the old record goes. Then its id leaves `open`.
-5. `open` is empty: the job record is withdrawn. Only now does the app say done.
+- the parent's ring names the job's new key for the folder, and each new ring names
+  the new key of its subfolders; else that entry is written again;
+- every old ring is still closed; if a device wrote over it, what it added is put
+  into the new ring and into `open`, and the old ring is closed again. Without this
+  the file would also be lost from the owner's own list.
 
-### F10: nothing new for a removed person
+60 s is enough: a write reads the ring first and is given up after 15 s, so one that
+began before the closing has landed or failed by then; one that begins later reads
+the closed ring and refuses.
 
-A file added after step 1 is wrapped under a key they never had. One added before
-is in `open`, because step 1 reads each folder again just before its switch and
-puts what it finds into the job first. Between two folders' switches a file can
-still be added to one not yet switched; the same rule covers it. An owner's device
-with stale keys: old shape takes the key from the event's `key` tag on every write
-(it does today); sealed is stopped by the closed ring.
+### The owner's other devices
 
-### F8: the others keep access
-
-Between a switch and their new share record, a few seconds, a staying person cannot
-open the folder. `SharedFolderView` reads the share record again once when a key
-does not fit, and says "The owner is changing this folder, try again in a minute"
-instead of an error. After step 2 they see all files, also those not yet
-re-encrypted: old shape through the rewrapped `wk`, sealed through the new ring.
-
-A sealed file's record names its folder by `q`, made from the folder key.
-Republishing thousands of records only for that would be the slowest part of all,
-so `listSharedFolder` asks for the records its ring names by `d`, and no longer
-relies on `q`. A staying person needs that version of Stash; the web app updates
-itself.
-
-### F12: never done too early
-
-- `open` in the job record is the truth, not the progress on the screen. A file
-  moved to another folder meanwhile is still in it. One deleted for good leaves it.
-  One in Trash stays in it.
-- The record sits under a `d` made from the root key, so every device of the owner
-  finds it on load and shows, on the folder and in Manage access: "Alice can still
-  open 12 files in this folder", with Retry. If the record cannot be read, it says
-  that it could not check, not that all is well.
-- A file that cannot be read stays in `open` (F13): "Alice may still open 1 file
-  that Stash cannot read", with "Delete it" as the way out.
-- One device works at a time: the job names it, with a time renewed before each
-  file. Another offers Retry when that is ten minutes old, and reads the record
-  again before each file.
+- **Any version of the app** refuses a closed ring: `openRing` reads `f`, `c` and
+  `t`, which are not there, and fails, so the write that asked for it stops (A7).
+  That is how the present code behaves; a test runs the released version of the day
+  against a closed ring.
+- **From this version on**, after each ring write a device checks the way down from
+  the root ring: is the ring it wrote to still the one its parent names? If not, it
+  puts the file into the new ring with a NEW key, not the one it just used.
 
 ### Where it can stop
 
-| Stopped after | The removed person can open | Going on |
-|---|---|---|
-| the job record | all they could, and files added until the switch | step 1 |
-| some folders switched | old files in all, new ones only in folders not switched | the rest of step 1 |
-| all switched | the old files only | step 2 |
-| staying people half done | the old files only | the rest; some staying people have no access meanwhile |
-| n files done | the files left in `open` | the next file |
-| a file's new copy is there, its original not yet removed | that file and all left in `open` | `retryRevoke` for it |
+| Stopped after | The removed person can open | Those who stay | Going on |
+|---|---|---|---|
+| 0 the job | all, and what is added | all | 1 |
+| 1 new rings | the same | all | 1 again for what is missing |
+| 2 some have both keys | the same | all, by either key | 2 |
+| 3 records withdrawn | the same if they kept the key | all | 4 |
+| 4 the switch | the old files; and what a device with an old view still adds | all | 5 |
+| 5 some rings closed | the same, only in rings not closed | all | 5, then the look |
+| 6 the look | the old files only | all | 7 |
+| 7 some have the new key only | the old files only | all | 7 |
+| 8 n files done | the files left in `open` | all | the next file |
+| 8 a new copy is there, its original not yet removed | that file and all in `open` | all | `retryRevoke` for it |
+| 8 shares of a file reissued, its old record still there | that file and all in `open` | the file twice, both open | `retryRevoke` for it |
+| 9 done, but the job not withdrawn | nothing | all | a look; if it finds nothing it reads as done, and the job goes |
 
-In none of these does a file lose its only readable copy; that is the audited order
-of `replaceWithNewCopy`.
+In no row does a file lose its only readable copy, and in none does somebody who
+stays lose access.
+
+### F12: never done too early
+
+"Done" rests on the last look, not on `open` alone and not on the progress on the
+screen. Every device of the owner finds the job on load and shows, on the folder and
+in Manage access: "Alice can still open 12 files in this folder", with Retry. If the
+job cannot be read, it says that it could not check. A file that cannot be read stays
+in `open` (F13): "Alice may still open 1 file that Stash cannot read", with "Delete
+it" as the way out.
+
+## Moving out of a shared folder (A3)
+
+- **A file**: written into `left` first, then moved. The offer to re-encrypt it
+  (F5) takes it out again.
+- **A subfolder**: always steps 1, 2, 4, 5 and 6 for it and all below it, with
+  nobody removed: nobody of the shared folder gets the new key, people with a share
+  of their own do. Its files go into `left`. No data is uploaded, so it takes
+  seconds; it runs under a job of its own, so it can be finished later.
+
+## What the person sees
+
+`listSharedFolder` asks for the records its ring names by `d`, no longer by `q`: `q`
+is made from the folder's key, and republishing every record for it would be the
+slowest part of all. With two keys in the share record, the new one is tried first.
+Once their record is withdrawn, a removed person's Shared view
+says "This folder is no longer shared with you".
 
 ## The dialogs
 
-Before stopping (F9): files and total size, earlier versions that go, the people
-who stay, and the public links and public addresses of files inside that end. The
-last two are not in F9, but true here in the same way as in R56.
-
-A folder above that is shared with the same person (F14): named first, with "Stop
-sharing that one".
+- Sharing in an old-shape drive: "To share folders, your Stash has to be sealed
+  first", with what sealing does and the button for it.
+- Before stopping (F9): files and total size, earlier versions that go, the people
+  who stay, public links and public addresses of files inside that end, shares of
+  subfolders the person has as well.
+- A folder above that is shared with the same person (F14): named first.
+- A job still open: "Finish 'Stop sharing Photos with Alice' first", with Retry.
 
 ## Not solved, and said
 
 - What a person downloaded or copied stays with them.
-- The relay sees the kind 30080 records: which keys share something, and when,
-  never what. The same as for files.
-- A large folder on a slow line can take hours; it goes on only while a Stash tab
-  is open.
-- A folder event with several thousand files can exceed the relay's size limit.
-  That limit exists today for uploads; to be measured before the build.
+- The relay sees the kind 30080 records: which keys share something, and when.
+- A removed person who kept the old key can tell by `q` which sealed records of the
+  folder are not replaced yet, and when they are. Names stay hidden.
+- The old data of a file stays in the store 14 days more, not for download. The
+  dialog says so in one line.
+- A large folder on a slow line can take hours, and only while a Stash tab is open.
+- A ring with several thousand files can exceed the relay's size limit. That limit
+  exists today for uploads; it is measured before the build, and a ring in portions
+  is its own change to the format if it is needed.
+
+New folder keys travel in NIP-44 only. `docs/reference.md` still says NIP-04 for
+kind 30080; corrected with the build.
 
 ## Order of building
 
-1. Step 1 with moves and read-backs, no share button. Useful alone.
-2. `stopSharing` in `@cloistr/stash-core`, headless, with a test for every row of
-   the table, for both kinds of drive.
-3. The dialogs and Share on folders. Share ships only together with stopping.
-4. Two accounts and two devices in a browser on staging, stopped at every row.
+1. Space shows files through the embed (cloistr-space); sealing (T6), its own spec
+   text and review.
+2. Rings: closed ones refused with words, the check of the way down, `left`.
+3. `stopSharing` in `@cloistr/stash-core`, headless: a test for every row, 5,000
+   files in `open`, and, the one that matters most, two devices writing during the
+   switch.
+4. The dialogs and Share on folders. Share ships only together with stopping.
+5. Two accounts and two devices in a browser on staging, stopped at every row.
 
-## Questions for audit
+## Question for audit
 
-1. Is the closed ring right, or should the owner's writes check the way down from
-   the root ring instead?
-2. Old shape has one switch per folder. Is the short time in which an upload can
-   land in a subfolder not yet switched well enough covered by putting it into
-   `open`?
-3. Should an old-shape folder be sealed when it is first shared? It would remove
-   gaps 1 to 5, but it splits a drive between two shapes.
+Those who stay hold both keys from step 2 to step 7. Is it right to withdraw the
+removed person's records (3) before the switch (4), so that a stop between them
+leaves a person without a record who still holds a working key? It reads as
+"stopped" to them earlier than it is true; the owner's screen does not.
