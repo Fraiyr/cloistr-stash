@@ -1,7 +1,7 @@
-Status: REQUIREMENTS SIGNED
+Status: DRAFT
 Owner: cloistr-stash
 Tier: none
-Signed-requirements: cloistr-orchestrator 2026-12-30 2171b1215a097ad65e2700327fbfa91361ab5d09ad62e59751f86c81a5b9fa53
+Signed-requirements:
 Signed-design:
 
 # Stash: requirements (package and app)
@@ -185,13 +185,16 @@ R32. THE recipient's Shared view SHALL list the file, Download SHALL decrypt
 R33. THE folder menu SHALL offer Share, and the recipient SHALL open the
      shared folder and download its files (STASH-43). Test: sharing.folder-verified.test.ts
      and SharedFolderView.test.ts for the library and the recipient side; GAP
-     for the owner's UI (no Share on folders today).
+     for the owner's UI (no Share on folders today: see specs/folder-sharing).
      Live: FAIL (folder menu has no Share (menu: Customize, Rename, Delete))
 R34. Manage Shares SHALL list a file's recipients and revoke them (STASH-21).
      Test: sharing.revoke-wrapped.test.ts; revokeStatus.test.ts.
      Live: PASS (recipient listed; after Re-encrypt File the recipient no longer
      sees the file. It revokes everyone at once, never one person)
-R35. A public link SHALL open and decrypt for anyone signed out (STASH-22).
+R35. A public link SHALL open and decrypt for anyone signed out (STASH-22). It
+     SHALL carry the file's name, sealed with its key, behind the '#'; a name
+     from the server is cleaned, and the file is always saved, never opened as a
+     page. An expiring link SHALL publish no file name.
      Test: publicLink.test.ts; internal/server/publiclink_test.go.
      Live: PASS (public page loads and shows the file)
 
@@ -259,13 +262,18 @@ R48. IF part of a sealed drive cannot be read THEN deleting a folder SHALL be
      its contents, and asks for a second confirmation. For encrypted data an
      unreadable file SHALL hold back nothing: no other file can have its bytes.
      Test: operations.folder-delete.test.ts, blobUse.test.ts,
-     sharing.revoke-incomplete.test.ts (the refusals); GAP (delete anyway).
+     sharing.revoke-incomplete.test.ts (the refusals); components/RemoveAnywayDialog.test.ts. What
+     the person agrees to SHALL be the unreadable files they were told about,
+     never whatever cannot be read later.
      Live: NOT CHECKED
 R49. WHEN the file server answers 404 or 410 for a file's bytes, twice some
      seconds apart, THE app SHALL say, in Preview, Edit, Download and File Info,
      "The contents of this file are no longer stored", and SHALL offer "Remove
-     from list", which withdraws its record. Any other failure SHALL say to try
-     again and SHALL NOT offer that. Test: GAP. Live: NOT CHECKED
+     from list", which asks first and moves the file to Trash, never deletes it
+     for good: a storage fault can look the same for hours, and the record holds
+     the file's only key. Any other failure SHALL say to try again and SHALL NOT
+     offer that. Test: fileKey.gone.test.ts; components/ContentsGone.test.ts.
+     Live: NOT CHECKED
 R50. WHEN a file's contents cannot be loaded THE editor SHALL say so and SHALL
      NOT accept typing or saving. (Before !287 it opened an empty page that Save
      made the current version.) Test: collaboration.failed-load.test.ts;
@@ -282,13 +290,13 @@ R51. DELETE /api/files/{sha256} SHALL answer 409 while a live old-shape record
      against mistakes; it is not an access check.
      Test: internal/server/delete_listed_test.go; api.delete.test.ts.
      Live: NOT CHECKED
-R52. WHERE an old-shape file names a folder that no longer exists (folder deletes
+R52. WHERE an old-shape file or folder names a parent folder that no longer exists (folder deletes
      before !284 left files so) THE app SHALL list it in My Files, and SHALL show
-     a note once per account and browser: "N files from deleted folders are back
-     in My Files". Listing it SHALL publish nothing; the record changes only when
+     a note once per account and browser: "N folders and files from deleted
+     folders are back in My Files". Listing it SHALL publish nothing; the record changes only when
      the user acts on the file. It SHALL NOT do this while the folder list is
      incomplete (relay or signer unreachable, or unreadable items), when the
-     folder may still exist. Test: GAP. Live: NOT CHECKED
+     folder may still exist. Test: state/driveSource.test.ts; components/StrandedNote.test.ts. Live: NOT CHECKED
 R53. Editing a text file SHALL keep its byte-order mark and line endings, and a
      save without an edit SHALL write the same bytes. IF the file is not valid
      UTF-8 text THEN the editor SHALL refuse it, saying "This file uses a text
@@ -314,7 +322,10 @@ R56. "Encrypt old files" SHALL replace a file stored unencrypted with an encrypt
      back from the relay. A file with earlier versions, those known only to this
      device included, SHALL be skipped unless the user chooses it. Tags SHALL be
      carried over; shares and a public link that stop working SHALL be named
-     before it starts. (Switched off in !292.) Test: GAP. Live: NOT CHECKED
+     before it starts. The new copy SHALL be downloaded and
+     opened first. A file whose public address is in use SHALL be named and left
+     out unless chosen. (Switched off in !292, back in !301.) Test:
+     sharing.revoke-incomplete.test.ts; components/EncryptOldFilesModal.test.ts. Live: NOT CHECKED
 R57. WHEN a file with earlier versions is re-encrypted THE app SHALL say how many
      there are and that they will be removed too, with Cancel, and SHALL delete
      their bytes with the old copy. Tags SHALL be carried over. (Before !291 the
