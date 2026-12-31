@@ -42,8 +42,10 @@ import {
   type PublicCopy,
 } from './publicCopies'
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
+import { notePublished } from './publicUse'
 import { API } from './api'
 import { authPort } from './authBridge'
+import { uploadSigner } from './uploadAuth'
 import { Keys } from './keys'
 import { readFileBytes, type FileRef } from './fileKey'
 import { Relay } from './relay'
@@ -128,8 +130,8 @@ export async function publishPublicly(
   const wasPublic = await isServed(hash).catch((err: Error) => {
     throw new Error(`Not published: the file server could not be reached (${err.message}). Nothing was uploaded; try again.`)
   })
-  const authHeader = await authPort.createUploadAuth(hash, bytes.byteLength)
-  Keys.assertAccount(fence)
+  const sign = uploadSigner(hash, bytes.byteLength, fence)
+  const authHeader = await sign()
 
   // encryptionMode 'none' is what makes this readable by other clients. Every
   // other upload path in stash uses 'e2e'.
@@ -139,10 +141,11 @@ export async function publishPublicly(
   const earlier = wasPublic && notedPublicCopy(noted.pubkey, hash) !== undefined
   const copy: PublicCopy | null = wasPublic && !earlier ? null : beginPublicCopy(noted)
   try {
-    const result = await API.uploadFile(blob, authHeader, 'none')
+    const result = await API.uploadFile(blob, authHeader, 'none', { renewAuth: sign })
     const sha256 = (result.sha256 as string | undefined) ?? hash
     const url = publicBlobUrl(sha256)
     settlePublicCopy(copy ?? { ...noted, at: 0 })
+    notePublished(sha256, true)
     return { sha256, url }
   } catch (err) {
     const why = (err as Error).message.replace(/\.$/, '')
@@ -185,7 +188,20 @@ export class PublishedBySomebodyElseError extends Error {
  * any more (publicCopies.ts). Throws when the copy is still served, or when
  * that cannot be told.
  */
-export async function takeDownPublicCopy(copy: PublicCopy): Promise<'taken down' | 'not there'> {
+export function takeDownPublicCopy(copy: PublicCopy): Promise<'taken down' | 'not there'> {
+  // The publish and the notice may both want this one gone: one delete, one signature.
+  const attempt = `${copy.pubkey}:${copy.sha256}:${copy.at}`
+  let running = takingDown.get(attempt)
+  if (!running) {
+    running = takeDown(copy).finally(() => takingDown.delete(attempt))
+    takingDown.set(attempt, running)
+  }
+  return running
+}
+
+const takingDown = new Map<string, Promise<'taken down' | 'not there'>>()
+
+async function takeDown(copy: PublicCopy): Promise<'taken down' | 'not there'> {
   if (copy.pubkey !== authPort.pubkey) throw new Error('Sign in with the account that published this file to take it down.')
   try {
     if (!(await isServed(copy.sha256))) {
@@ -280,6 +296,7 @@ export async function unpublish(sha256: string): Promise<void> {
   // Every record was read above. In a sealed drive the server cannot do that
   // and would always refuse, so there it is told; elsewhere it checks as well.
   await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  notePublished(sha256, false)
 }
 
 /**

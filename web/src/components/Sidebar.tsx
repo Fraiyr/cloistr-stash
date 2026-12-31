@@ -43,6 +43,7 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
     view,
     setView,
     folderTreeData,
+    strandedFolderIds,
     currentFolderId,
     navigateToFolderAbsolute,
     navigateToRoot,
@@ -57,13 +58,13 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
   const childrenByParent = useMemo(() => {
     const map = new Map<string, StashFolder[]>()
     for (const f of folderTreeData) {
-      const parent = f.parent_id || ''
+      const parent = strandedFolderIds.has(f.id) ? '' : f.parent_id || ''
       const arr = map.get(parent) ?? []
       arr.push(f)
       map.set(parent, arr)
     }
     return map
-  }, [folderTreeData])
+  }, [folderTreeData, strandedFolderIds])
 
   return (
     <div id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="File navigation">

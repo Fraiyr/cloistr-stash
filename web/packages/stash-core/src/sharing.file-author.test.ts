@@ -126,7 +126,49 @@ describe('inviting a collaborator', () => {
   })
 })
 
+// A sealed file's envelope is bound to its record's d; its id is inside the
+// seal. Share, link and revoke used to look the key up under the id.
+describe('a sealed file', () => {
+  const KEY = new Uint8Array(32).fill(7)
+  const sealed = () => file({ pubkey: ME, folder: undefined, name: 'secret plan.txt', sealed: true, d: 'rec-d', owner_key: 'env' } as Partial<StashFile>)
+  beforeEach(() => {
+    vi.spyOn(Keys, 'unwrapFileKeyFromOwner').mockImplementation(async (_env, subject) => {
+      if (subject !== 'rec-d') throw new Error('envelope is for another subject')
+      return KEY.slice()
+    })
+  })
+
+  it('is shared with its own key', async () => {
+    await Sharing.shareFile(sealed(), RECIPIENT)
+    expect(encrypt.mock.calls.map((c) => c[1])).toContain(hex(KEY))
+  })
+
+  it('gets a link with its own key, and nothing about it is published in the clear', async () => {
+    const { url } = await Sharing.createExpiringLink(sealed(), 'https://stash.test', 60)
+    expect(Sharing.parsePublicLink(url).keyBytes).toEqual(KEY)
+    expect(published).toHaveLength(1)
+    expect(JSON.stringify(published)).not.toMatch(/secret plan|file-1/)
+  })
+})
+
 describe('public links and revoking', () => {
+  // The server's name for a link is any stranger's record that names the hash,
+  // and it has none for a sealed file. So the link brings the name itself.
+  it('the link carries the file name, sealed with its key', async () => {
+    const { url } = await Sharing.generatePublicLink(file({ pubkey: ME, name: 'Übung \u{1F389}.pdf' }), 'https://stash.test')
+    const [key, name, ...more] = new URL(url).hash.slice(1).split('.')
+    expect(more).toEqual([])
+    expect(Crypto.decryptString(Crypto.base64urlToBytes(name), Crypto.base64urlToBytes(key))).toBe('Übung \u{1F389}.pdf')
+    expect(decodeURIComponent(url)).not.toContain('bung')
+    expect(Sharing.parsePublicLink(url).keyBytes).toHaveLength(32)
+  })
+
+  it('an expiring link publishes no file name', async () => {
+    await Sharing.createExpiringLink(file({ pubkey: ME, name: 'my divorce.pdf' }), 'https://stash.test', 60)
+    expect(published).toHaveLength(1)
+    expect(JSON.stringify(published)).not.toContain('divorce')
+  })
+
   it("our own file gets a public link; someone else's is refused before any key is looked up", async () => {
     const own = await Sharing.generatePublicLink(file({ pubkey: ME }), 'https://stash.test')
     expect(own.url).toMatch(/^https:\/\/stash\.test\/public\//)

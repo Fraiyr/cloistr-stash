@@ -307,30 +307,7 @@
   color: var(--cloistr-text-dim);
 }
 
-/* NIP-46 connecting / success / error status area */
-.nip46-status {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  margin-top: 0.85rem;
-  padding: 0.65rem 0.85rem;
-  background: var(--cloistr-bg-hover);
-  border-radius: 6px;
-  font-size: 0.875rem;
-  color: var(--cloistr-text-muted);
-}
-
-.nip46-status.error {
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--cloistr-error);
-}
-
-.nip46-status.success {
-  background: rgba(16, 185, 129, 0.1);
-  color: var(--cloistr-success);
-}
-
-/* Spinner (used inside #nip46-status while connecting) */
+/* Spinner */
 .spinner {
   width: 1rem;
   height: 1rem;
@@ -3114,4 +3091,11 @@ body {
 .file-info-details > summary {
   cursor: pointer;
   color: var(--cloistr-text-muted);
+}
+
+.encrypt-old-list {
+  list-style: none;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
 }

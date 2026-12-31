@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Relay } from '@cloistr/stash-core/relay'
 import { Keys } from '@cloistr/stash-core/keys'
 import { Crypto } from '@cloistr/stash-core/crypto'
-import { fetchDrive, filesFound, filesIn, foldersIn } from './driveSource'
+import { fetchDrive, filesFound, filesIn, foldersIn, strandedFiles, strandedFolders } from './driveSource'
 import { forgetDriveIndex, IndexedDBDriveIndexStore } from '@cloistr/stash-core/driveIndex'
 import { rememberDrive } from '@cloistr/stash-core/sealedDrive'
 import type { DriveSnapshot } from '@cloistr/stash-core/drive'
@@ -49,7 +49,8 @@ describe('fetchDrive', () => {
     for (const call of query.mock.calls) {
       expect(call[0]).toEqual([expect.objectContaining({ authors: [OWNER], kinds: [5, 30078, 30079] })])
     }
-    expect(filesIn(drive, '').map((f) => f.name)).toEqual(['a.txt'])
+    // b.txt names a folder that does not exist: listed at the root as well (R52).
+    expect(filesIn(drive, '').map((f) => f.name)).toEqual(['a.txt', 'b.txt'])
     expect(filesIn(drive, 'x').map((f) => f.name)).toEqual(['b.txt'])
   })
 
@@ -195,5 +196,36 @@ describe('filesFound', () => {
     const found = filesFound(drive, [{ fileId: 'b' }, { fileId: 'gone' }, { fileId: 't' }, { fileId: 'a' }])
     expect(found).toEqual([b, a])
     expect(found[1]).toBe(a)
+  })
+})
+
+describe('files whose folder no longer exists (spec R52)', () => {
+  const f = (id: string, folder_id: string, over: object = {}) => ({ id, name: id, sha256: id, folder_id, sealed: false, ...over })
+  const drive = (over: object = {}) =>
+    ({ files: [f('here', ''), f('in', 'x'), f('lost', 'dead'), f('binned', 'dead', { deleted_at: 1 }), f('sealed', 'dead', { sealed: true })], folders: [{ id: 'x', name: 'x' }], unreadable: [], shape: 'legacy', ...over }) as never as DriveSnapshot
+  const ids = (l: Array<{ id?: string }>) => l.map((x) => x.id)
+
+  it('are listed in My Files, unchanged, and nowhere else', () => {
+    const d = drive()
+    expect(ids(filesIn(d, ''))).toEqual(['here', 'lost'])
+    expect(ids(filesIn(d, 'x'))).toEqual(['in'])
+    expect(filesIn(d, '')[1].folder_id).toBe('dead')
+  })
+  it('so are folders whose parent no longer exists, with what is in them', () => {
+    const folders = [{ id: 'x' }, { id: 'sub', parent_id: 'x' }, { id: 'orphan', parent_id: 'dead' }, { id: 'below', parent_id: 'orphan' }, { id: 's', parent_id: 'dead', sealed: true }]
+    const d = drive({ folders, files: [f('inside', 'orphan')] })
+    expect(ids(foldersIn(d, ''))).toEqual(['x', 'orphan'])
+    expect(ids(foldersIn(d, 'orphan'))).toEqual(['below'])
+    expect(ids(filesIn(d, 'orphan'))).toEqual(['inside'])
+    expect(filesIn(d, '')).toEqual([])
+    expect(strandedFolders(drive({ folders, shape: 'unknown' }))).toEqual([])
+    expect(ids(foldersIn(drive({ folders, unreadable: [{}] }), ''))).toEqual(['x'])
+  })
+  it.each([
+    ['the root key is unavailable', { shape: 'unknown' }],
+    ['something could not be read', { unreadable: [{ kind: 30079, d: 'dead', reason: 'x' }] }],
+  ])('are not claimed to be while %s: the folder may still exist', (_n, over) => {
+    expect(strandedFiles(drive(over))).toEqual([])
+    expect(ids(filesIn(drive(over), ''))).toEqual(['here'])
   })
 })

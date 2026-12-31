@@ -10,6 +10,7 @@ vi.mock('./crypto', () => ({
   Crypto: {
     bytesToHex: (b: Uint8Array) => Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join(''),
     bytesToBase64url: () => 'key-b64url',
+    encryptString: () => new Uint8Array(1),
     wipeKey: (k: Uint8Array) => {
       wiped.push(k.slice())
     },
@@ -74,7 +75,7 @@ describe('file key is wiped after sharing', () => {
 
   it('generatePublicLink wipes the key once it is in the link', async () => {
     const res = await Sharing.generatePublicLink(file as never, 'https://stash.example')
-    expect(res.url).toBe('https://stash.example/public/abc#key-b64url')
+    expect(res.url).toBe('https://stash.example/public/abc#key-b64url.key-b64url')
     expect(wiped).toContainEqual(FILE_KEY)
   })
 })

@@ -11,7 +11,7 @@ function sentFileName(): Promise<string> {
       'fetch',
       vi.fn(async (_url: string, init?: RequestInit) => {
         resolve(((init?.body as FormData).get('file') as File).name)
-        return { ok: true, status: 200, json: async () => ({ sha256: 'h' }) }
+        return new Response('{"sha256":"h"}')
       }),
     )
   })

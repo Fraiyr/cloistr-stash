@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { Header, Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
+import { Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
 import { AppShell, AppShellToggle } from '@cloistr/ui/components'
 import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
@@ -9,6 +9,7 @@ import { signInScreen } from './state/signInScreen'
 import { useStash } from './state/useStash'
 import { FileBrowser } from './components/FileBrowser'
 import { Sidebar } from './components/Sidebar'
+import { StashHeader } from './components/StashHeader'
 import { Breadcrumbs } from './components/Breadcrumbs'
 import { KeyboardShortcuts } from './components/KeyboardShortcuts'
 import { NotificationsModal } from './components/NotificationsModal'
@@ -18,7 +19,8 @@ import { NewButton } from './components/NewButton'
 import { NewFolderModal } from './components/NewFolderModal'
 import { BackupModal } from './components/BackupModal'
 import { ActivityModal } from './components/ActivityModal'
-import { NIP46Dialog } from './components/NIP46Dialog'
+import { EncryptOldFilesModal } from './components/EncryptOldFilesModal'
+import { LandingPage } from './components/LandingPage'
 import { RootKeyWarning } from './components/RootKeyWarning'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing } from '@cloistr/stash-core/sharing'
@@ -39,7 +41,7 @@ import { SIGNER_URL } from '@cloistr/stash-core/serviceConfig'
  * browser via the stash store. The file-manager UI is being ported module by
  * module (4b+); for now we render load status as proof the store is live.
  *
- * The unauthenticated state now renders NIP46Dialog — the ported landing page +
+ * The unauthenticated state now renders LandingPage — the ported landing page +
  * NIP-46 remote-signer connect flow — replacing the static LoginPrompt placeholder.
  *
  * Navigation: AppShell owns the single mobile hamburger. The sidebar nav (views
@@ -60,6 +62,7 @@ export function buildStashMenu(opts: {
   view: string
   onNewFolder: () => void
   onBackup: () => void
+  onEncryptOld: () => void
   onNotifications: () => void
   onActivity: () => void
 }): MenuSection[] {
@@ -71,6 +74,7 @@ export function buildStashMenu(opts: {
           ? { label: 'New Folder', onSelect: opts.onNewFolder }
           : { label: 'New Folder', disabledReason: 'Only available in My Files' },
         { label: 'Key Backup', onSelect: opts.onBackup },
+        { label: 'Encrypt Old Files…', onSelect: opts.onEncryptOld },
         { separator: true } as const,
         { label: 'Notifications', onSelect: opts.onNotifications },
         { label: 'Activity Log', onSelect: opts.onActivity },
@@ -164,6 +168,7 @@ export default function App() {
   })
   const [newFolderOpen, setNewFolderOpen] = useState(false)
   const [backupOpen, setBackupOpen] = useState(false)
+  const [encryptOldOpen, setEncryptOldOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   // Folder-upload error notice (e.g. auth not ready when a folder is dropped).
@@ -173,6 +178,7 @@ export default function App() {
   useEffect(() => {
     setNewFolderOpen(false)
     setBackupOpen(false)
+    setEncryptOldOpen(false)
     setActivityOpen(false)
     setNotificationsOpen(false)
     setFolderUploadError(null)
@@ -262,6 +268,7 @@ export default function App() {
         view,
         onNewFolder: () => setNewFolderOpen(true),
         onBackup: () => setBackupOpen(true),
+        onEncryptOld: () => setEncryptOldOpen(true),
         onNotifications: () => setNotificationsOpen(true),
         onActivity: () => setActivityOpen(true),
       })
@@ -269,7 +276,7 @@ export default function App() {
 
   return (
     <div className="stash-app">
-      <Header activeServiceId="files" signerUrl={SIGNER_URL} />
+      <StashHeader onOpenNotifications={() => setNotificationsOpen(true)} />
       <main className="stash-main">
         {screen === 'app' ? (
           <AppShell
@@ -390,6 +397,12 @@ export default function App() {
             />
             <KeyboardShortcuts onNewFolder={() => setNewFolderOpen(true)} />
             <BackupModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} />
+            <EncryptOldFilesModal
+              isOpen={encryptOldOpen}
+              account={pubkey}
+              onClose={() => setEncryptOldOpen(false)}
+              onChanged={() => void loadFiles()}
+            />
             <ActivityModal isOpen={activityOpen} onClose={() => setActivityOpen(false)} />
             <NotificationsModal
               open={notificationsOpen}
@@ -452,7 +465,7 @@ export default function App() {
             }}
           />
         ) : (
-          <NIP46Dialog onSignIn={() => setSignInOpen(true)} />
+          <LandingPage onSignIn={() => setSignInOpen(true)} />
         )}
       </main>
       <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />

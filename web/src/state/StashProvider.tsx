@@ -43,7 +43,7 @@ import {
 import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
-import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles, strandedFolders } from './driveSource'
 import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
@@ -71,9 +71,6 @@ export interface StashContextValue {
   folderTreeData: StashFolder[]
   /** Files shown for the active special view (starred/recent/trash). */
   specialFiles: StashFile[]
-  /** Unencrypted files detected after a load — non-empty triggers MigrationModal. */
-  migrationFiles: StashFile[]
-  dismissMigration: () => void
   // Navigation
   currentFolderId: string
   folderPath: FolderPathItem[]
@@ -113,6 +110,10 @@ export interface StashContextValue {
   restoreFile: (file: StashFile) => Promise<void>
   /** Permanently delete a file via NIP-09 kind:5 event. */
   permanentDeleteFile: (file: StashFile) => Promise<void>
+  /** What My Files lists because its folder no longer exists (spec R52). */
+  strandedCount: { files: number; folders: number }
+  /** Folders of folderTreeData to show at the top: their parent no longer exists. */
+  strandedFolderIds: ReadonlySet<string>
   /** Permanently delete every file in the trash via a single batch kind:5 event. */
   emptyTrash: () => Promise<void>
   renameFile: (file: StashFile, newName: string) => Promise<void>
@@ -301,7 +302,6 @@ export function StashProvider({ children }: { children: ReactNode }) {
   }, [])
   const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
-  const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notifications, setNotifications] = useState<StashNotification[]>([])
@@ -342,6 +342,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const starredRef = useRef<ReadonlySet<string>>(starredFiles)
   starredRef.current = starredFiles
 
+  const [strandedFolderIds, setStrandedFolderIds] = useState<ReadonlySet<string>>(new Set())
+  const [strandedCount, setStrandedCount] = useState({ files: 0, folders: 0 })
   const loadFilesFor = useCallback(async (folderId: string) => {
     const pubkey = authPort.pubkey
     if (!authPort.isConnected || !pubkey) return
@@ -360,15 +362,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
       setFolders(loadedFolders)
       setFiles(visibleFiles)
-
-      // Ported from legacy checkMigration(): scan for unencrypted files. The
-      // legacy version checked `!f.encrypted && !f.encryption`; we keep the
-      // same predicate. Only run for authenticated sessions — no point surfacing
-      // the modal before the key store is ready.
-      if (authPort.isConnected) {
-        const unencrypted = visibleFiles.filter((f) => !f.encrypted && !f.encryption)
-        setMigrationFiles(unencrypted)
-      }
+      setStrandedCount({ files: strandedFiles(drive).filter(isVisibleFile).length, folders: strandedFolders(drive).length })
     } catch (err) {
       console.error('loadFiles: Failed -', err)
       if (authPort.pubkey !== pubkey) return
@@ -379,8 +373,6 @@ export function StashProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const loadFiles = useCallback(() => loadFilesFor(folderIdRef.current), [loadFilesFor])
-
-  const dismissMigration = useCallback(() => setMigrationFiles([]), [])
 
   // Load the file set backing a special view (starred / recent / trash) from the
   // full file list. Ported from app.js loadStarredFiles/loadRecentFiles/loadTrashFiles.
@@ -468,11 +460,13 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setFolderTreeData([])
     }
     try {
-      const tree = (await fetchDrive(pubkey)).folders
+      const drive = await fetchDrive(pubkey)
+      const tree = drive.folders
       if (authPort.pubkey !== pubkey) return // switched account while this loaded
       treeRef.current = tree
       treeFailedRef.current = false
       setFolderTreeData(tree)
+      setStrandedFolderIds(new Set(strandedFolders(drive).map((f) => f.id)))
       await restoreFolderKeys(tree)
       setUnverifiedFolders(snapshotUnverified())
     } catch (err) {
@@ -1184,7 +1178,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSpecialFiles([])
     setFolderTreeData([])
     setUploadItems([])
-    setMigrationFiles([])
+    setStrandedCount({ files: 0, folders: 0 })
+    setStrandedFolderIds(new Set())
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1357,6 +1352,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected: busyWhileRunning(deleteSelected),
       restoreFile,
       permanentDeleteFile,
+      strandedCount,
+      strandedFolderIds,
       emptyTrash: busyWhileRunning(emptyTrash),
       renameFile,
       renameFolder,
@@ -1379,8 +1376,6 @@ export function StashProvider({ children }: { children: ReactNode }) {
       acceptShare,
       createFolder,
       uploadDirectory: busyWhileRunning(uploadDirectory),
-      migrationFiles,
-      dismissMigration,
       notifications,
       unreadNotificationCount,
       markNotificationRead,
@@ -1428,6 +1423,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected,
       restoreFile,
       permanentDeleteFile,
+      strandedCount,
+      strandedFolderIds,
       emptyTrash,
       renameFile,
       renameFolder,
@@ -1450,8 +1447,6 @@ export function StashProvider({ children }: { children: ReactNode }) {
       acceptShare,
       createFolder,
       uploadDirectory,
-      migrationFiles,
-      dismissMigration,
       notifications,
       unreadNotificationCount,
       markNotificationRead,

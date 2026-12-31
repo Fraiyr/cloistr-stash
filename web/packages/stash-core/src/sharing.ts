@@ -20,9 +20,13 @@ import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence 
 import { API } from './api'
 import { Relay } from './relay'
 import { authPort, getSigner } from './authBridge'
+import { uploadSigner } from './uploadAuth'
 import { addWrappedKeyToFolder } from './upload'
 import { Events } from './events'
 import * as Sealed from './driveWrite'
+import { fetchAll } from './drive'
+import { cleanFileName } from './fileName'
+import { fileKeyFor } from './fileKey'
 import { writeContext, writesSealed } from './sealedDrive'
 import { SEALED_FILE_KIND } from './sealed'
 import { listSharedFolder, type DriveSnapshot } from './drive'
@@ -91,6 +95,8 @@ export interface ReencryptResult {
   newFileId: string
   oldHash: string
   newHash: string
+  /** encryptOldFile: another file has the same contents, so the stored original stays for it. */
+  originalKept?: boolean
 }
 
 /** How far a revoke-and-re-encrypt got before it stopped. */
@@ -109,6 +115,8 @@ export interface PendingRevoke {
   oldVersions?: string[]
   /** The old copy was stored encrypted, so no other file can have its bytes. */
   oldEncrypted?: boolean
+  /** Started by encryptOldFile: the original is stored unencrypted. */
+  encryptOnly?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
   oldSealed?: { d: string; folderId: string | null }
   /**
@@ -179,6 +187,14 @@ function rememberRevoke(p: PendingRevoke): void {
   savePendingRevokes()
 }
 
+/** The bytes of a file whose record does not say it is encrypted, unless they are all the same. */
+async function plainBytes(stored: Uint8Array, key: Uint8Array): Promise<Uint8Array> {
+  const opens = await Crypto.decryptFile(stored, key).then(() => true, () => false)
+  // Encrypting it again would leave a file that nothing can read.
+  if (opens || Crypto.isChunkedData(stored)) throw new Error('This file is already encrypted, though its record does not say so')
+  return stored
+}
+
 /** Shape of an incoming share record returned by the API. */
 export interface IncomingShare {
   owner_pubkey: string
@@ -225,10 +241,10 @@ interface ShareFolderContent {
   message: string
 }
 
+// Readable by anyone: never the file's name, nor a sealed file's id.
 interface SharePublicContent {
   type: 'public'
-  fileId: string
-  fileName: string
+  fileId?: string
   fileSHA256: string
   expiresAt: number | null
   maxDownloads: number | null
@@ -451,11 +467,7 @@ export const Sharing = {
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
     const fence = Keys.accountFence() ?? undefined
-    const fileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const fileKey = await fileKeyFor(file, fence)
 
     // Encrypt the file key for the recipient (NIP-44 preferred, NIP-04 fallback),
     // then wipe it, on failure too: for a wrapped file it is the only key.
@@ -674,24 +686,24 @@ export const Sharing = {
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
     const fence = Keys.accountFence() ?? undefined
-    const fileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const fileKey = await fileKeyFor(file, fence)
 
     // Encode the key for URL fragment; the bytes are not needed after that.
+    // The name goes with it, sealed: the server has none for a sealed file, and
+    // for others any stranger's record that names the hash.
     let keyBase64url: string
+    let sealedName: string
     try {
       Keys.assertAccount(fence)
       keyBase64url = Crypto.bytesToBase64url(fileKey)
+      sealedName = Crypto.bytesToBase64url(Crypto.encryptString(cleanFileName(file.name) ?? '', fileKey))
     } finally {
       Crypto.wipeKey(fileKey)
     }
 
     // Build the public link URL
-    // Format: {origin}/public/{sha256}#{key}
-    const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}`
+    // Format: {origin}/public/{sha256}#{key}.{name}
+    const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}.${sealedName}`
 
     // Optionally create a share record for tracking/expiration
     if (expiresAt || maxDownloads) {
@@ -699,8 +711,7 @@ export const Sharing = {
 
       const shareContent: SharePublicContent = {
         type: this.SHARE_TYPE_PUBLIC,
-        fileId: fileId,
-        fileName: file.name,
+        ...(file.sealed === true ? {} : { fileId }),
         fileSHA256: file.sha256,
         expiresAt: expiresAt ?? null,
         maxDownloads: maxDownloads ?? null,
@@ -709,7 +720,7 @@ export const Sharing = {
       // Create a public share event (no recipient, no encrypted key)
       const tags: string[][] = [
         ['d', shareId],
-        ['file', `30078:${authPort.pubkey}:${fileId}`],
+        ...(file.sealed === true ? [] : [['file', `30078:${authPort.pubkey}:${fileId}`]]),
         ['x', file.sha256],
       ]
 
@@ -749,7 +760,7 @@ export const Sharing = {
     const parsed = new URL(url)
     const pathParts = parsed.pathname.split('/')
     const sha256 = pathParts[pathParts.length - 1]
-    const key = parsed.hash.slice(1) // Remove the #
+    const [key] = parsed.hash.slice(1).split('.')
 
     return {
       sha256: sha256,
@@ -791,6 +802,60 @@ export const Sharing = {
   // versions are under the old key and are removed too; its tags are kept.
   // Downloads, decrypts, generates new fileId/key, re-encrypts, uploads, updates metadata.
   async revokeAndReencryptFile(file: StashFile): Promise<ReencryptResult> {
+    return this.replaceWithNewCopy(file, false)
+  },
+
+  /**
+   * Replace a file stored unencrypted with an encrypted copy (spec R56), in
+   * the steps of a revoke: the original goes only after the new record is read
+   * back from the relay, and one that stopped is finished by retryRevoke.
+   * Changes nothing unless the stored bytes are the ones the record names.
+   */
+  async encryptOldFile(file: StashFile): Promise<ReencryptResult> {
+    if (isEncryptedFile(file)) throw new Error('This file is already encrypted')
+    // Known before anything changes, not after the new copy is there.
+    const used = await hashesInUse(Keys.accountFence() ?? undefined, file.id)
+    if (used.unread > 0) {
+      throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
+    }
+    return this.replaceWithNewCopy(file, true)
+  },
+
+  /**
+   * The new copy, as anyone will get it from now on: stored under the hash
+   * computed here, and opened with the key its record will hold. Before its
+   * record exists: the only readable original is deleted afterwards.
+   */
+  async assertOpens(hash: string, plain: Uint8Array, key: () => Promise<Uint8Array>): Promise<void> {
+    const res = await fetch(API.getDownloadURL(hash), { cache: 'no-store' })
+    if (!res.ok) throw new Error(`The new copy could not be read back (${res.status})`)
+    const back = new Uint8Array(await res.arrayBuffer())
+    if ((await Crypto.hash(back)) !== hash) throw new Error('The new copy came back different')
+    const fileKey = await key()
+    try {
+      const opened = await Crypto.decryptFile(back, fileKey).catch(() => null)
+      if (!opened || (await Crypto.hash(opened)) !== (await Crypto.hash(plain))) throw new Error('The new copy does not open')
+    } finally {
+      Crypto.wipeKey(fileKey)
+    }
+  },
+
+  /**
+   * Remove a new copy that no record names: each try would leave one more in
+   * the person's space. Best effort: why it stopped matters more.
+   */
+  async dropUnusedCopy(sha256: string, fence?: AccountFence): Promise<void> {
+    try {
+      Keys.assertAccount(fence)
+      const deleteAuth = await createDeleteAuth(sha256)
+      Keys.assertAccount(fence)
+      await API.deleteFile(sha256, deleteAuth, { recordHandled: true })
+    } catch (err) {
+      console.warn('Sharing: an unused copy was left in storage -', (err as Error).message)
+    }
+  },
+
+  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
     }
@@ -826,6 +891,7 @@ export const Sharing = {
       newHash: uploadedHash,
       oldSealed,
       ...old,
+      ...(encryptOnly ? { encryptOnly } : {}),
     })
     // Kept before the step it guards, not only after a failure: a closed tab
     // throws nothing, and Retry must still be offered.
@@ -834,14 +900,14 @@ export const Sharing = {
     // Step 1: Download the encrypted file
     const downloadUrl = API.getDownloadURL(file.sha256)
     const response = await fetch(downloadUrl)
+    if (encryptOnly && !response.ok) throw new Error(`The file could not be downloaded (${response.status})`)
     const encryptedData = await response.arrayBuffer()
+    if (encryptOnly && (await Crypto.hash(new Uint8Array(encryptedData))) !== file.sha256) {
+      throw new Error('The downloaded bytes are not the ones this file was saved with')
+    }
 
     // Step 2: Decrypt with old key
-    const oldFileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const oldFileKey = await fileKeyFor(file, fence)
 
     // Step 3: Generate new file ID
     newFileId = Crypto.generateFileId()
@@ -855,7 +921,9 @@ export const Sharing = {
       // A sealed file, or any file in a sealed drive, gets its new copy sealed
       // as upload does: never an old-shape record with the name in the clear.
       const sealedWrite = file.sealed === true || (await writesSealed())
-      const decryptedData = await Crypto.decryptFile(encryptedData, oldFileKey)
+      const decryptedData = encryptOnly
+        ? await plainBytes(new Uint8Array(encryptedData), oldFileKey)
+        : await Crypto.decryptFile(encryptedData, oldFileKey)
       Keys.assertAccount(fence)
       const ownerEnvelope = sealedWrite ? undefined : await Keys.wrapFileKeyForOwner(newFileKey, newFileId, getSigner())
 
@@ -866,14 +934,20 @@ export const Sharing = {
       const newHash = await Crypto.hash(reencryptedData)
 
       // Step 7: Upload new encrypted blob
-      Keys.assertAccount(fence)
-      const authHeader = await authPort.createUploadAuth(newHash, reencryptedData.length)
-      Keys.assertAccount(fence)
+      const sign = uploadSigner(newHash, reencryptedData.length, fence)
+      const authHeader = await sign()
       const encryptedBlob = new Blob([reencryptedData as BlobPart], {
         type: 'application/octet-stream',
       })
-      const uploadResult = (await API.uploadFile(encryptedBlob, authHeader)) as { sha256: string }
-      uploadedHash = uploadResult.sha256
+      const uploadResult = (await API.uploadFile(encryptedBlob, authHeader, 'e2e', { renewAuth: sign })) as { sha256: string }
+      // The old copy is deleted on the strength of this one.
+      if (uploadResult.sha256 !== newHash) throw new Error('The file server stored something else than what was sent')
+      uploadedHash = newHash
+      if (encryptOnly) {
+        await this.assertOpens(newHash, decryptedData, async () =>
+          ownerEnvelope ? Keys.unwrapFileKeyFromOwner(ownerEnvelope, newFileId!, getSigner()) : newFileKey.slice(),
+        )
+      }
 
       // The folder's wrapped copy only once the blob exists, as upload does: a
       // failed re-encrypt or upload must not leave a wk for a file that is not there.
@@ -954,7 +1028,10 @@ export const Sharing = {
       // Before the publish a failure changed nothing visible, and only an
       // account switch is worth offering a retry for; after it, any failure
       // leaves the old copy readable.
-      if (stage === 'not-started' && !(err instanceof AccountChangedError)) throw err
+      if (stage === 'not-started' && !(err instanceof AccountChangedError)) {
+        if (uploadedHash) await this.dropUnusedCopy(uploadedHash, fence)
+        throw err
+      }
       const pending = pendingNow()
       rememberRevoke(pending)
       throw new RevokeIncompleteError(pending, err)
@@ -974,6 +1051,7 @@ export const Sharing = {
   async completeRevoke(p: PendingRevoke, fence?: AccountFence): Promise<ReencryptResult> {
     let stage = p.stage
     let newEvent = p.newEvent
+    let originalKept = false
     const reached = (next: RevokeStage) => {
       stage = next
       rememberRevoke({ ...p, stage, newEvent })
@@ -1005,7 +1083,10 @@ export const Sharing = {
         // stored unencrypted (BlobUse.unread): until the old copy goes, the
         // people being removed can still open it.
         const used = await hashesInUse(fence, p.fileId)
-        if (used.hashes.has(p.oldSha256)) {
+        // To end access, the old copy has to go. To encrypt, another file with
+        // the same contents may keep it: its record is the one that names it.
+        originalKept = p.encryptOnly === true && used.hashes.has(p.oldSha256)
+        if (used.hashes.has(p.oldSha256) && !originalKept) {
           throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
         }
         if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed) {
@@ -1021,7 +1102,7 @@ export const Sharing = {
         }
         // The earlier versions first: with the current copy gone last, "the old
         // copy is still stored" stays true for as long as any of this is left.
-        for (const sha256 of [...(p.oldVersions ?? []).filter((sha) => !used.hashes.has(sha)), p.oldSha256]) {
+        for (const sha256 of [...(p.oldVersions ?? []).filter((sha) => !used.hashes.has(sha)), ...(originalKept ? [] : [p.oldSha256])]) {
           Keys.assertAccount(fence)
           const deleteAuth = await createDeleteAuth(sha256)
           Keys.assertAccount(fence)
@@ -1090,7 +1171,7 @@ export const Sharing = {
 
     this.clearPendingRevoke(p.fileId)
     console.log('Sharing: File re-encrypted with new key')
-    return { oldFileId: p.fileId, newFileId: p.newFileId ?? '', oldHash: p.oldSha256, newHash: p.newHash ?? '' }
+    return { oldFileId: p.fileId, newFileId: p.newFileId ?? '', oldHash: p.oldSha256, newHash: p.newHash ?? '', originalKept }
   },
 
   /** The unfinished revoke for this file, if one stopped partway. */
@@ -1117,7 +1198,7 @@ export const Sharing = {
     if (!fence || fence.pubkey !== pending.pubkey) {
       throw new Error('Sign in with the account that started this re-encryption to finish it')
     }
-    if (pending.stage === 'not-started') return this.revokeAndReencryptFile(file)
+    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file) : this.revokeAndReencryptFile(file)
     return this.completeRevoke(pending, fence)
   },
 
@@ -1386,6 +1467,26 @@ export const Sharing = {
       ...options,
       expiresAt: expiresAt,
     })
+  },
+
+  /** How many people each file is shared with now, in one read; `unread` records could not be opened. */
+  async outgoingShareCounts(): Promise<{ counts: Map<string, number>; unread: number }> {
+    const counts = new Map<string, number>()
+    let unread = 0
+    if (!authPort.pubkey) return { counts, unread }
+    const now = Math.floor(Date.now() / 1000)
+    for (const event of await fetchAll((filters) => Relay.query(filters), { kinds: [30080], authors: [authPort.pubkey] })) {
+      const tag = (n: string) => event.tags.find((t) => t[0] === n)?.[1]
+      const recipient = tag('p')
+      if (!recipient || Number(tag('expiration') ?? Infinity) < now) continue
+      try {
+        const { fileId } = JSON.parse(await this.decryptFromSender(recipient, event.content)) as { fileId?: string }
+        if (fileId) counts.set(fileId, (counts.get(fileId) ?? 0) + 1)
+      } catch {
+        unread++
+      }
+    }
+    return { counts, unread }
   },
 
   // Query outgoing shares for a specific file/folder.

@@ -10,6 +10,7 @@ import { Keys, type AccountFence } from './keys'
 import { API } from './api'
 import { editOwnEvent, loadOwnEvent, setTag } from './editEvent'
 import { authPort } from './authBridge'
+import { uploadSigner } from './uploadAuth'
 import { fileKeyFor, type FileRef } from './fileKey'
 import { updateFile, withNewVersion } from './driveWrite'
 import { fileRef, writeContext } from './sealedDrive'
@@ -229,11 +230,10 @@ export const Versioning = {
       )
 
       // Upload the new version blob
-      Keys.assertAccount(fence)
-      const authHeader = await authPort.createUploadAuth(encryptedHash, encryptedData.length)
-      Keys.assertAccount(fence)
+      const sign = uploadSigner(encryptedHash, encryptedData.length, fence)
+      const authHeader = await sign()
       const encryptedFile = new Blob([encryptedData as BufferSource], { type: 'application/octet-stream' })
-      const uploadResult = await API.uploadFile(encryptedFile, authHeader)
+      const uploadResult = await API.uploadFile(encryptedFile, authHeader, 'e2e', { renewAuth: sign })
       const uploadedSha256 = uploadResult['sha256'] as string
 
       // Build version metadata

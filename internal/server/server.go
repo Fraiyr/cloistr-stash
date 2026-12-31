@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -559,6 +560,15 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 
 	// Upload to Blossom with auth and encryption mode
 	result, err := s.blossom.Upload(r.Context(), file, contentType, authHeader, encryptionMode)
+	var busy *blossom.BusyError
+	if errors.As(err, &busy) {
+		// Not a failure: stash-core waits and sends it again.
+		s.logger.Warn("blossom is busy", "retry_after", busy.RetryAfter)
+		metrics.RecordUpload(false, 0)
+		w.Header().Set("Retry-After", strconv.Itoa(busy.RetryAfter))
+		http.Error(w, "The file server is busy, try again", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		s.logger.Error("failed to upload to blossom",
 			"error", err,
@@ -1324,6 +1334,13 @@ func (s *Server) handlePublicLinkAPI(w http.ResponseWriter, r *http.Request) {
 	// Query metadata store for file info (if available)
 	if s.metadata != nil {
 		fileMeta, err := s.metadata.GetFileBySHA256(r.Context(), sha256)
+		if errors.Is(err, metadata.ErrRelayNoAnswer) || errors.Is(err, metadata.ErrNotConnected) {
+			// Unknown is not "no record" (a sealed file has none).
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "2")
+			s.storeUnavailable(w, "public link", err)
+			return
+		}
 		if err == nil && fileMeta != nil {
 			response.FileName = fileMeta.Name
 			response.FileSize = fileMeta.Size
