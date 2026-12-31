@@ -85,6 +85,12 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
+        {expirySeconds > 0 && (
+          <p className="stash-muted">
+            After this date the share is gone from their list. If they accepted it before, they can still open the file until you re-encrypt it. A public
+            link does not stop working by itself: it opens the file until you re-encrypt or delete it.
+          </p>
+        )}
       </div>
 
       <div className="share-section">

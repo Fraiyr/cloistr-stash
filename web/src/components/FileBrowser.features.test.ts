@@ -133,6 +133,14 @@ describe('Sharing links with expiry', () => {
     expect(SHARE_MODAL, 'expiresAt not passed to shareFile').toContain('expiresAt')
   })
 
+  // The date removes the share record from the relay and nothing else (spec
+  // folder-sharing F17); nothing at all checks it for a public link.
+  it('ShareModal says what Expires does not do', () => {
+    expect(SHARE_MODAL).toMatch(/expirySeconds > 0 && \(/)
+    expect(SHARE_MODAL).toContain('they can still open the file until you re-encrypt it')
+    expect(SHARE_MODAL).toMatch(/A public\s+link does not stop working by itself/)
+  })
+
   it('ShareModal says that a link shows the file name', () => {
     expect(SHARE_MODAL).toContain('Whoever has the link can see the file’s name.')
   })
