@@ -43,7 +43,7 @@ import {
 import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
-import { fetchDrive, filesIn, foldersIn, searchDrive } from './driveSource'
+import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles } from './driveSource'
 import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
@@ -110,6 +110,8 @@ export interface StashContextValue {
   restoreFile: (file: StashFile) => Promise<void>
   /** Permanently delete a file via NIP-09 kind:5 event. */
   permanentDeleteFile: (file: StashFile) => Promise<void>
+  /** Files in My Files whose folder no longer exists (spec R52). */
+  strandedCount: number
   /** Permanently delete every file in the trash via a single batch kind:5 event. */
   emptyTrash: () => Promise<void>
   renameFile: (file: StashFile, newName: string) => Promise<void>
@@ -338,6 +340,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const starredRef = useRef<ReadonlySet<string>>(starredFiles)
   starredRef.current = starredFiles
 
+  const [strandedCount, setStrandedCount] = useState(0)
   const loadFilesFor = useCallback(async (folderId: string) => {
     const pubkey = authPort.pubkey
     if (!authPort.isConnected || !pubkey) return
@@ -356,6 +359,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
       setFolders(loadedFolders)
       setFiles(visibleFiles)
+      setStrandedCount(strandedFiles(drive).filter(isVisibleFile).length)
     } catch (err) {
       console.error('loadFiles: Failed -', err)
       if (authPort.pubkey !== pubkey) return
@@ -1169,6 +1173,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSpecialFiles([])
     setFolderTreeData([])
     setUploadItems([])
+    setStrandedCount(0)
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1341,6 +1346,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected: busyWhileRunning(deleteSelected),
       restoreFile,
       permanentDeleteFile,
+      strandedCount,
       emptyTrash: busyWhileRunning(emptyTrash),
       renameFile,
       renameFolder,
@@ -1410,6 +1416,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected,
       restoreFile,
       permanentDeleteFile,
+      strandedCount,
       emptyTrash,
       renameFile,
       renameFolder,

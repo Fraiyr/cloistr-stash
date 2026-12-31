@@ -18,6 +18,7 @@ import { formatDate, formatFileSize, getFileIcon } from './format'
 import { FileInfoModal } from './FileInfoModal'
 import { EditorModal } from './EditorModal'
 import { KeptTextList } from './KeptTextList'
+import { StrandedNote } from './StrandedNote'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
 import { PreviewModal } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
@@ -84,6 +85,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     deleteFolder,
     restoreFile,
     permanentDeleteFile,
+    strandedCount,
     emptyTrash,
     renameFile,
     renameFolder,
@@ -429,6 +431,7 @@ export function FileBrowser({ account }: { account: string | null }) {
       {modals}
       <PublicCopyNotice account={account} files={rawFiles} onRetry={setPublishTarget} />
       {view === 'my-files' && !currentFolderId && <KeptTextList account={account} />}
+      {view === 'my-files' && !currentFolderId && <StrandedNote account={account} count={strandedCount} />}
       {body}
     </>
   )

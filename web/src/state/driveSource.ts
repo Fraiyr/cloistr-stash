@@ -52,9 +52,25 @@ async function readDrive(pubkey: string): Promise<DriveSnapshot> {
   return drive
 }
 
-/** Files directly in `folderId` ('' = root), trashed ones left out. */
+/**
+ * Live old-shape files whose folder no longer exists: folder deletes before
+ * !284 left them so, in no list at all (spec R52). None while part of the
+ * drive could not be read, when their folder may just be missing from it.
+ */
+export function strandedFiles(drive: DriveSnapshot): StashFile[] {
+  if (drive.shape === 'unknown' || drive.unreadable.length > 0) return []
+  const folders = new Set(drive.folders.map((f) => f.id))
+  return drive.files.filter((f) => f.sealed !== true && f.folder_id && !folders.has(f.folder_id as string) && !f.deleted_at)
+}
+
+/**
+ * Files directly in `folderId` ('' = root), trashed ones left out. The root
+ * lists stranded files too, as they are: their old folder id is still what
+ * the oldest ones are decrypted with.
+ */
 export function filesIn(drive: DriveSnapshot, folderId: string): StashFile[] {
-  return drive.files.filter((f) => ((f.folder_id as string | undefined) || '') === folderId && !f.deleted_at)
+  const here = drive.files.filter((f) => ((f.folder_id as string | undefined) || '') === folderId && !f.deleted_at)
+  return folderId ? here : [...here, ...strandedFiles(drive)]
 }
 
 /** Folders directly under `parentId` ('' = root). */
