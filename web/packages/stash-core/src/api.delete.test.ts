@@ -1,6 +1,4 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { API } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -15,11 +13,4 @@ it('deleteFile lets the server check, unless the caller says the record is handl
   expect(headers(0)).toEqual({ 'X-Blossom-Auth': 'Nostr x' })
   await API.deleteFile('a'.repeat(64), 'Nostr x', { recordHandled: true })
   expect(headers(1)).toEqual({ 'X-Blossom-Auth': 'Nostr x', 'X-Stash-Record-Handled': '1' })
-})
-
-// It deleted the old bytes and left the old record listing them.
-it('encrypting an old file withdraws its old record, not only its bytes', () => {
-  const src = readFileSync(join(__dirname, '../../../src/components/MigrationModal.tsx'), 'utf8')
-  expect(src).toContain('await permanentDeleteFile(file)')
-  expect(src).not.toContain('API.deleteFile')
 })

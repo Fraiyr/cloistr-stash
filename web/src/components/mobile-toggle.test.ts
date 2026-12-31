@@ -113,6 +113,7 @@ describe('AppShell migration: menu data is valid', () => {
       view: 'my-files',
       onNewFolder: () => {},
       onBackup: () => {},
+      onEncryptOld: () => {},
       onNotifications: () => {},
       onActivity: () => {},
     })
@@ -125,6 +126,7 @@ describe('AppShell migration: menu data is valid', () => {
       view: 'my-files',
       onNewFolder: () => {},
       onBackup: () => {},
+      onEncryptOld: () => {},
       onNotifications: () => {},
       onActivity: () => {},
     })
@@ -142,6 +144,7 @@ describe('AppShell migration: menu data is valid', () => {
       view: 'shared',
       onNewFolder: () => {},
       onBackup: () => {},
+      onEncryptOld: () => {},
       onNotifications: () => {},
       onActivity: () => {},
     })

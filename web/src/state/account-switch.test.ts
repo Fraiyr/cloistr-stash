@@ -27,7 +27,6 @@ describe('loading files across an account switch', () => {
     expect(check).toBeGreaterThan(-1)
     expect(check).toBeLessThan(body.indexOf('setFolders('))
     expect(check).toBeLessThan(body.indexOf('setFiles('))
-    expect(check).toBeLessThan(body.indexOf('setMigrationFiles('))
   })
 
   it("does not report the old account's failure on the new account's screen", () => {

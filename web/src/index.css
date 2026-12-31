@@ -3115,3 +3115,10 @@ body {
   cursor: pointer;
   color: var(--cloistr-text-muted);
 }
+
+.encrypt-old-list {
+  list-style: none;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}

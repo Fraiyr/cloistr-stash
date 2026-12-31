@@ -133,6 +133,10 @@ describe('Sharing links with expiry', () => {
     expect(SHARE_MODAL, 'expiresAt not passed to shareFile').toContain('expiresAt')
   })
 
+  it('ShareModal says that a link shows the file name', () => {
+    expect(SHARE_MODAL).toContain('Whoever has the link can see the file’s name.')
+  })
+
   it('ShareModal passes expiresAt to generatePublicLink', () => {
     expect(SHARE_MODAL, 'expiresAt not passed to generatePublicLink').toContain(
       'Sharing.generatePublicLink(file, window.location.origin, { expiresAt })',

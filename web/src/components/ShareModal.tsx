@@ -110,6 +110,7 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
         <button type="button" className="selection-btn" disabled={busy} onClick={doPublicLink}>
           Generate public link
         </button>
+        <p className="stash-muted">Whoever has the link can see the file’s name.</p>
         {link && (
           <input className="modal-input share-link" readOnly value={link} onFocus={(e) => e.target.select()} />
         )}

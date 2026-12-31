@@ -648,3 +648,72 @@ describe('a revoke never unseals a file', () => {
     expect(Sharing.pendingRevoke('file-1')).toBeNull()
   })
 })
+
+// Spec R56: "Encrypt old files". The old version trusted whatever the download
+// answered, an empty body included, and then deleted the original.
+describe('encrypting a file stored unencrypted', () => {
+  const PLAIN = new TextEncoder().encode('old and plain')
+  let old: never
+  let served: Uint8Array
+  beforeEach(async () => {
+    served = PLAIN
+    vi.stubGlobal('fetch', async () => new Response(served as BodyInit))
+    old = { ...(FILE as object), sha256: await Crypto.hash(PLAIN), tags: ['tax'], mime_type: 'text/plain' } as never
+  })
+  const run = () => Sharing.encryptOldFile(old).catch((e: unknown) => e) as Promise<Error>
+  const untouched = () => {
+    expect([calls.upload, calls.deleted, published]).toEqual([0, [], []])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  }
+
+  it('makes an encrypted copy with its tags, then removes the original and its record', async () => {
+    const encrypt = vi.spyOn(Crypto, 'encryptFile')
+    expect(await run()).toMatchObject({ oldFileId: 'file-1', originalKept: false })
+    expect(encrypt.mock.calls[0][0]).toEqual(PLAIN)
+    const record = published.find((e) => e.kind === 30078)!
+    expect(record.tags).toContainEqual(['t', 'tax'])
+    expect(calls.deleted).toEqual([(old as { sha256: string }).sha256])
+    expect(published.at(-1)!.a).toEqual([`30078:${ME}:file-1`])
+  })
+
+  it.each([
+    ['an empty answer', () => { served = new Uint8Array() }, /not the ones/],
+    ['other bytes', () => { served = new Uint8Array([1]) }, /not the ones/],
+    ['an error page', () => vi.stubGlobal('fetch', async () => new Response(PLAIN, { status: 502 })), /502/],
+    ['files that cannot be read', () => { others.unread = 2 }, /2 of your files could not be opened/],
+    ['records that cannot be read', () => { others.unreadable = true }, /could not check/],
+  ])('%s: stops and changes nothing', async (_n, arrange, why) => {
+    arrange()
+    expect((await run()).message).toMatch(why)
+    untouched()
+  })
+
+  it('a file that is encrypted after all, without saying so, is left alone', async () => {
+    const cipher = await Crypto.encryptFile(PLAIN, await Keys.getFileKey(null, 'file-1'))
+    served = new Uint8Array(cipher as Uint8Array)
+    old = { ...(old as object), sha256: await Crypto.hash(served) } as never
+    expect((await run()).message).toMatch(/already encrypted/)
+    untouched()
+    expect((await Sharing.encryptOldFile({ ...(old as object), encrypted: true } as never).catch((e: Error) => e) as Error).message).toMatch(/already encrypted/)
+  })
+
+  it('the original goes only after the new record is read back', async () => {
+    relay.metadata = 'not-kept'
+    expect(await run()).toBeInstanceOf(RevokeIncompleteError)
+    expect(calls.deleted).toEqual([])
+    relay.metadata = 'ok'
+    await Sharing.retryRevoke(old)
+    expect(calls.deleted).toEqual([(old as { sha256: string }).sha256])
+    expect(calls.upload).toBe(1)
+  })
+
+  // Two files with the same contents share their stored data. Each used to
+  // wait for the other to go first.
+  it('data another file still uses stays, and the file is finished all the same', async () => {
+    others.inUse = [(old as { sha256: string }).sha256]
+    expect(await run()).toMatchObject({ originalKept: true })
+    expect(calls.deleted).toEqual([])
+    expect(published.at(-1)!.a).toEqual([`30078:${ME}:file-1`])
+    expect(Sharing.pendingRevoke('file-1')).toBeNull()
+  })
+})

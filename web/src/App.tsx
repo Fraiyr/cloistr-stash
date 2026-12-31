@@ -18,6 +18,7 @@ import { NewButton } from './components/NewButton'
 import { NewFolderModal } from './components/NewFolderModal'
 import { BackupModal } from './components/BackupModal'
 import { ActivityModal } from './components/ActivityModal'
+import { EncryptOldFilesModal } from './components/EncryptOldFilesModal'
 import { NIP46Dialog } from './components/NIP46Dialog'
 import { RootKeyWarning } from './components/RootKeyWarning'
 import { Search } from '@cloistr/stash-core/search'
@@ -60,6 +61,7 @@ export function buildStashMenu(opts: {
   view: string
   onNewFolder: () => void
   onBackup: () => void
+  onEncryptOld: () => void
   onNotifications: () => void
   onActivity: () => void
 }): MenuSection[] {
@@ -71,6 +73,7 @@ export function buildStashMenu(opts: {
           ? { label: 'New Folder', onSelect: opts.onNewFolder }
           : { label: 'New Folder', disabledReason: 'Only available in My Files' },
         { label: 'Key Backup', onSelect: opts.onBackup },
+        { label: 'Encrypt Old Files…', onSelect: opts.onEncryptOld },
         { separator: true } as const,
         { label: 'Notifications', onSelect: opts.onNotifications },
         { label: 'Activity Log', onSelect: opts.onActivity },
@@ -164,6 +167,7 @@ export default function App() {
   })
   const [newFolderOpen, setNewFolderOpen] = useState(false)
   const [backupOpen, setBackupOpen] = useState(false)
+  const [encryptOldOpen, setEncryptOldOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   // Folder-upload error notice (e.g. auth not ready when a folder is dropped).
@@ -173,6 +177,7 @@ export default function App() {
   useEffect(() => {
     setNewFolderOpen(false)
     setBackupOpen(false)
+    setEncryptOldOpen(false)
     setActivityOpen(false)
     setNotificationsOpen(false)
     setFolderUploadError(null)
@@ -262,6 +267,7 @@ export default function App() {
         view,
         onNewFolder: () => setNewFolderOpen(true),
         onBackup: () => setBackupOpen(true),
+        onEncryptOld: () => setEncryptOldOpen(true),
         onNotifications: () => setNotificationsOpen(true),
         onActivity: () => setActivityOpen(true),
       })
@@ -390,6 +396,12 @@ export default function App() {
             />
             <KeyboardShortcuts onNewFolder={() => setNewFolderOpen(true)} />
             <BackupModal isOpen={backupOpen} onClose={() => setBackupOpen(false)} />
+            <EncryptOldFilesModal
+              isOpen={encryptOldOpen}
+              account={pubkey}
+              onClose={() => setEncryptOldOpen(false)}
+              onChanged={() => void loadFiles()}
+            />
             <ActivityModal isOpen={activityOpen} onClose={() => setActivityOpen(false)} />
             <NotificationsModal
               open={notificationsOpen}
