@@ -157,8 +157,8 @@ R25. WHEN the user deletes a folder THE app SHALL first move every file in it
 R26. Preview SHALL show images, text and code, markdown (rendered, with any
      embedded script stripped), PDF, video and audio, and say in plain words
      when a type cannot be previewed (STASH-09). Test: PreviewModal.sanitize.test.ts
-     (markdown only); GAP for the other types. Live: PASS 2026-12-31 on staging (text, markdown,
-     image, PDF, video, audio, unknown type); FAIL (.py, .yaml and .ts: no
+     (markdown only); GAP for the other types. Live: PASS (text, markdown, image, unknown type);
+     PASS 2026-12-31 on staging (PDF, video, audio); FAIL (.py, .yaml and .ts: no
      preview; fixed on fix/walk-gaps, PASS there)
 
 R27. Edit on a text file SHALL save a new version, and a download straight
