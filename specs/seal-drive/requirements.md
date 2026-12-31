@@ -46,7 +46,7 @@ T2. Stash SHALL offer sealing and never start it by itself: a notice in My Files
     once per visit until it is done or put off, and an entry in the Actions menu.
     A headless caller SHALL be able to run it through `@cloistr/stash-core`.
 T3. Before it starts, THE dialog SHALL say how many files and folders it rewrites,
-    about how often the signer is asked (twice per file), what is still visible
+    about how often the signer is asked (three times per file: open its key, wrap it again, sign), what is still visible
     afterwards (S7), that copies made earlier are not called back, and that Stash
     can be brought back for 30 days. Cancel SHALL change nothing.
 T4. IF any record or any file cannot be read or opened THEN it SHALL NOT start, and
