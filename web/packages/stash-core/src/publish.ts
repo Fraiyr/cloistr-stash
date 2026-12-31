@@ -44,6 +44,7 @@ import {
 import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
 import { API } from './api'
 import { authPort } from './authBridge'
+import { uploadSigner } from './uploadAuth'
 import { Keys } from './keys'
 import { readFileBytes, type FileRef } from './fileKey'
 import { Relay } from './relay'
@@ -128,8 +129,8 @@ export async function publishPublicly(
   const wasPublic = await isServed(hash).catch((err: Error) => {
     throw new Error(`Not published: the file server could not be reached (${err.message}). Nothing was uploaded; try again.`)
   })
-  const authHeader = await authPort.createUploadAuth(hash, bytes.byteLength)
-  Keys.assertAccount(fence)
+  const sign = uploadSigner(hash, bytes.byteLength, fence)
+  const authHeader = await sign()
 
   // encryptionMode 'none' is what makes this readable by other clients. Every
   // other upload path in stash uses 'e2e'.
@@ -139,7 +140,7 @@ export async function publishPublicly(
   const earlier = wasPublic && notedPublicCopy(noted.pubkey, hash) !== undefined
   const copy: PublicCopy | null = wasPublic && !earlier ? null : beginPublicCopy(noted)
   try {
-    const result = await API.uploadFile(blob, authHeader, 'none')
+    const result = await API.uploadFile(blob, authHeader, 'none', { renewAuth: sign })
     const sha256 = (result.sha256 as string | undefined) ?? hash
     const url = publicBlobUrl(sha256)
     settlePublicCopy(copy ?? { ...noted, at: 0 })

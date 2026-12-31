@@ -20,6 +20,7 @@ import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence 
 import { API } from './api'
 import { Relay } from './relay'
 import { authPort, getSigner } from './authBridge'
+import { uploadSigner } from './uploadAuth'
 import { addWrappedKeyToFolder } from './upload'
 import { Events } from './events'
 import * as Sealed from './driveWrite'
@@ -866,13 +867,12 @@ export const Sharing = {
       const newHash = await Crypto.hash(reencryptedData)
 
       // Step 7: Upload new encrypted blob
-      Keys.assertAccount(fence)
-      const authHeader = await authPort.createUploadAuth(newHash, reencryptedData.length)
-      Keys.assertAccount(fence)
+      const sign = uploadSigner(newHash, reencryptedData.length, fence)
+      const authHeader = await sign()
       const encryptedBlob = new Blob([reencryptedData as BlobPart], {
         type: 'application/octet-stream',
       })
-      const uploadResult = (await API.uploadFile(encryptedBlob, authHeader)) as { sha256: string }
+      const uploadResult = (await API.uploadFile(encryptedBlob, authHeader, 'e2e', { renewAuth: sign })) as { sha256: string }
       uploadedHash = uploadResult.sha256
 
       // The folder's wrapped copy only once the blob exists, as upload does: a

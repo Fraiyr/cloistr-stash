@@ -11,6 +11,7 @@ import { Crypto } from './crypto'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { API } from './api'
 import { Events } from './events'
+import { uploadSigner } from './uploadAuth'
 import { authPort, getSigner } from './authBridge'
 import { Relay } from './relay'
 import { Search } from './search'
@@ -186,16 +187,13 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
 
         item.status = 'uploading'
         emit(item)
-        let authHeader: string | null = null
-        if (authPort.isConnected) {
-          Keys.assertAccount(fence)
-          authHeader = await authPort.createUploadAuth(encryptedHash, encryptedData.length)
-          Keys.assertAccount(fence)
-        }
+        const sign = uploadSigner(encryptedHash, encryptedData.length, fence)
+        const authHeader = authPort.isConnected ? await sign() : null
 
         const encryptedFile = new Blob([encryptedData as BlobPart], { type: 'application/octet-stream' })
         // Sending is the long part for a large file: report it as 50-95%.
         const result = await API.uploadFile(encryptedFile, authHeader, 'e2e', {
+          renewAuth: sign,
           onProgress: (f) => {
             item.progress = 50 + Math.round(f * 45)
             emit(item)
@@ -325,15 +323,11 @@ export async function uploadEncryptedBytes(
     const encryptedData = await Crypto.encryptFile(data, fileKey)
     const encryptedHash = await Crypto.hash(encryptedData)
 
-    let authHeader: string | null = null
-    if (authPort.isConnected) {
-      Keys.assertAccount(fence)
-      authHeader = await authPort.createUploadAuth(encryptedHash, encryptedData.length)
-      Keys.assertAccount(fence)
-    }
+    const sign = uploadSigner(encryptedHash, encryptedData.length, fence)
+    const authHeader = authPort.isConnected ? await sign() : null
 
     const encryptedFile = new Blob([encryptedData as BlobPart], { type: 'application/octet-stream' })
-    const result = await API.uploadFile(encryptedFile, authHeader, 'e2e')
+    const result = await API.uploadFile(encryptedFile, authHeader, 'e2e', { renewAuth: sign })
     const sha256 = (result.sha256 as string) || encryptedHash
 
     if (authPort.isConnected && sealed) {

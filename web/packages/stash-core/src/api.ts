@@ -55,6 +55,8 @@ export class ApiError extends Error {
 
 const UPLOAD_ATTEMPTS = 5
 const UPLOAD_WAIT_MAX_S = 30
+// An upload's signature is good for 300 s (authBridge.ts).
+const UPLOAD_AUTH_FRESH_MS = 240_000
 
 interface UploadAnswer {
   status: number
@@ -136,18 +138,24 @@ export const API = {
   /**
    * Store the bytes. A busy file server (503) is waited for and asked again:
    * the same bytes are stored once, whatever became of the earlier attempt.
+   * `renewAuth` signs again when `authHeader` would run out before a new try.
    */
   async uploadFile(
     file: File | Blob,
     authHeader?: string | null,
     encryptionMode: EncryptionMode = 'e2e',
-    opts: { onProgress?: (fraction: number) => void } = {},
+    opts: { onProgress?: (fraction: number) => void; renewAuth?: () => Promise<string> } = {},
   ): Promise<FileMetadata> {
     const headers: Record<string, string> = {}
     if (authHeader) headers['X-Blossom-Auth'] = authHeader
     if (encryptionMode) headers['X-Encryption'] = encryptionMode
 
+    let signedAt = Date.now()
     for (let attempt = 1; ; attempt++) {
+      if (authHeader && opts.renewAuth && Date.now() - signedAt > UPLOAD_AUTH_FRESH_MS) {
+        headers['X-Blossom-Auth'] = await opts.renewAuth()
+        signedAt = Date.now()
+      }
       const formData = new FormData()
       // The multipart filename reaches the server; never send the real one.
       formData.append('file', file, 'blob')

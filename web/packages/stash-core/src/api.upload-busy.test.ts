@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 const ok = { status: 200, body: '{"sha256":"h"}' }
-async function run(opts?: { onProgress?: (f: number) => void }) {
+async function run(opts?: { onProgress?: (f: number) => void; renewAuth?: () => Promise<string> }) {
   const start = Date.now()
   const done = API.uploadFile(new Blob(['abc']), 'Nostr x', 'e2e', opts).then(
     (value) => ({ value }),
@@ -65,6 +65,39 @@ describe('API.uploadFile while the file server is busy', () => {
     expect(error!.message).toBe('The file server is busy. Try again in a minute.')
     expect(waits).toHaveLength(5)
     expect(waits.at(-1)).toBeLessThan(150_000)
+  })
+
+  // The signature is good for 300 s; a large file can take longer than that to
+  // send even once.
+  it('signs again when the signature has run out, and only then', async () => {
+    const seen: string[] = []
+    let takes = 200_000
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => {
+      seen.push((init.headers as Record<string, string>)['X-Blossom-Auth'])
+      await new Promise((r) => setTimeout(r, takes))
+      return new Response(seen.length < 4 ? '' : ok.body, { status: seen.length < 4 ? 503 : 200 })
+    })
+    let n = 0
+    const renewAuth = async () => `Nostr again${++n}`
+    expect((await run({ renewAuth })).value).toEqual({ sha256: 'h' })
+    expect(seen).toEqual(['Nostr x', 'Nostr x', 'Nostr again1', 'Nostr again1'])
+
+    seen.length = 0
+    n = 0
+    takes = 10
+    await run({ renewAuth })
+    expect([...new Set(seen)]).toEqual(['Nostr x'])
+  })
+
+  it('stops when signing again is refused', async () => {
+    let sent = 0
+    vi.stubGlobal('fetch', async () => {
+      sent++
+      await new Promise((r) => setTimeout(r, 400_000))
+      return new Response('', { status: 503 })
+    })
+    const { error } = await run({ renewAuth: () => Promise.reject(new Error('the account changed')) })
+    expect([error!.message, sent]).toEqual(['the account changed', 1])
   })
 
   it('any other refusal is final at once', async () => {
