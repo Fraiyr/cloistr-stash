@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { Header, Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
+import { Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
 import { AppShell, AppShellToggle } from '@cloistr/ui/components'
 import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
@@ -9,6 +9,7 @@ import { signInScreen } from './state/signInScreen'
 import { useStash } from './state/useStash'
 import { FileBrowser } from './components/FileBrowser'
 import { Sidebar } from './components/Sidebar'
+import { StashHeader } from './components/StashHeader'
 import { Breadcrumbs } from './components/Breadcrumbs'
 import { KeyboardShortcuts } from './components/KeyboardShortcuts'
 import { NotificationsModal } from './components/NotificationsModal'
@@ -19,7 +20,7 @@ import { NewFolderModal } from './components/NewFolderModal'
 import { BackupModal } from './components/BackupModal'
 import { ActivityModal } from './components/ActivityModal'
 import { EncryptOldFilesModal } from './components/EncryptOldFilesModal'
-import { NIP46Dialog } from './components/NIP46Dialog'
+import { LandingPage } from './components/LandingPage'
 import { RootKeyWarning } from './components/RootKeyWarning'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing } from '@cloistr/stash-core/sharing'
@@ -40,7 +41,7 @@ import { SIGNER_URL } from '@cloistr/stash-core/serviceConfig'
  * browser via the stash store. The file-manager UI is being ported module by
  * module (4b+); for now we render load status as proof the store is live.
  *
- * The unauthenticated state now renders NIP46Dialog — the ported landing page +
+ * The unauthenticated state now renders LandingPage — the ported landing page +
  * NIP-46 remote-signer connect flow — replacing the static LoginPrompt placeholder.
  *
  * Navigation: AppShell owns the single mobile hamburger. The sidebar nav (views
@@ -275,7 +276,7 @@ export default function App() {
 
   return (
     <div className="stash-app">
-      <Header activeServiceId="files" signerUrl={SIGNER_URL} />
+      <StashHeader onOpenNotifications={() => setNotificationsOpen(true)} />
       <main className="stash-main">
         {screen === 'app' ? (
           <AppShell
@@ -464,7 +465,7 @@ export default function App() {
             }}
           />
         ) : (
-          <NIP46Dialog onSignIn={() => setSignInOpen(true)} />
+          <LandingPage onSignIn={() => setSignInOpen(true)} />
         )}
       </main>
       <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />
