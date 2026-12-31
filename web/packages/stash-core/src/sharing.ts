@@ -1,13 +1,12 @@
 // Verbatim port of legacy/js/sharing.js to typed TypeScript ESM.
 // Nostr event kinds used:
 //   30080 — file/folder share (encrypted content, recipient addressed via NIP-04/44)
-//   30081 — public share tracking (unencrypted content, SHA-256 indexed)
 //
 // Changes from legacy (all forced by the no-globals, no-DOM rule):
 //   - Auth global   → authPort  (from ./authBridge)
 //   - Keys/Crypto/API globals → imported singletons
-//   - window.location.origin  → baseUrl parameter on generatePublicLink /
-//                               createExpiringLink (callers supply it)
+//   - window.location.origin  → baseUrl parameter on generatePublicLink
+//                               (callers supply it)
 //   - Auth.generateShareId()          → local helper (crypto.getRandomValues)
 //   - Auth.createEncryptedFileMetadataEvent() → local helper (kind 30078)
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
@@ -63,16 +62,10 @@ export interface ShareResult {
   expiresAt: number | null
 }
 
-export interface PublicLinkOptions {
-  expiresAt?: number | null
-  maxDownloads?: number | null
-}
-
 export interface PublicLinkResult {
   url: string
   key: string
   sha256: string
-  expiresAt: number | null
 }
 
 export interface ParsedPublicLink {
@@ -243,16 +236,7 @@ interface ShareFolderContent {
   message: string
 }
 
-// Readable by anyone: never the file's name, nor a sealed file's id.
-interface SharePublicContent {
-  type: 'public'
-  fileId?: string
-  fileSHA256: string
-  expiresAt: number | null
-  maxDownloads: number | null
-}
-
-type ShareContent = ShareFileContent | ShareFolderContent | SharePublicContent
+type ShareContent = ShareFileContent | ShareFolderContent
 
 interface ShareEventInfo {
   id: string
@@ -416,7 +400,6 @@ export const Sharing = {
   // Share types
   SHARE_TYPE_FILE: 'file' as const,
   SHARE_TYPE_FOLDER: 'folder' as const,
-  SHARE_TYPE_PUBLIC: 'public' as const,
 
   // Permission levels
   PERMISSION_VIEW: 'view' as const,
@@ -669,14 +652,12 @@ export const Sharing = {
   // Generate a public link for a file.
   // The decryption key is embedded in the URL fragment (never sent to server).
   // baseUrl: caller supplies window.location.origin — this module has no DOM access.
-  // Optionally publishes a kind-30081 tracking event when expiresAt or maxDownloads is set.
+  // It works until the file is re-encrypted or its data deleted: no date and no
+  // number of downloads can end it, since nothing checks them.
   async generatePublicLink(
     file: StashFile,
     baseUrl: string,
-    options: PublicLinkOptions = {},
   ): Promise<PublicLinkResult> {
-    const { expiresAt = null, maxDownloads = null } = options
-
     const fileId = (file.file_id ?? file.fileId ?? file.id ?? file.d) as string | undefined
     const folderId = (file.folder_id ?? file.folderId ?? file.folder ?? null) as string | null
 
@@ -707,53 +688,12 @@ export const Sharing = {
     // Format: {origin}/public/{sha256}#{key}.{name}
     const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}.${sealedName}`
 
-    // Optionally create a share record for tracking/expiration
-    if (expiresAt || maxDownloads) {
-      const shareId = generateShareId()
-
-      const shareContent: SharePublicContent = {
-        type: this.SHARE_TYPE_PUBLIC,
-        ...(file.sealed === true ? {} : { fileId }),
-        fileSHA256: file.sha256,
-        expiresAt: expiresAt ?? null,
-        maxDownloads: maxDownloads ?? null,
-      }
-
-      // Create a public share event (no recipient, no encrypted key)
-      const tags: string[][] = [
-        ['d', shareId],
-        ...(file.sealed === true ? [] : [['file', `30078:${authPort.pubkey}:${fileId}`]]),
-        ['x', file.sha256],
-      ]
-
-      if (expiresAt) {
-        tags.push(['expiration', expiresAt.toString()])
-      }
-
-      if (maxDownloads) {
-        tags.push(['max_downloads', maxDownloads.toString()])
-      }
-
-      const event: UnsignedEvent = {
-        kind: 30081, // Public share kind
-        created_at: Math.floor(Date.now() / 1000),
-        tags,
-        content: JSON.stringify(shareContent),
-      }
-
-      Keys.assertAccount(fence)
-      const signedEvent = await authPort.signEvent(event)
-      Keys.assertAccount(fence)
-      await authPort.publishEvent(signedEvent)
-    }
-
     console.log('Sharing: Generated public link for', file.name)
 
     return {
       url: publicUrl,
       key: keyBase64url,
       sha256: file.sha256,
-      expiresAt: expiresAt ?? null,
     }
   },
 
@@ -1439,22 +1379,6 @@ export const Sharing = {
       }
     }
     return false
-  },
-
-  // Create expiring share link with server-side validation.
-  // baseUrl: caller supplies window.location.origin.
-  async createExpiringLink(
-    file: StashFile,
-    baseUrl: string,
-    expiresInSeconds: number,
-    maxDownloads: number | null = null,
-  ): Promise<PublicLinkResult> {
-    const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds
-
-    return this.generatePublicLink(file, baseUrl, {
-      expiresAt: expiresAt,
-      maxDownloads: maxDownloads,
-    })
   },
 
   // Create time-limited share (allowance) — NIP-04/44 share with an expiry tag.

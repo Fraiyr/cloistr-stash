@@ -167,7 +167,7 @@ export function ManageSharesModal({
         </div>
       ) : shares.length === 0 ? (
         <div className="manage-shares-list">
-          <div className="stash-muted">No active shares for this file.</div>
+          <div className="stash-muted">Not shared with anyone by name.</div>
         </div>
       ) : (
         <ul className="manage-shares-list">
@@ -192,6 +192,11 @@ export function ManageSharesModal({
           })}
         </ul>
       )}
+
+      {/* A link holds the key itself: Stash never learns who has one. */}
+      <p className="stash-muted">
+        Public links are not listed: Stash keeps no record of them. Any link you made for this file works until you re-encrypt it.
+      </p>
 
       <div className="manage-shares-rekey">
         <h4>Revoke All Access</h4>
