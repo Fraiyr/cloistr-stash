@@ -10,6 +10,7 @@ import { editOwnEvent, setTag, type EventDraft } from './editEvent'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
+import { inPortions, NAMES_PER_DELETION, repeatOnTimeout } from './deletions'
 import { hashesInUse, isAlreadyGone, isEncryptedFile, type BlobUse } from './blobUse'
 import type { StashFile, StashFolder } from './types'
 import * as Sealed from './driveWrite'
@@ -160,9 +161,13 @@ export async function deleteFolders(
   const plain = [...withSubfolders(tops, drive.folders)].filter((id) => !sealedFolder(id))
   if (plain.length === 0) return
   Keys.assertAccount(fence)
-  const event = await Events.createBatchDeleteEvent([], plain)
-  Keys.assertAccount(fence)
-  await authPort.publishEvent(event)
+  // Deepest first: if it stops halfway, the folder is still listed to delete again.
+  for (const portion of inPortions(plain.reverse())) {
+    Keys.assertAccount(fence)
+    const event = await Events.createBatchDeleteEvent([], portion)
+    Keys.assertAccount(fence)
+    await repeatOnTimeout(() => authPort.publishEvent(event))
+  }
 }
 
 /** Rename a file: re-publish its current event with a new name. */
@@ -302,8 +307,8 @@ export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence):
 }
 
 /**
- * Delete old-shape records with one kind:5, and return the files whose record
- * is gone. A kind:5 naming many records can end half done (live 2026-12-30: the
+ * Delete old-shape records, a few per kind:5 (deletions.ts), and return the
+ * files whose record is gone. A kind:5 naming many records can end half done (live 2026-12-30: the
  * publish timed out with some records gone and the kind:5 itself not kept), so
  * after a failure this reads back what is left and goes on with that, for as
  * long as each try gets further. `error` is set when some would not go.
@@ -312,10 +317,11 @@ async function deletePlainRecords(files: StashFile[], fence?: AccountFence): Pro
   let left = files
   while (left.length > 0) {
     try {
-      const event = await Events.createBatchDeleteEvent(left.map(fileIdOf), [])
+      const portion = left.slice(0, NAMES_PER_DELETION)
+      const event = await Events.createBatchDeleteEvent(portion.map(fileIdOf), [])
       Keys.assertAccount(fence)
-      await authPort.publishEvent(event)
-      return { gone: files }
+      await repeatOnTimeout(() => authPort.publishEvent(event))
+      left = left.slice(portion.length)
     } catch (error) {
       if (error instanceof AccountChangedError) throw error
       let still: StashFile[]

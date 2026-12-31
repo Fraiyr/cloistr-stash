@@ -155,6 +155,7 @@ describe('an account switch while the Blossom auth is signed sends nothing', () 
   })
 
   it('public copy: no PUT', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 })) // not public yet
     const out = await switchWhileSigning(() =>
       publishPublicly({ sha256: 'a'.repeat(64), name: 'p.txt' } as never, async () => new Uint8Array([1])),
     )

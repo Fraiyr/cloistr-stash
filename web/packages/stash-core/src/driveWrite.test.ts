@@ -215,7 +215,7 @@ describe('sealed writes', () => {
     expect(drive.files.map((f) => f.name)).toEqual(['root.txt'])
     expect(drive.folders).toEqual([])
     expect(drive.unreadable).toEqual([])
-    const named = relay.events.find((e) => e.kind === 5)!.tags.map((t) => t[1])
+    const named = relay.events.filter((e) => e.kind === 5).flatMap((e) => e.tags.map((t) => t[1]))
     expect(named).toEqual(
       expect.arrayContaining([
         `30079:${OWNER}:${A.d}`,
