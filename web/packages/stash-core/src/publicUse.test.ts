@@ -17,6 +17,10 @@ it('finds the profile picture, and an address in a tag', async () => {
   h.events = [ev(0, JSON.stringify({ picture: `https://files.example/${A}` })), ev(20, 'look', [['imeta', `url https://files.example/${B}.jpg`]])]
   expect(await publicUse([A, B, C])).toEqual({ used: new Set([A, B]), complete: true })
 })
+it('any kind of event counts, except the record Stash keeps of the file', async () => {
+  h.events = [ev(30030, '', [['emoji', 'cat', `https://files.example/${A}.png`]]), ev(1111, `see https://files.example/${B}`), ev(30078, '{}', [['d', 'f'], ['x', C]])]
+  expect((await publicUse([A, B, C])).used).toEqual(new Set([A, B]))
+})
 it('knows what was published here, per account, until it is unpublished', async () => {
   notePublished(C, true)
   expect((await publicUse([C])).used).toEqual(new Set([C]))

@@ -102,10 +102,12 @@ describe('EncryptOldFilesModal', () => {
     await act(async () => box.querySelectorAll('input')[1].click())
     expect(text()).toContain('These public addresses stop working: b.txt.')
   })
-  it('says when the profile and posts could not be read', async () => {
+  it('says when the profile and posts could not be read, and ticks nothing', async () => {
     h.postsRead = false
     await open()
     expect(text()).toContain('Your profile and posts could not be read')
+    expect([...box.querySelectorAll('input')].map((i) => i.checked)).toEqual([false, false])
+    expect(button(/^Encrypt/)).toBeUndefined()
   })
   it('a file that failed says that nothing changed, the others go on, and it can be tried again', async () => {
     h.fail = new Error('The downloaded bytes are not the ones')

@@ -78,7 +78,8 @@ export function EncryptOldFilesModal({
         if (gone) return
         setFound({ files, unreadShares: shares.unread, postsRead: open.complete })
         // One with earlier versions loses them, a public one its address: only if the person says so.
-        setChosen(new Set(files.filter((f) => f.versions === 0 && !f.isPublic).map((f) => f.file.id!)))
+        // With the posts unread, any of them may be public.
+        setChosen(new Set(files.filter((f) => open.complete && f.versions === 0 && !f.isPublic).map((f) => f.file.id!)))
         setOutcomes(
           new Map(
             files
@@ -215,7 +216,7 @@ export function EncryptOldFilesModal({
               <strong>These public addresses stop working:</strong> {todo.filter((f) => f.isPublic).map((f) => f.file.name).join(', ')}.
             </p>
           )}
-          {!found!.postsRead && <p>Your profile and posts could not be read, so a file that is used there may not be marked.</p>}
+          {!found!.postsRead && <p>Your profile and posts could not be read, so none is chosen for you: any of these files may be used there.</p>}
           {found!.unreadShares > 0 && (
             <p>
               {plural(found!.unreadShares, 'share record')} could not be opened, so {found!.unreadShares === 1 ? 'a share' : 'some shares'} of these files

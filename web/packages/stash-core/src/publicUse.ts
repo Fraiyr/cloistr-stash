@@ -1,13 +1,10 @@
 // Which stored bytes the person uses in public, as far as can be known: their
-// own profile and posts on our relay, and what was published from this browser.
+// own events on our relay (profile, posts, comments, emoji sets, pages …), and what was published from this browser.
 // Stash keeps no list of published files: a public one would tell everyone.
 
 import { authPort } from './authBridge'
 import { fetchAll } from './drive'
 import { Relay } from './relay'
-
-/** Profile, notes, pictures, videos, file metadata, articles. */
-const PUBLIC_KINDS = [0, 1, 20, 21, 22, 1063, 30023]
 
 const key = (pubkey: string) => `cloistr-stash-published:${pubkey}`
 
@@ -39,7 +36,9 @@ export async function publicUse(hashes: string[]): Promise<{ used: Set<string>; 
   const noted = published(pubkey)
   const used = new Set(hashes.filter((h) => noted.includes(h)))
   try {
-    for (const ev of await fetchAll((filters) => Relay.query(filters), { kinds: PUBLIC_KINDS, authors: [pubkey] })) {
+    for (const ev of await fetchAll((filters) => Relay.query(filters), { authors: [pubkey] })) {
+      // Stash's own record of a file names it, and is no public use of it.
+      if (ev.kind === 30078 && ev.tags.some((t) => t[0] === 'x')) continue
       const text = JSON.stringify([ev.content, ev.tags])
       for (const h of hashes) if (text.includes(h)) used.add(h)
     }
