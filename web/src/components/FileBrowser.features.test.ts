@@ -106,15 +106,15 @@ describe('Folder upload with directory traversal', () => {
     expect(PROVIDER, 'uploadDirectory not in interface').toContain('uploadDirectory:')
   })
 
-  it('uploadDirectory uses FileSystem API recursion', () => {
+  // The walk itself: state/folderUpload.test.ts.
+  it('uploadDirectory shows each file in the uploads panel, where it can be cancelled', () => {
     const fnBlock = PROVIDER.slice(PROVIDER.indexOf('const uploadDirectory'))
-    expect(fnBlock, 'isDirectory not checked').toContain('isDirectory')
-    expect(fnBlock, 'isFile not checked').toContain('isFile')
-    expect(fnBlock, 'createFolderIn not called').toContain('createFolderIn')
+    expect(fnBlock).toContain('onItem: upsertUpload(pubkey)')
+    expect(fnBlock).toContain('cancelledUploadsRef.current.has(id)')
   })
 
   it('App.tsx calls uploadDirectory on directory drop', () => {
-    expect(APP, 'uploadDirectory not called on drop').toContain('void uploadDirectory(entries)')
+    expect(APP).toMatch(/useDropToUpload\(screen === 'app'/)
   })
 
   it('App.tsx no longer shows the "not supported" notice', () => {

@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from 'react'
 import { API } from '@cloistr/stash-core/api'
-import { Keys, RestoreTimeoutError } from '@cloistr/stash-core/keys'
+import { AccountChangedError, Keys, RestoreTimeoutError } from '@cloistr/stash-core/keys'
 import { Crypto } from '@cloistr/stash-core/crypto'
 import { Events } from '@cloistr/stash-core/events'
 import { authPort } from '@cloistr/stash-core/authBridge'
@@ -45,6 +45,7 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles, strandedFolders } from './driveSource'
+import { readDropped, uploadDropped } from './folderUpload'
 import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
@@ -61,7 +62,8 @@ import type { FolderPathItem, StashFile, StashFolder, StashNotification, StashVi
 const STARRED_KEY = 'cloistr-starred'
 const RECENT_KEY = 'cloistr-recent'
 /** The records went, but a blob would not: the file is gone, its stored copy is not. */
-const BLOB_LEFT = 'Deleted, but Stash could not remove its data from storage'
+const blobLeft = (many: boolean) =>
+  many ? 'The files are off your list, but some of their stored data could not be removed.' : 'The file is off your list, but its stored data could not be removed.'
 /** Poll for new received shares every 30 s (mirrors legacy startNotificationPolling). */
 const NOTIFICATION_POLL_MS = 30_000
 /** First check is deferred 5 s after auth, so the initial file load completes first. */
@@ -841,7 +843,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         console.error('permanentDeleteFile failed', err)
         if (await offerRemoveAnyway(err, (ok) => permanentDeleteFile(file, ok), await alsoLost(file))) return
         if (err instanceof BlobDeleteError) {
-          failAction(BLOB_LEFT)
+          failAction(blobLeft(false))
           await reloadCurrentView()
         } else failAction(editFailure(err, 'Failed to permanently delete file'))
       } finally {
@@ -865,7 +867,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       console.error('emptyTrash failed', err)
       if (await offerRemoveAnyway(err, (ok) => emptyTrash(ok), `${trashFiles.length === 1 ? '1 file in Trash goes' : `${trashFiles.length} files in Trash go`} for good.`)) return
       if (err instanceof BlobDeleteError) {
-        failAction(BLOB_LEFT)
+        failAction(blobLeft(trashFiles.length > 1))
         await reloadCurrentView()
       } else failAction(editFailure(err, 'Failed to empty trash'))
     } finally {
@@ -963,23 +965,27 @@ export function StashProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('stash:sortPrefs', JSON.stringify(prefs))
     } catch { /* ignore */ }
   }, [])
+  /** Shows an upload's state in the panel, while the account that began it is signed in. */
+  const upsertUpload = useCallback(
+    (pubkey: string | null) => (it: UploadItem) => {
+      // After an account switch the list is the next person's.
+      if (authPort.pubkey !== pubkey) return
+      setUploadItems((prev) => {
+        const idx = prev.findIndex((p) => p.id === it.id)
+        if (idx === -1) return [...prev, it]
+        const next = prev.slice()
+        next[idx] = it
+        return next
+      })
+    },
+    [],
+  )
   const uploadFiles = useCallback(
     async (fileList: File[]) => {
       const list = Array.from(fileList)
       if (list.length === 0) return
       setUploadItems([])
       const pubkey = authPort.pubkey
-      const upsert = (it: UploadItem) => {
-        // After an account switch the list is the next person's.
-        if (authPort.pubkey !== pubkey) return
-        setUploadItems((prev) => {
-          const idx = prev.findIndex((p) => p.id === it.id)
-          if (idx === -1) return [...prev, it]
-          const next = prev.slice()
-          next[idx] = it
-          return next
-        })
-      }
       // The duplicate check reads the folder fresh: the list on screen can predate
       // a publish that landed late, and a retry of that "failed" upload would
       // then store the file twice.
@@ -994,7 +1000,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const results = await libUploadFiles(list, {
         folderId: folderIdRef.current || null,
         existing,
-        onItem: upsert,
+        onItem: upsertUpload(pubkey),
         isCancelled: (id) => cancelledUploadsRef.current.has(id),
       })
       if (authPort.pubkey !== pubkey) return
@@ -1002,7 +1008,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     },
-    [view, files, specialFiles, reloadCurrentView, loadFolderTree, recordFilesAccess],
+    [view, files, specialFiles, reloadCurrentView, loadFolderTree, recordFilesAccess, upsertUpload],
   )
 
   const runSearch = useCallback(async (query: string) => {
@@ -1105,61 +1111,34 @@ export function StashProvider({ children }: { children: ReactNode }) {
     async (entries: FileSystemEntry[], parentFolderId?: string) => {
       const pubkey = authPort.pubkey
       if (!authPort.isConnected || !pubkey) throw new Error('Not connected')
-
-      const readFile = (fe: FileSystemFileEntry): Promise<File> =>
-        new Promise((res, rej) => fe.file(res, rej))
-
-      const readDirEntries = (reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> =>
-        new Promise((res, rej) => reader.readEntries(res, rej))
-
-      const readAllEntries = async (dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> => {
-        const reader = dir.createReader()
-        const all: FileSystemEntry[] = []
-        for (;;) {
-          const batch = await readDirEntries(reader)
-          if (batch.length === 0) break
-          all.push(...batch)
-        }
-        return all
+      const assertAccount = () => {
+        if (authPort.pubkey !== pubkey) throw new AccountChangedError()
       }
-
-      const createFolderIn = (name: string, parentId: string | undefined): Promise<string> =>
-        opCreateFolder(name, parentId || null)
-
-      const processEntries = async (ents: FileSystemEntry[], folderId: string | undefined) => {
-        const files: File[] = []
-        for (const entry of ents) {
-          if (entry.isFile) {
-            try {
-              files.push(await readFile(entry as FileSystemFileEntry))
-            } catch (err) {
-              console.warn('uploadDirectory: skipping file', entry.name, err)
-            }
-          } else if (entry.isDirectory) {
-            const newId = await createFolderIn(entry.name, folderId)
-            const children = await readAllEntries(entry as FileSystemDirectoryEntry)
-            await processEntries(children, newId)
-          }
-        }
-        if (files.length > 0) {
-          const results = await libUploadFiles(files, { folderId: folderId || null })
-          for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
-        }
-      }
-
-      setLoading(true)
-      setError(null)
+      setUploadItems([])
       try {
-        await processEntries(entries, (parentFolderId ?? folderIdRef.current) || undefined)
-        await Promise.all([loadFilesFor(folderIdRef.current), loadFolderTree()])
+        // Now, not later: the browser takes the entries back after the drop.
+        const dropped = await readDropped(entries)
+        const drive = await fetchDrive(pubkey)
+        const results = await uploadDropped(dropped, (parentFolderId ?? folderIdRef.current) || null, {
+          folder: async (name, parentId) =>
+            foldersIn(drive, parentId ?? '').find((f) => (f.parent_id || '') === (parentId ?? '') && f.name === name)?.id ??
+            (await opCreateFolder(name, parentId)),
+          upload: (files, folderId, on) => libUploadFiles(files, { folderId, existing: filesIn(drive, folderId ?? ''), ...on }),
+          onItem: upsertUpload(pubkey),
+          isCancelled: (id) => cancelledUploadsRef.current.has(id),
+          assertAccount,
+        })
+        assertAccount()
+        recordFilesAccess(results.filter((r) => r.status === 'success' && r.sha256).map((r) => r.sha256!))
+        for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       } catch (err) {
+        if (authPort.pubkey !== pubkey) return
         console.error('uploadDirectory failed', err)
-        failAction('Folder upload failed')
-      } finally {
-        setLoading(false)
+        failAction('Folder upload failed. Drop the folder again to add what is missing.')
       }
+      await Promise.all([reloadCurrentView(), loadFolderTree()])
     },
-    [loadFilesFor, loadFolderTree],
+    [reloadCurrentView, loadFolderTree, recordFilesAccess, upsertUpload, failAction],
   )
 
   // ── Notifications ──────────────────────────────────────────────────────────
