@@ -6,8 +6,8 @@ Signed-design:
 
 # Sharing a folder: design
 
-Second version, after cloistr-audit's review of 2026-12-31 (eight points, A1 to A8
-below). Not built. The heart is F8 (the others keep access), F10 (nothing new
+Third version, after cloistr-audit's two reviews of 2026-12-31 (eight points, A1 to
+A8 below; then B1, B2 and the order of steps 3 to 5). Not built. The heart is F8 (the others keep access), F10 (nothing new
 readable from the switch on) and F12 (never done while something is still open).
 
 ## What it stands on
@@ -56,15 +56,26 @@ protects nothing.
    files are not in `open`.
 2. **Those who stay get both keys** (A1), old and new, in their one share record:
    people of this folder, and people with a share of a subfolder (A2). They try the
-   new key first. The new key in their hands harms nobody. From here on they can
-   open the folder whatever happens next.
-3. **The removed person's share records are withdrawn**: of the folder, of files
-   inside, and of the subfolders they agreed to end.
-4. **The switch**: one write to the parent's ring replaces the folder's entry. It
-   switches the folder and everything below it at once.
-5. **The old rings are closed**, each replaced by `{closed: true}`. Not deleted: a
-   device that finds no ring starts a new one, readable for the removed person.
-6. **First look** (below), at least 60 s after the last ring was closed.
+   OLD key first, and the new one when the old ring reads closed (B2): until the
+   switch the new ring is only a copy, and a job can stand still here for weeks. From
+   here on they can open the folder whatever happens next.
+3. **The switch.** Each old ring is read again right before it, and what was added
+   since step 1 is carried over: into the new ring and into `open`; a subfolder added
+   since goes through steps 1 and 2 first (B1). Then one write to the parent's ring
+   replaces the folder's entry. It switches the folder and everything below it at
+   once.
+4. **The old rings are closed.** Each is read once more, what is new is carried over
+   the same way, and it is replaced by `{closed: true}`. Not deleted: a device that
+   finds no ring starts a new one, readable for the removed person. From here on the
+   removed person's Shared view says "no longer shared with you" (F15), and those who
+   stay use the new key.
+5. **The removed person's share records are withdrawn**: of the folder, of files
+   inside, and of the subfolders they agreed to end. After the closing, not before: a
+   stop in between leaves them a record that leads to a closed ring, and nothing new;
+   the other way round they would be told while their key still opened everything.
+6. **First look** (below), at least 60 s after the relay's answer to the last closing,
+   by elapsed time, never by the clock of a device. Going on in another session, the
+   60 s start again there.
 7. **Those who stay get the new key only.**
 8. **Files, one after another**: `replaceWithNewCopy` into the folder where the file
    is now. Shares of that file to people who stay are reissued with the new key
@@ -82,7 +93,10 @@ reads everything afresh from the relay and checks:
   the new key of its subfolders; else that entry is written again;
 - every old ring is still closed; if a device wrote over it, what it added is put
   into the new ring and into `open`, and the old ring is closed again. Without this
-  the file would also be lost from the owner's own list.
+  the file would also be lost from the owner's own list;
+- records of files that stand in no ring and name one of these folders: they go into
+  the new ring AND into `open`, because their key may have stood in the old ring for a
+  moment (B1). Each costs one signer call (the owner envelope).
 
 60 s is enough: a write reads the ring first and is given up after 15 s, so one that
 began before the closing has landed or failed by then; one that begins later reads
@@ -96,8 +110,13 @@ the closed ring and refuses.
   runs the released version of the day against a closed ring.
 - **What such a refusal leaves behind**: `addFile` publishes the file's record before
   the ring, so the owner has a record in no ring, readable by its owner envelope
-  only. No other person ever got its key. The look puts it into the new ring.
-- **From this version on**, after each ring write a device checks the way down from
+  only. The look puts it into the new ring and into `open`: from outside it cannot be
+  told from one whose ring entry was there for a moment and was overwritten.
+- **From this version on**, a device that finds a job between the switch and the last
+  closing finishes steps 3 and 4 before it writes anything into the folder. Else a
+  file would go into the new ring while those who stay still read the old one, and be
+  missing for them (F4).
+- **Also from this version on**, after each ring write a device checks the way down from
   the root ring: is the ring it wrote to still the one its parent names? If not, it
   puts the file into the new ring with a NEW key, not the one it just used.
 
@@ -107,10 +126,11 @@ the closed ring and refuses.
 |---|---|---|---|
 | 0 the job | all, and what is added | all | 1 |
 | 1 new rings | the same | all | 1 again for what is missing |
-| 2 some have both keys | the same | all, by either key | 2 |
-| 3 records withdrawn | the same if they kept the key | all | 4 |
-| 4 the switch | the old files; and what a device with an old view still adds | all | 5 |
-| 5 some rings closed | the same, only in rings not closed | all | 5, then the look |
+| 2 some have both keys | the same | all, by the old key | 2 |
+| 3 the switch | the old files; and what a device with an old view still adds to an old ring | all, by the old key | 4, before anything is added |
+| 4 some rings closed | the same, only in rings not closed | all: old key, or the new one where closed | 4 |
+| 4 all rings closed, records not withdrawn | the old files, if they kept their keys; the folder reads as no longer shared | all, by the new key | 5 |
+| 5 records withdrawn | the same | all | the look |
 | 6 the look | the old files only | all | 7 |
 | 7 some have the new key only | the old files only | all | 7 |
 | 8 n files done | the files left in `open` | all | the next file |
@@ -134,18 +154,20 @@ it" as the way out.
 
 - **A file**: written into `left` first, then moved. The offer to re-encrypt it
   (F5) takes it out again.
-- **A subfolder**: always steps 1, 2, 4, 5 and 6 for it and all below it, with
+- **A subfolder**: always steps 1, 2, 3, 4 and 6 for it and all below it, with
   nobody removed: nobody of the shared folder gets the new key, people with a share
-  of their own do. Its files go into `left`. No data is uploaded, so it takes
+  of their own do. Whoever stays in the shared folder and had the subfolder only
+  through it loses it by the move; the dialog of F5 names them before it starts, with
+  the offer to share the subfolder with them. Its files go into `left`. No data is uploaded, so it takes
   seconds; it runs under a job of its own, so it can be finished later.
 
 ## What the person sees
 
 `listSharedFolder` asks for the records its ring names by `d`, no longer by `q`: `q`
 is made from the folder's key, and republishing every record for it would be the
-slowest part of all. With two keys in the share record, the new one is tried first.
-Once their record is withdrawn, a removed person's Shared view
-says "This folder is no longer shared with you".
+slowest part of all. With two keys in the share record, the old one is tried
+first, and the new one when the old ring reads closed. When there is no other key, or
+the record is withdrawn, the Shared view says "This folder is no longer shared with you".
 
 ## The dialogs
 
@@ -183,10 +205,3 @@ kind 30080; corrected with the build.
    switch.
 4. The dialogs and Share on folders. Share ships only together with stopping.
 5. Two accounts and two devices in a browser on staging, stopped at every row.
-
-## Question for audit
-
-Those who stay hold both keys from step 2 to step 7. Is it right to withdraw the
-removed person's records (3) before the switch (4), so that a stop between them
-leaves a person without a record who still holds a working key? It reads as
-"stopped" to them earlier than it is true; the owner's screen does not.

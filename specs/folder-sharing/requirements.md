@@ -35,7 +35,8 @@ F5. WHEN a file or subfolder is moved out of a shared folder THE app SHALL say
     is still open to them: Manage access SHALL name it, and stopping SHALL count
     and re-encrypt it (F12). A SUBFOLDER moved out SHALL always get new keys, for
     itself and all below it, so that nothing added to it later is readable for
-    them.
+    them. People who had it only through the shared folder lose it by the move:
+    the app SHALL name them first, and offer to share the subfolder with them.
 F6. A person SHALL only read: view and download. They SHALL NOT add, change or
     delete anything.
 
@@ -59,9 +60,12 @@ F8a. WHILE stopping is not finished, THE app SHALL NOT start another removal or
 F9. Before it starts, THE app SHALL say how many files it has to re-encrypt and
     their total size, how many earlier versions are removed, and that copies
     the person already downloaded stay readable. Cancel SHALL change nothing.
-F10. From the first step on, no file added to the folder SHALL be readable for a
-     removed person: the new folder key comes first, for the folder and every
-     subfolder.
+F10. Once the new folder keys are in use, no file added to the folder SHALL be
+     readable for a removed person; the new keys, for the folder and every subfolder,
+     come before any file is re-encrypted. A file added in the moments before, or by
+     a device that has not seen the change, SHALL count as one they can still open
+     and be re-encrypted like the others (F12). They SHALL NOT read "no longer
+     shared" before the new keys are in use.
 F11. Each file in the folder SHALL get a new key and new stored data. Its old
      data SHALL be removed only after its new record is read back and its new
      copy has been opened, as for "Encrypt old files" (R56).
