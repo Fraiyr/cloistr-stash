@@ -110,6 +110,9 @@ export interface StashContextValue {
   restoreFile: (file: StashFile) => Promise<void>
   /** Permanently delete a file via NIP-09 kind:5 event. */
   permanentDeleteFile: (file: StashFile) => Promise<void>
+  /** A file whose contents are no longer stored, being offered for removal (spec R49). */
+  goneFile: StashFile | null
+  setGoneFile: (file: StashFile | null) => void
   /** Permanently delete every file in the trash via a single batch kind:5 event. */
   emptyTrash: () => Promise<void>
   renameFile: (file: StashFile, newName: string) => Promise<void>
@@ -740,6 +743,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [reloadCurrentView],
   )
 
+  const [goneFile, setGoneFile] = useState<StashFile | null>(null)
+
   const permanentDeleteFile = useCallback(
     async (file: StashFile) => {
       setLoading(true)
@@ -1169,6 +1174,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setSpecialFiles([])
     setFolderTreeData([])
     setUploadItems([])
+    setGoneFile(null)
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1341,6 +1347,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected: busyWhileRunning(deleteSelected),
       restoreFile,
       permanentDeleteFile,
+      goneFile,
+      setGoneFile,
       emptyTrash: busyWhileRunning(emptyTrash),
       renameFile,
       renameFolder,
@@ -1410,6 +1418,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected,
       restoreFile,
       permanentDeleteFile,
+      goneFile,
+      setGoneFile,
       emptyTrash,
       renameFile,
       renameFolder,

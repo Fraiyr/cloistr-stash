@@ -53,15 +53,49 @@ export function isEncrypted(file: FileRef): boolean {
   return Boolean(file.encrypted || file.encryption)
 }
 
+/** The file server says, twice, that it does not have these bytes (spec R49). */
+export class ContentsGoneError extends Error {
+  constructor() {
+    super('The contents of this file are no longer stored.')
+    this.name = 'ContentsGoneError'
+  }
+}
+
+/** The contents could not be loaded now. Says nothing about whether they are there. */
+export class ContentsUnavailableError extends Error {
+  constructor(reason: string) {
+    super(`The contents of this file could not be loaded just now (${reason}). Try again.`)
+    this.name = 'ContentsUnavailableError'
+  }
+}
+
+const GONE_RECHECK_MS = 4000
+
+/** The stored bytes. One "not there" can be a hiccup, so it is asked twice. */
+async function storedBytes(sha256: string): Promise<ArrayBuffer> {
+  for (let asked = 1; ; asked++) {
+    let response: Response
+    let bytes: ArrayBuffer | undefined
+    try {
+      response = await fetch(API.getDownloadURL(sha256), asked > 1 ? { cache: 'no-store' } : undefined)
+      if (response.ok) bytes = await response.arrayBuffer()
+    } catch {
+      throw new ContentsUnavailableError('no connection')
+    }
+    if (bytes) return bytes
+    if (response.status !== 404 && response.status !== 410) throw new ContentsUnavailableError(String(response.status))
+    if (asked === 2) throw new ContentsGoneError()
+    await new Promise((r) => setTimeout(r, GONE_RECHECK_MS))
+  }
+}
+
 /**
  * Fetch a file's blob and return its plaintext. Decrypts when the entry is
  * marked encrypted, or always with `{ encrypted: true }` (collab refs carry no flag).
  */
 export async function readFileBytes(file: FileRef, opts?: { encrypted?: boolean }): Promise<Uint8Array> {
   if (!file.sha256) throw new Error('File has no content hash')
-  const response = await fetch(API.getDownloadURL(file.sha256))
-  if (!response.ok) throw new Error(`Download failed: ${response.status}`)
-  const stored = await response.arrayBuffer()
+  const stored = await storedBytes(file.sha256)
   if (!(opts?.encrypted ?? isEncrypted(file))) return new Uint8Array(stored)
 
   const key = await fileKeyFor(file)

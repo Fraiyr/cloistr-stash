@@ -23,7 +23,7 @@ import { useState, useEffect, useRef } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import type { StashFile } from '../state/types'
-import { readFileBytes } from '@cloistr/stash-core/fileKey'
+import { ContentsGoneError, readFileBytes } from '@cloistr/stash-core/fileKey'
 import { previewUrl } from './previewUrl'
 
 // ─── type detection ─────────────────────────────────────────────────────────
@@ -63,6 +63,8 @@ interface PreviewState {
   // blob-backed (image / video / audio)
   blobUrl: string | null
   errorMessage: string | null
+  /** The contents are no longer stored: removing the file is offered. */
+  gone?: boolean
 }
 
 const IDLE: PreviewState = {
@@ -75,7 +77,7 @@ const IDLE: PreviewState = {
   errorMessage: null,
 }
 
-export function PreviewModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
+export function PreviewModal({ file, onClose, onGone }: { file: StashFile | null; onClose: () => void; onGone?: (file: StashFile) => void }) {
   useEscapeToClose(!!file, onClose)
   const [state, setState] = useState<PreviewState>(IDLE)
   const [mdTab, setMdTab] = useState<MdTab>('preview')
@@ -204,6 +206,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           textContent: null,
           blobUrl: null,
           errorMessage: (err as Error).message,
+          gone: err instanceof ContentsGoneError,
         })
       }
     })()
@@ -254,7 +257,12 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           {state.status === 'error' && (
             <div id="preview-content" className="preview-content">
               <div id="preview-unsupported" className="preview-unsupported">
-                <p>Preview failed: {state.errorMessage}</p>
+                <p role="alert">{state.errorMessage}</p>
+                {state.gone && file && onGone && (
+                  <button type="button" className="selection-btn danger" onClick={() => onGone(file)}>
+                    Remove from list…
+                  </button>
+                )}
               </div>
             </div>
           )}

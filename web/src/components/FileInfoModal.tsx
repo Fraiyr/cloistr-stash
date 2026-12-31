@@ -19,6 +19,7 @@
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
 import { e2eBadgeTitle } from './metadataNotice'
+import { ContentsGoneError } from '@cloistr/stash-core/fileKey'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useEffect, useState } from 'react'
@@ -41,11 +42,15 @@ export interface FileInfoModalProps {
   onDelete: (file: StashFile) => void
   /** Opens the key-chain explanation (moved here from the file menu, spec R44). */
   onEncryptionInfo?: (file: StashFile) => void
+  /** The contents are no longer stored: offer to remove the file. */
+  onGone?: (file: StashFile) => void
 }
 
-export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo }: FileInfoModalProps) {
+export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo, onGone }: FileInfoModalProps) {
   useEscapeToClose(!!file, onClose)
   const [downloading, setDownloading] = useState(false)
+  const [failure, setFailure] = useState<{ text: string; gone: boolean } | null>(null)
+  useEffect(() => setFailure(null), [file])
 
   const isOpen = !!file
 
@@ -60,10 +65,12 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
   async function handleDownload() {
     if (!file || downloading) return
     setDownloading(true)
+    setFailure(null)
     try {
       await downloadFile(file)
     } catch (err) {
       console.error('Download failed:', err)
+      setFailure({ text: (err as Error).message, gone: err instanceof ContentsGoneError })
     } finally {
       setDownloading(false)
     }
@@ -155,6 +162,16 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
               </>
             )}
           </dl>
+          {failure && (
+            <p className="share-status error" role="alert">
+              {failure.text}{' '}
+              {failure.gone && file && onGone && (
+                <button type="button" className="selection-btn danger" onClick={() => onGone(file)}>
+                  Remove from list…
+                </button>
+              )}
+            </p>
+          )}
           {/* Technical details, out of the way unless wanted (spec R44). */}
           <details className="file-info-details">
             <summary>Details</summary>

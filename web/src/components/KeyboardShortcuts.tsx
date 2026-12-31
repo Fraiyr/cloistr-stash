@@ -21,10 +21,10 @@
 import { describeSelection } from '../state/selectionSummary'
 import { downloadFile } from './downloadFile'
 import { useEffect, useState } from 'react'
-import { ConfirmModal } from '@cloistr/ui/components'
+import { ConfirmModal, useToast } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder } from '../state/types'
-import { readFileBytes } from '@cloistr/stash-core/fileKey'
+import { ContentsGoneError, readFileBytes } from '@cloistr/stash-core/fileKey'
 import { logActivity } from '@cloistr/stash-core/activity'
 
 export interface KeyboardShortcutsProps {
@@ -72,7 +72,15 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
     selectedNames,
     toggleFileSelection,
     toggleFolderSelection,
+    setGoneFile,
   } = useStash()
+  const toast = useToast()
+  const download = (file: StashFile) =>
+    void downloadFile(file).catch((err: Error) => {
+      console.error('Download failed', err)
+      if (err instanceof ContentsGoneError) setGoneFile(file)
+      else toast.error(`Could not download ${file.name ?? 'the file'}: ${err.message}`)
+    })
 
   const [helpOpen, setHelpOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -156,7 +164,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
             const pool = view === 'my-files' ? files : specialFiles
             for (const sha256 of selectedFiles) {
               const file = pool.find((f) => f.sha256 === sha256)
-              if (file) void downloadFile(file).catch(console.error)
+              if (file) download(file)
             }
           }
           break
@@ -176,7 +184,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
                 if (onOpenSelected) {
                   onOpenSelected(file)
                 } else {
-                  void downloadFile(file).catch(console.error)
+                  download(file)
                 }
               }
             }

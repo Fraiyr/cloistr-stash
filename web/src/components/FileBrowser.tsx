@@ -8,6 +8,8 @@
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
+import { ContentsGoneDialog } from './ContentsGoneDialog'
+import { ContentsGoneError } from '@cloistr/stash-core/fileKey'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
 import { Fragment, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
@@ -84,6 +86,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     deleteFolder,
     restoreFile,
     permanentDeleteFile,
+    setGoneFile,
     emptyTrash,
     renameFile,
     renameFolder,
@@ -236,10 +239,12 @@ export function FileBrowser({ account }: { account: string | null }) {
           onVersions={(f) => setVersionTarget(f)}
           onDelete={(f) => setPendingDelete({ kind: 'file', file: f, name: fileDisplayName(f) })}
           onEncryptionInfo={(f) => { setInfoFile(null); setEncInfoFile(f) }}
+          onGone={(f) => { setInfoFile(null); setGoneFile(f) }}
         />
       <EncryptionInfoModal file={encInfoFile} onClose={() => setEncInfoFile(null)} />
-      <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
-      <EditorModal file={editorTarget} onClose={() => setEditorTarget(null)} onSaved={() => void loadFiles()} />
+      <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} onGone={(f) => { setPreviewFile(null); setGoneFile(f) }} />
+      <EditorModal file={editorTarget} onClose={() => setEditorTarget(null)} onSaved={() => void loadFiles()} onGone={(f) => { setEditorTarget(null); setGoneFile(f) }} />
+      <ContentsGoneDialog />
       <ShareModal file={shareTarget} onClose={() => setShareTarget(null)} />
       <ManageSharesModal
         file={manageSharesTarget}
@@ -377,6 +382,7 @@ export function FileBrowser({ account }: { account: string | null }) {
         onClick: () => {
           downloadFile(file).catch((err) => {
             console.error('Download failed', err)
+            if (err instanceof ContentsGoneError) return setGoneFile(file)
             toast.error(`Could not download ${file.name ?? 'the file'}: ${(err as Error).message}`)
           })
         },

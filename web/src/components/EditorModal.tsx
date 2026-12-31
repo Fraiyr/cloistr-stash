@@ -24,6 +24,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
+import { ContentsGoneError } from '@cloistr/stash-core/fileKey'
 import { UnsafeEncodingError } from '@cloistr/stash-core/textFormat'
 import { Keys, type AccountFence } from '@cloistr/stash-core/keys'
 import { clearDraft, holdEditor, listDrafts, notOpenElsewhere, openDraftSlot, type Draft, type DraftSlot } from '@cloistr/stash-core/drafts'
@@ -58,14 +59,17 @@ interface EditorModalProps {
   onClose: () => void
   /** After each successful save: the file now points at a new blob. */
   onSaved?: () => void
+  /** The contents are no longer stored: offer to remove the file. */
+  onGone?: (file: StashFile) => void
 }
 
-export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
+export function EditorModal({ file, onClose, onSaved, onGone }: EditorModalProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [session, setSession] = useState<CollabSession | null>(null)
   const [status, setStatus] = useState<EditorStatus>('Ready')
   // The file's encoding cannot be saved back safely: offer Download instead.
   const [unsafe, setUnsafe] = useState(false)
+  const [gone, setGone] = useState(false)
   // Text from an earlier session that was never stored, offered on opening.
   const [kept, setKept] = useState<Draft | null>(null)
   const toast = useToast()
@@ -133,6 +137,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
     let cancelled = false
     setStatus('Loading...')
     setUnsafe(false)
+    setGone(false)
     setKept(null)
     setKeepFailed(false)
     setSession(null)
@@ -184,6 +189,9 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
         if (cancelled) return
         if (err instanceof UnsafeEncodingError) {
           setUnsafe(true)
+          setStatus(err.message)
+        } else if (err instanceof ContentsGoneError) {
+          setGone(true)
           setStatus(err.message)
         } else setStatus('Could not open this file. Nothing was changed; close it and try again.')
       })
@@ -462,6 +470,11 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
           <span id="editor-status" className="editor-status">
             {isOpen ? (keepFailed && !status.includes(NOT_KEPT) ? `${status}. Your text is ${NOT_KEPT}` : status) : ''}
           </span>
+          {gone && file && onGone && (
+            <button type="button" className="selection-btn danger" onClick={() => onGone(file)}>
+              Remove from list…
+            </button>
+          )}
           {unsafe && file && (
             <button
               type="button"
