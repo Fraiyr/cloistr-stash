@@ -4,6 +4,7 @@
 // Unpublish ask here before they delete stored bytes (cloistr-audit,
 // 2026-12-29: unpublishing such a copy deleted the original's bytes).
 
+import { API } from './api'
 import { authPort, getSigner } from './authBridge'
 import { loadOwnDrive, type DriveSnapshot } from './drive'
 import { Keys, type AccountFence } from './keys'
@@ -132,6 +133,34 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
   }
   const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
   return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread, unreadIds }
+}
+
+/**
+ * Delete bytes that `used` says no record names. When the server cannot tell,
+ * because it cannot read sealed records, everything is read again here first:
+ * a record may have come since. False when one now names the bytes.
+ */
+export async function deleteUnused(
+  sha256: string,
+  used: BlobUse,
+  opts: Agreed & { fence?: AccountFence; unencrypted: boolean },
+): Promise<boolean> {
+  Keys.assertAccount(opts.fence)
+  const authHeader = await authPort.createDeleteAuth(sha256)
+  Keys.assertAccount(opts.fence)
+  try {
+    // In a drive with sealed files the server would always refuse, so there it
+    // is told that the records were read; elsewhere it checks as well.
+    await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  } catch (err) {
+    if (used.sealed || (err as { code?: unknown } | null)?.code !== 'cannot_tell') throw err
+    const now = await hashesInUse(opts.fence)
+    if (now.hashes.has(sha256)) return false
+    if (opts.unencrypted && notAgreed(now.unreadIds, opts.agreed).length > 0) throw new MayBeUsedError(now.unreadIds)
+    Keys.assertAccount(opts.fence)
+    await API.deleteFile(sha256, authHeader, { recordHandled: true })
+  }
+  return true
 }
 
 /** Whether the file's bytes are encrypted, as its record says. */

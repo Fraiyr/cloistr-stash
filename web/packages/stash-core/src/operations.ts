@@ -2,7 +2,6 @@
 // folder branch). Deletes are soft for files (re-publish encrypted metadata
 // with deletedAt) and a batched kind:5 (NIP-09) event for folders.
 
-import { API } from './api'
 import { Events } from './events'
 import { Versioning } from './versioning'
 import { authPort, getSigner } from './authBridge'
@@ -11,7 +10,7 @@ import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
 import { inPortions, NAMES_PER_DELETION, repeatOnTimeout } from './deletions'
-import { hashesInUse, isAlreadyGone, isEncryptedFile, MayBeUsedError, notAgreed, type Agreed, type BlobUse } from './blobUse'
+import { deleteUnused, hashesInUse, isAlreadyGone, isEncryptedFile, MayBeUsedError, notAgreed, type Agreed, type BlobUse } from './blobUse'
 import type { StashFile, StashFolder } from './types'
 import * as Sealed from './driveWrite'
 import type { SealedFileMeta } from './sealed'
@@ -301,11 +300,7 @@ export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence, 
       continue
     }
     try {
-      Keys.assertAccount(fence)
-      const authHeader = await authPort.createDeleteAuth(sha256)
-      Keys.assertAccount(fence)
-      // In an old-shape drive the server checks the records too.
-      await API.deleteFile(sha256, authHeader, { recordHandled: used!.sealed })
+      await deleteUnused(sha256, used!, { fence, agreed, unencrypted: plain.has(sha256) })
     } catch (err) {
       if (isAlreadyGone(err)) continue
       console.warn('deleteFileBlobs: could not delete blob', sha256.slice(0, 12), err)

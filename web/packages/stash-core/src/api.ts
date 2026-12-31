@@ -47,10 +47,23 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's own name for the refusal, e.g. 'cannot_tell'. */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+/** The server's words, which some routes wrap in JSON with a code. */
+function refusal(body: string, status: number, fallback: string): ApiError {
+  try {
+    const { error, message } = JSON.parse(body) as { error?: unknown; message?: unknown }
+    if (typeof message === 'string' && message) return new ApiError(message, status, typeof error === 'string' ? error : undefined)
+  } catch {
+    // plain text
+  }
+  return new ApiError(body || fallback, status)
 }
 
 const UPLOAD_ATTEMPTS = 5
@@ -218,8 +231,7 @@ export const API = {
 
     const response = await fetch(`${this.baseURL}/api/files/${sha256}`, { method: 'DELETE', headers })
     if (!response.ok) {
-      const error = await response.text()
-      throw new ApiError(error || `Failed to delete file: ${response.status}`, response.status)
+      throw refusal(await response.text(), response.status, `Failed to delete file: ${response.status}`)
     }
     return response.json()
   },

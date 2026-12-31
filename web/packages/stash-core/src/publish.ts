@@ -41,7 +41,7 @@ import {
   settlePublicCopy,
   type PublicCopy,
 } from './publicCopies'
-import { BlobUseUnknownError, hashesInUse, MayBeUsedError, notAgreed, type Agreed, type BlobUse } from './blobUse'
+import { BlobUseUnknownError, deleteUnused, hashesInUse, MayBeUsedError, notAgreed, type Agreed, type BlobUse } from './blobUse'
 import { notePublished } from './publicUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -285,13 +285,9 @@ export async function unpublish(sha256: string, { agreed }: Agreed = {}): Promis
   }
   if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
   if (notAgreed(used.unreadIds, agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
-  const authHeader = await authPort.createDeleteAuth(sha256)
-  Keys.assertAccount(fence)
   // Same endpoint any file removal uses; the published copy is an ordinary
   // blob, distinguished only by having been stored unencrypted.
-  // Every record was read above. In a sealed drive the server cannot do that
-  // and would always refuse, so there it is told; elsewhere it checks as well.
-  await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  if (!(await deleteUnused(sha256, used, { fence, agreed, unencrypted: true }))) throw new PublishedFileInUseError()
   notePublished(sha256, false)
 }
 

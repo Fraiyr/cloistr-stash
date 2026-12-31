@@ -309,3 +309,55 @@ describe('unpublish', () => {
     expect([...stored]).toEqual([Y])
   })
 })
+
+// The server refuses with 409 "cannot_tell" when the drive has sealed records,
+// which it cannot read. The app may not know of one yet, sealed on another
+// device a moment ago; then it reads everything itself and asks again.
+describe('the server cannot tell whether the bytes are in use', () => {
+  let asked: number
+  let onRefusal: () => Promise<void> | void
+  beforeEach(() => {
+    asked = 0
+    onRefusal = () => {}
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'DELETE') return new Response('{}')
+      asked++
+      if (!(init.headers as Record<string, string>)['X-Stash-Record-Handled']) {
+        await onRefusal()
+        return new Response(JSON.stringify({ error: 'cannot_tell', message: 'Your Stash hides which files it holds.' }), { status: 409 })
+      }
+      stored.delete(String(url).split('/').pop()!)
+      return new Response('{}')
+    })
+  })
+
+  it.each([
+    ['a permanent delete', () => permanentDeleteFile(record('one', X))],
+    ['Unpublish', () => unpublish(X)],
+  ])('%s: reads every record again, then says that it has', async (_n, go) => {
+    onRefusal = () => sealedRecord('5ea1ed', Y)
+    await go()
+    expect([stored.has(X), asked]).toEqual([false, 2])
+  })
+  it('a record found on the second look keeps the bytes', async () => {
+    onRefusal = () => sealedRecord('5ea1ed', X)
+    await permanentDeleteFile(record('one', X))
+    expect([stored.has(X), asked]).toEqual([true, 1])
+    stored.add(X)
+    await expect(unpublish(X)).rejects.toThrow(/Not unpublished/)
+    expect(stored.has(X)).toBe(true)
+  })
+  it('so does one that cannot be opened', async () => {
+    onRefusal = () => sealedRecord('5ea1ed', Y, false)
+    await expect(unpublish(X)).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 1 })
+    expect([stored.has(X), asked]).toEqual([true, 1])
+  })
+  it('any other refusal is not asked again, and is said in words', async () => {
+    vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') asked++
+      return new Response(JSON.stringify({ error: 'listed_in_stash', message: 'Stash still lists this file.' }), { status: 409 })
+    })
+    const err = (await unpublish(X).catch((e: unknown) => e)) as Error & { code?: string }
+    expect([err.message, err.code, asked]).toEqual(['Stash still lists this file.', 'listed_in_stash', 1])
+  })
+})
