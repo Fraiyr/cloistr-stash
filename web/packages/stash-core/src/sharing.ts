@@ -826,8 +826,7 @@ export const Sharing = {
    * computed here, and opened with the key its record will hold. Before its
    * record exists: the only readable original is deleted afterwards.
    */
-  async assertOpens(hash: string, stored: string, plain: Uint8Array, key: () => Promise<Uint8Array>): Promise<void> {
-    if (stored !== hash) throw new Error('The file server stored something else than what was sent')
+  async assertOpens(hash: string, plain: Uint8Array, key: () => Promise<Uint8Array>): Promise<void> {
     const res = await fetch(API.getDownloadURL(hash), { cache: 'no-store' })
     if (!res.ok) throw new Error(`The new copy could not be read back (${res.status})`)
     const back = new Uint8Array(await res.arrayBuffer())
@@ -838,6 +837,21 @@ export const Sharing = {
       if (!opened || (await Crypto.hash(opened)) !== (await Crypto.hash(plain))) throw new Error('The new copy does not open')
     } finally {
       Crypto.wipeKey(fileKey)
+    }
+  },
+
+  /**
+   * Remove a new copy that no record names: each try would leave one more in
+   * the person's space. Best effort: why it stopped matters more.
+   */
+  async dropUnusedCopy(sha256: string, fence?: AccountFence): Promise<void> {
+    try {
+      Keys.assertAccount(fence)
+      const deleteAuth = await createDeleteAuth(sha256)
+      Keys.assertAccount(fence)
+      await API.deleteFile(sha256, deleteAuth, { recordHandled: true })
+    } catch (err) {
+      console.warn('Sharing: an unused copy was left in storage -', (err as Error).message)
     }
   },
 
@@ -926,10 +940,14 @@ export const Sharing = {
         type: 'application/octet-stream',
       })
       const uploadResult = (await API.uploadFile(encryptedBlob, authHeader, 'e2e', { renewAuth: sign })) as { sha256: string }
-      if (encryptOnly) await this.assertOpens(newHash, uploadResult.sha256, decryptedData, async () =>
-        ownerEnvelope ? Keys.unwrapFileKeyFromOwner(ownerEnvelope, newFileId!, getSigner()) : newFileKey.slice(),
-      )
-      uploadedHash = uploadResult.sha256
+      // The old copy is deleted on the strength of this one.
+      if (uploadResult.sha256 !== newHash) throw new Error('The file server stored something else than what was sent')
+      uploadedHash = newHash
+      if (encryptOnly) {
+        await this.assertOpens(newHash, decryptedData, async () =>
+          ownerEnvelope ? Keys.unwrapFileKeyFromOwner(ownerEnvelope, newFileId!, getSigner()) : newFileKey.slice(),
+        )
+      }
 
       // The folder's wrapped copy only once the blob exists, as upload does: a
       // failed re-encrypt or upload must not leave a wk for a file that is not there.
@@ -1010,7 +1028,10 @@ export const Sharing = {
       // Before the publish a failure changed nothing visible, and only an
       // account switch is worth offering a retry for; after it, any failure
       // leaves the old copy readable.
-      if (stage === 'not-started' && !(err instanceof AccountChangedError)) throw err
+      if (stage === 'not-started' && !(err instanceof AccountChangedError)) {
+        if (uploadedHash) await this.dropUnusedCopy(uploadedHash, fence)
+        throw err
+      }
       const pending = pendingNow()
       rememberRevoke(pending)
       throw new RevokeIncompleteError(pending, err)
