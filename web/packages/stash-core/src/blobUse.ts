@@ -156,6 +156,8 @@ export async function deleteUnused(
     if (used.sealed || (err as { code?: unknown } | null)?.code !== 'cannot_tell') throw err
     const now = await hashesInUse(opts.fence)
     if (now.hashes.has(sha256)) return false
+    // The server saw a sealed record. A read that shows none is behind.
+    if (!now.sealed) throw new BlobUseUnknownError('the records read are not up to date. Nothing was removed; try again in a moment.')
     if (opts.unencrypted && notAgreed(now.unreadIds, opts.agreed).length > 0) throw new MayBeUsedError(now.unreadIds)
     Keys.assertAccount(opts.fence)
     await API.deleteFile(sha256, authHeader, { recordHandled: true })
