@@ -122,6 +122,17 @@ describe('permanent delete keeps bytes another record names', () => {
     expect(stored.has(X)).toBe(true)
   })
 
+  it('and the second record of a file that is being sealed, though the list shows only one', async () => {
+    const id = '5ea1ed'.padEnd(32, '0')
+    record(id, X)
+    await sealedRecord('5ea1ed', Y)
+    const used = await hashesInUse()
+    expect(used.hashes).toEqual(new Set([X, Y]))
+    // Also when that file itself is left out of the check (a revoke).
+    expect((await hashesInUse(undefined, id)).hashes.has(X)).toBe(true)
+    expect(used.plainIds.has(id)).toBe(true)
+  })
+
   it('Empty Trash: both of a pair go, a hash a live file names stays', async () => {
     const a = record('a', X)
     const b = record('b', X)

@@ -48,6 +48,12 @@ export interface DriveSnapshot {
   /** Sealed events that could not be read; never silently dropped. */
   unreadable: UnreadableItem[]
   /**
+   * The other record of a file listed above: while a drive is being sealed, a
+   * file has an old and a sealed one. Never shown, but it still names its
+   * stored data, so whoever deletes data must count it.
+   */
+  shadowed: StashFile[]
+  /**
    * How this drive is written: 'sealed' once its root key ring exists,
    * 'legacy' before that, 'unknown' without the root key (no write may then
    * pick a shape: an old-shape write into a sealed drive would put names in
@@ -90,6 +96,13 @@ function deletedAddresses(events: SignedEvent[], pubkey: string): Set<string> {
     }
   }
   return out
+}
+
+/** Ids of the exact events the author's own kind-5 deletions name. */
+function deletedIds(events: SignedEvent[], pubkey: string): Set<string> {
+  return new Set(
+    events.filter((ev) => ev.kind === DELETE_KIND && ev.pubkey === pubkey).flatMap((ev) => ev.tags.filter((t) => t[0] === 'e' && t[1]).map((t) => t[1])),
+  )
 }
 
 function parseJSON(content: string): Record<string, unknown> {
@@ -285,7 +298,7 @@ function pushSealedFile(snap: DriveSnapshot, ev: SignedEvent, d: string, key: Ui
 }
 
 function emptySnapshot(): DriveSnapshot {
-  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shape: 'unknown' }
+  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shape: 'unknown' }
 }
 
 export interface OwnDriveOptions {
@@ -310,7 +323,8 @@ export async function buildOwnDrive(
 ): Promise<DriveSnapshot> {
   const snap = emptySnapshot()
   const own = events.filter((e) => e.pubkey === pubkey)
-  const latest = latestByAddress(own)
+  const gone = deletedIds(own, pubkey)
+  const latest = latestByAddress(own.filter((e) => !gone.has(e.id)))
   const deleted = deletedAddresses(own, pubkey)
 
   const sealed = new Map<string, SignedEvent>()
@@ -369,6 +383,20 @@ export async function buildOwnDrive(
     }
     snap.unreadable.push({ kind: ev.kind, d, reason })
   }
+  return listOnce(snap)
+}
+
+/** One record per file and folder: the sealed one counts from the root ring on, the old one before it. */
+function listOnce(snap: DriveSnapshot): DriveSnapshot {
+  const counts = snap.shape === 'sealed'
+  const winners = <T extends { id?: string; sealed?: unknown }>(items: T[]) => new Set(items.filter((x) => (x.sealed === true) === counts).map((x) => x.id))
+  const files = winners(snap.files)
+  const hidden = (x: { id?: string; sealed?: unknown }, ids: Set<string | undefined>) => (x.sealed === true) !== counts && ids.has(x.id)
+  snap.shadowed = snap.files.filter((f) => hidden(f, files))
+  snap.files = snap.files.filter((f) => !hidden(f, files))
+  const folders = winners(snap.folders)
+  snap.folders = snap.folders.filter((f) => !hidden(f, folders))
+  if (!counts) for (const f of snap.shadowed) snap.fileKeys.delete(f.id!)
   return snap
 }
 
@@ -498,7 +526,8 @@ async function addLegacyLevel(
   ])
   const mine = [...events, ...folderEvents].filter((e) => e.pubkey === owner)
   const deleted = deletedAddresses(mine, owner)
-  const latest = latestByAddress(mine)
+  const gone = deletedIds(mine, owner)
+  const latest = latestByAddress(mine.filter((e) => !gone.has(e.id)))
   const listed = new Set(snap.files.map((f) => f.id))
 
   const shared = latest.get(`${SEALED_FOLDER_KIND}:${folderId}`)

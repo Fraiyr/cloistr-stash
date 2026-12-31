@@ -115,7 +115,9 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
   const unread = unreadIds.length
 
   const used = new Set<string>()
-  const files = drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId)
+  // A file's second record (being sealed) counts even when the file is left
+  // out: its data must outlive it.
+  const files = [...drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId), ...drive.shadowed]
   for (const file of files) {
     used.add(file.sha256)
     for (const v of (file.versions ?? []) as Array<{ sha256?: string }>) if (v.sha256) used.add(v.sha256)
@@ -132,7 +134,7 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
     }
   }
   const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
-  return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread, unreadIds }
+  return { hashes: used, plainIds, sealed: unread > 0 || [...drive.files, ...drive.shadowed].some((f) => f.sealed === true), unread, unreadIds }
 }
 
 /**
