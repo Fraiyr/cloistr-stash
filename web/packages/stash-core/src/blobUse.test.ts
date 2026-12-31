@@ -352,6 +352,15 @@ describe('the server cannot tell whether the bytes are in use', () => {
     await expect(unpublish(X)).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 1 })
     expect([stored.has(X), asked]).toEqual([true, 1])
   })
+  // The server refused because it saw a sealed record; a read without any is behind.
+  it('a second look that finds no sealed record at all is not believed', async () => {
+    const one = record('one', X)
+    await expect(unpublish(Y)).rejects.toThrow(/Could not check whether another file uses this data/)
+    expect([stored.has(Y), asked]).toEqual([true, 1])
+    asked = 0
+    await permanentDeleteFile(one).catch(() => {})
+    expect([stored.has(X), asked]).toEqual([true, 1])
+  })
   it('any other refusal is not asked again, and is said in words', async () => {
     vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) => {
       if (init?.method === 'DELETE') asked++
