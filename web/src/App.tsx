@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
-import { Header, Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
+import { Footer, LoginModal, Spinner, useSharedSession, useToast } from '@cloistr/ui/components'
 import { AppShell, AppShellToggle } from '@cloistr/ui/components'
 import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
@@ -9,6 +9,7 @@ import { signInScreen } from './state/signInScreen'
 import { useStash } from './state/useStash'
 import { FileBrowser } from './components/FileBrowser'
 import { Sidebar } from './components/Sidebar'
+import { StashHeader } from './components/StashHeader'
 import { Breadcrumbs } from './components/Breadcrumbs'
 import { KeyboardShortcuts } from './components/KeyboardShortcuts'
 import { NotificationsModal } from './components/NotificationsModal'
@@ -269,7 +270,7 @@ export default function App() {
 
   return (
     <div className="stash-app">
-      <Header activeServiceId="files" signerUrl={SIGNER_URL} />
+      <StashHeader onOpenNotifications={() => setNotificationsOpen(true)} />
       <main className="stash-main">
         {screen === 'app' ? (
           <AppShell
