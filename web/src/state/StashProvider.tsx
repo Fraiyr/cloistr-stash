@@ -26,6 +26,7 @@ import {
   delay,
   createFolder as opCreateFolder,
   deleteFolders,
+  filesUnder,
   FolderContentsUnknownError,
   FolderNotListedError,
   fileIdOf,
@@ -47,6 +48,8 @@ import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles, strandedFol
 import { pathFor, parsePath } from './sectionUrl'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
+import { BlobUseUnknownError, MayBeUsedError, signerAnswers } from '@cloistr/stash-core/blobUse'
+import type { AnywayOffer } from '../components/RemoveAnywayDialog'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
 import { withAccess, type RecentEntry } from './recent'
@@ -64,7 +67,20 @@ const NOTIFICATION_POLL_MS = 30_000
 /** First check is deferred 5 s after auth, so the initial file load completes first. */
 const NOTIFICATION_INITIAL_DELAY_MS = 5_000
 
+const countFiles = (n: number) => (n === 1 ? '1 file' : `${n} files`)
+const DATA_WARNING = (unread: number) =>
+  `${countFiles(unread)} cannot be read. If ${unread === 1 ? 'it uses' : 'one of them uses'} the same data, it loses its contents.`
+
 export interface StashContextValue {
+  /** Refused because some files cannot be read: what the person may do anyway (spec R48). */
+  anywayOffer: AnywayOffer | null
+  setAnywayOffer: (offer: AnywayOffer | null) => void
+  /**
+   * Offer to remove unencrypted data anyway. False when `err` is another
+   * failure, or the signer does not answer: then a retry may be all it needs.
+   */
+  offerRemoveAnyway: (err: unknown, run: () => Promise<void>) => Promise<boolean>
+
   // Data
   files: StashFile[]
   folders: StashFolder[]
@@ -192,7 +208,7 @@ export const StashContext = createContext<StashContextValue | null>(null)
 
 /** An edit that could not load the current record changed nothing; say so, so the user knows a retry is safe. */
 function editFailure(err: unknown, fallback: string): string {
-  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError]
+  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError, MayBeUsedError, BlobUseUnknownError]
   return plain.some((c) => err instanceof c) ? (err as Error).message : fallback
 }
 
@@ -650,15 +666,42 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [reloadCurrentView],
   )
 
+  const [anywayOffer, setAnywayOffer] = useState<AnywayOffer | null>(null)
+  const offerRemoveAnyway = useCallback(async (err: unknown, run: () => Promise<void>) => {
+    const account = authPort.pubkey
+    if (!(err instanceof MayBeUsedError) || !(await signerAnswers()) || authPort.pubkey !== account) return false
+    setAnywayOffer({ title: 'Not removed', refusal: err.message, action: 'Remove it anyway', warning: DATA_WARNING(err.unread), run })
+    return true
+  }, [])
+
+  /** The same for folders, whose unreadable files would be lost with them. */
+  const offerDeleteAnyway = async (err: unknown, folderIds: string[], run: () => Promise<void>) => {
+    const account = authPort.pubkey
+    if (!(err instanceof FolderContentsUnknownError) || !(await signerAnswers())) return false
+    const under = filesUnder(folderIds, await fetchDrive(account ?? ''))
+    if (authPort.pubkey !== account) return false
+    const one = folderIds.length === 1
+    setAnywayOffer({
+      title: one ? 'Folder not deleted' : 'Folders not deleted',
+      refusal: err.message,
+      action: one ? 'Delete the folder anyway' : 'Delete the folders anyway',
+      toTrash: under.filter((f) => !f.deleted_at).map((f) => f.name),
+      warning: `${countFiles(err.unread)} cannot be read and may be lost with the folder${one ? '' : 's'}.`,
+      run,
+    })
+    return true
+  }
+
   const deleteFolder = useCallback(
-    async (folderId: string) => {
+    async (folderId: string, anyway = false) => {
       setLoading(true)
       setError(null)
       try {
-        await deleteFolders([folderId], await fetchDrive(authPort.pubkey ?? ''))
+        await deleteFolders([folderId], await fetchDrive(authPort.pubkey ?? ''), { anyway: anyway === true })
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('deleteFolder failed', err)
+        if (await offerDeleteAnyway(err, [folderId], () => deleteFolder(folderId, true)).catch(() => false)) return
         failAction(editFailure(err, 'Could not finish deleting the folder. Any of its files already moved are in Trash.'))
         await reloadCurrentView()
       } finally {
@@ -670,7 +713,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   // Port of app.js bulkDelete: soft-delete each selected file (throttled to
   // respect relay rate limits), then one batched kind:5 event for folders.
-  const deleteSelected = useCallback(async () => {
+  const deleteSelected = useCallback(async (anyway = false) => {
     const shas = [...selectedFiles]
     const folderIds = [...selectedFolders]
     if (shas.length === 0 && folderIds.length === 0) return
@@ -679,7 +722,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setError(null)
     try {
       // Folders first: when one is refused, nothing at all has been deleted.
-      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''))
+      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''), { anyway: anyway === true })
       const pool = [...files, ...specialFiles]
       for (const sha of shas) {
         const file = pool.find((f) => f.sha256 === sha)
@@ -692,6 +735,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
+      if (await offerDeleteAnyway(err, folderIds, () => deleteSelected(true)).catch(() => false)) return
       failAction(editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.'))
       await reloadCurrentView()
     } finally {
@@ -750,18 +794,19 @@ export function StashProvider({ children }: { children: ReactNode }) {
   )
 
   const permanentDeleteFile = useCallback(
-    async (file: StashFile) => {
+    async (file: StashFile, anyway = false) => {
       setLoading(true)
       setError(null)
       try {
-        await opPermanentDeleteFile(file)
+        await opPermanentDeleteFile(file, { anyway: anyway === true })
         await reloadCurrentView()
       } catch (err) {
         console.error('permanentDeleteFile failed', err)
+        if (await offerRemoveAnyway(err, () => permanentDeleteFile(file, true))) return
         if (err instanceof BlobDeleteError) {
           failAction(BLOB_LEFT)
           await reloadCurrentView()
-        } else failAction('Failed to permanently delete file')
+        } else failAction(editFailure(err, 'Failed to permanently delete file'))
       } finally {
         setLoading(false)
       }
@@ -771,20 +816,21 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   // Permanently delete every file in the trash with one batch kind:5 event.
   // Mirrors legacy emptyTrash() at app.js:3089.
-  const emptyTrash = useCallback(async () => {
+  const emptyTrash = useCallback(async (anyway = false) => {
     const trashFiles = specialFiles.filter((f) => f.deleted_at || f.deletedAt)
     if (trashFiles.length === 0) return
     setLoading(true)
     setError(null)
     try {
-      await opPermanentDeleteFiles(trashFiles)
+      await opPermanentDeleteFiles(trashFiles, { anyway: anyway === true })
       await reloadCurrentView()
     } catch (err) {
       console.error('emptyTrash failed', err)
+      if (await offerRemoveAnyway(err, () => emptyTrash(true))) return
       if (err instanceof BlobDeleteError) {
         failAction(BLOB_LEFT)
         await reloadCurrentView()
-      } else failAction('Failed to empty trash')
+      } else failAction(editFailure(err, 'Failed to empty trash'))
     } finally {
       setLoading(false)
     }
@@ -1180,6 +1226,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setUploadItems([])
     setStrandedCount({ files: 0, folders: 0 })
     setStrandedFolderIds(new Set())
+    setAnywayOffer(null)
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1354,6 +1401,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
+      anywayOffer,
+      setAnywayOffer,
+      offerRemoveAnyway,
       emptyTrash: busyWhileRunning(emptyTrash),
       renameFile,
       renameFolder,
@@ -1425,6 +1475,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
+      anywayOffer,
+      setAnywayOffer,
+      offerRemoveAnyway,
       emptyTrash,
       renameFile,
       renameFolder,

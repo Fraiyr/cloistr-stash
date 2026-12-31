@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   shares: new Map<string, number>(),
   unread: 0,
   used: [] as string[],
+  offered: null as null | { err: Error; run: () => Promise<void> },
   postsRead: true,
   pending: new Set<string>(),
   calls: [] as string[],
@@ -24,11 +25,12 @@ vi.mock('@cloistr/ui/components', async () => {
   return { Modal: (p: { isOpen: boolean; children: unknown; footer: unknown }) => (p.isOpen ? el('div', null, p.children as never, p.footer as never) : null) }
 })
 vi.mock('@cloistr/stash-core/publicUse', () => ({ publicUse: async () => ({ used: new Set(h.used), complete: h.postsRead }) }))
+vi.mock('../state/useStash', () => ({ useStash: () => ({ offerRemoveAnyway: async (err: Error, run: () => Promise<void>) => { h.offered = { err, run }; return true } }) }))
 vi.mock('../state/driveSource', () => ({ fetchDrive: async () => ({ files: h.files }) }))
 vi.mock('@cloistr/stash-core/sharing', () => {
   class RevokeIncompleteError extends Error {}
-  const go = (how: string) => async (f: { id: string }) => {
-    h.calls.push(`${how}:${f.id}`)
+  const go = (how: string) => async (f: { id: string }, o?: { anyway?: boolean }) => {
+    h.calls.push(`${how}:${f.id}${o?.anyway ? ':anyway' : ''}`)
     if (h.fail) throw h.fail
     return { originalKept: h.kept }
   }
@@ -128,6 +130,16 @@ describe('EncryptOldFilesModal', () => {
     h.fail = null
     await click(/Try again/)
     expect(h.calls.at(-1)).toBe('retry:a')
+  })
+  it('refused because files cannot be read: offers the way out, which goes on for that file only', async () => {
+    h.files = [old('a')]
+    h.fail = new Error('may use the same stored data')
+    await open()
+    await click(/^Encrypt 1/)
+    expect(h.offered!.err).toBe(h.fail)
+    h.fail = null
+    await act(async () => h.offered!.run())
+    expect(h.calls).toEqual(['encrypt:a', 'encrypt:a:anyway'])
   })
   it('says when the unencrypted data stays for another file', async () => {
     h.kept = true

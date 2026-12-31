@@ -11,7 +11,7 @@ import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { fileKeyFor } from './fileKey'
 import { Crypto } from './crypto'
 import { inPortions, NAMES_PER_DELETION, repeatOnTimeout } from './deletions'
-import { hashesInUse, isAlreadyGone, isEncryptedFile, type BlobUse } from './blobUse'
+import { hashesInUse, isAlreadyGone, isEncryptedFile, MayBeUsedError, type BlobUse } from './blobUse'
 import type { StashFile, StashFolder } from './types'
 import * as Sealed from './driveWrite'
 import type { SealedFileMeta } from './sealed'
@@ -91,6 +91,7 @@ export async function softDeleteFile(file: StashFile): Promise<void> {
 
 /** Part of the drive could not be read, so a folder's full contents are not known. */
 export class FolderContentsUnknownError extends Error {
+  readonly unread: number
   constructor(items: ReadonlyArray<{ d: string }>) {
     // The name of a sealed file is sealed with it, so its record id stands in.
     const ids = items.slice(0, 3).map((u) => u.d.slice(0, 8)).join(', ') + (items.length > 3 ? ', …' : '')
@@ -101,6 +102,7 @@ export class FolderContentsUnknownError extends Error {
         'If this keeps happening, delete the files in the folder one by one; the empty folder has to stay for now.',
     )
     this.name = 'FolderContentsUnknownError'
+    this.unread = items.length
   }
 }
 
@@ -122,6 +124,17 @@ function withSubfolders(roots: string[], folders: StashFolder[]): Set<string> {
   return ids
 }
 
+/** The person was told what may be lost and said to go on (spec R48). */
+export interface Anyway {
+  anyway?: boolean
+}
+
+/** The files under these folders, at any depth. */
+export function filesUnder(folderIds: string[], drive: { folders: StashFolder[]; files: StashFile[] }): StashFile[] {
+  const doomed = withSubfolders(folderIds, drive.folders)
+  return drive.files.filter((f) => doomed.has((f.folder_id as string) || ''))
+}
+
 /**
  * Delete folders. Every file under them, at any depth, first goes to Trash at
  * the root, so it can be restored and never points at a folder that is gone
@@ -131,6 +144,7 @@ function withSubfolders(roots: string[], folders: StashFolder[]): Set<string> {
 export async function deleteFolders(
   folderIds: string[],
   drive: { folders: StashFolder[]; files: StashFile[]; unreadable: ReadonlyArray<{ d: string }> },
+  { anyway = false }: Anyway = {},
 ): Promise<void> {
   if (folderIds.length === 0) return
   const fence = Keys.accountFence() ?? undefined
@@ -138,9 +152,9 @@ export async function deleteFolders(
   if (folderIds.some((id) => !listed.has(id))) throw new FolderNotListedError()
   const doomed = withSubfolders(folderIds, drive.folders)
   // An unreadable sealed item names no folder, so it may be in one of these.
-  if (drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError(drive.unreadable)
+  if (!anyway && drive.unreadable.length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError(drive.unreadable)
   const at = Math.floor(Date.now() / 1000)
-  for (const file of drive.files.filter((f) => doomed.has((f.folder_id as string) || ''))) {
+  for (const file of filesUnder(folderIds, drive)) {
     Keys.assertAccount(fence)
     // In Trash already: it only leaves the folder and keeps its own date.
     await relocateFile(file, '', file.deleted_at || file.deletedAt ? undefined : at)
@@ -265,7 +279,7 @@ export async function allBlobsOf(file: StashFile): Promise<string[]> {
  * BlobDeleteError naming the ones left behind (not the ones still in use).
  * Call it only after the records are gone, or they count as users themselves.
  */
-export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence): Promise<void> {
+export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence, { anyway = false }: Anyway = {}): Promise<void> {
   const failed: string[] = []
   const each = await Promise.all(files.map(allBlobsOf))
   const plain = new Set(each.filter((_, i) => !isEncryptedFile(files[i])).flat())
@@ -285,7 +299,7 @@ export async function deleteFileBlobs(files: StashFile[], fence?: AccountFence):
       }
     }
     if (used!.hashes.has(sha256)) continue
-    if (used!.unread > 0 && plain.has(sha256)) {
+    if (used!.unread > 0 && plain.has(sha256) && !anyway) {
       console.warn('deleteFileBlobs: keeping an unencrypted blob:', used!.unread, 'file record(s) could not be read')
       failed.push(sha256)
       continue
@@ -340,13 +354,21 @@ async function deletePlainRecords(files: StashFile[], fence?: AccountFence): Pro
   return { gone: files }
 }
 
+/** Refuses, with every record still there, when data stored unencrypted may be a file's that cannot be read. */
+async function assertMayGo(files: StashFile[], fence: AccountFence | undefined, { anyway }: Anyway): Promise<void> {
+  if (anyway || files.every(isEncryptedFile)) return
+  const { unread } = await hashesInUse(fence)
+  if (unread > 0) throw new MayBeUsedError(unread)
+}
+
 /**
  * Permanently delete a file: delete its record (a kind:5 NIP-09 deletion, or
  * the sealed delete), then its blobs. Record first: a blob deleted before its
  * record leaves a listed file that can never open.
  */
-export async function permanentDeleteFile(file: StashFile): Promise<void> {
+export async function permanentDeleteFile(file: StashFile, opts: Anyway = {}): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
+  await assertMayGo([file], fence, opts)
   if (file.sealed === true) {
     await Sealed.deleteFile(await writeContext(), fileRef(file), (file.folder_id as string) || null)
   } else {
@@ -355,7 +377,7 @@ export async function permanentDeleteFile(file: StashFile): Promise<void> {
     const { error } = await deletePlainRecords([file], fence)
     if (error !== undefined) throw error
   }
-  await deleteFileBlobs([file], fence)
+  await deleteFileBlobs([file], fence, opts)
 }
 
 /**
@@ -364,8 +386,9 @@ export async function permanentDeleteFile(file: StashFile): Promise<void> {
  * never reaches a sealed record), then the blobs of the files whose record
  * went. A record that will not delete keeps its blob, and its error wins.
  */
-export async function permanentDeleteFiles(files: StashFile[]): Promise<void> {
+export async function permanentDeleteFiles(files: StashFile[], opts: Anyway = {}): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
+  await assertMayGo(files, fence, opts)
   const plain = files.filter((f) => f.sealed !== true && fileIdOf(f))
   const gone: StashFile[] = []
   let recordErr: unknown
@@ -383,7 +406,7 @@ export async function permanentDeleteFiles(files: StashFile[]): Promise<void> {
     recordErr = err
   }
   try {
-    await deleteFileBlobs(gone, fence)
+    await deleteFileBlobs(gone, fence, opts)
   } catch (err) {
     if (recordErr === undefined) throw err
   }

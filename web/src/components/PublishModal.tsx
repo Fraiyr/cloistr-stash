@@ -20,6 +20,7 @@ import {
   type PublishResult,
 } from '@cloistr/stash-core/publish'
 import type { StashFile } from '../state/types'
+import { useStash } from '../state/useStash'
 
 interface PublishModalProps {
   file: StashFile | null
@@ -27,6 +28,7 @@ interface PublishModalProps {
 }
 
 export function PublishModal({ file, onClose }: PublishModalProps) {
+  const { offerRemoveAnyway } = useStash()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<PublishResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,10 +62,15 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
       setResult(await publishPublicly(file, getPlaintextBytes))
     })
 
-  const doUnpublish = () =>
+  const doUnpublish = (anyway = false): Promise<void> =>
     run(async () => {
       if (!result) return
-      await unpublish(result.sha256)
+      try {
+        await unpublish(result.sha256, { anyway })
+      } catch (err) {
+        if (await offerRemoveAnyway(err, () => doUnpublish(true))) return
+        throw err
+      }
       setResult(null)
       // Deliberately NOT "removed everywhere". We stopped serving it; copies
       // already fetched by other clients are beyond our reach, and saying
@@ -153,7 +160,7 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
             <button type="button" onClick={doSetPfp} disabled={busy}>
               Use as Nostr profile picture
             </button>
-            <button type="button" onClick={doUnpublish} disabled={busy}>
+            <button type="button" onClick={() => void doUnpublish()} disabled={busy}>
               Unpublish
             </button>
           </div>

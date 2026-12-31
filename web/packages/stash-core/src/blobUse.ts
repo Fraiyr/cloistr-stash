@@ -20,6 +20,43 @@ export class BlobUseUnknownError extends Error {
   }
 }
 
+/**
+ * Data stored unencrypted was kept: a file that cannot be opened may use it
+ * too. The person may say to remove it all the same (`anyway`, spec R48).
+ */
+export class MayBeUsedError extends Error {
+  constructor(readonly unread: number) {
+    super(
+      `Nothing was removed. ${unread === 1 ? '1 of your files cannot be opened, and it' : `${unread} of your files cannot be opened, and one of them`} may use the same stored data. Check that your signer is connected, reload and try again.`,
+    )
+    this.name = 'MayBeUsedError'
+  }
+}
+
+const SIGNER_WAIT_MS = 15_000
+
+/**
+ * Whether the signer works now: the root key is there and it encrypts and
+ * decrypts. If not, files may be unreadable only for the moment, and nothing
+ * is offered that would lose them for good.
+ */
+export async function signerAnswers(): Promise<boolean> {
+  const me = authPort.pubkey
+  if (!me) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const works = async () => {
+    await Keys.getRootKey()
+    return (await Keys.selfDecrypt(me, await Keys.selfEncrypt(me, 'stash'))) === 'stash'
+  }
+  try {
+    return await Promise.race([works(), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), SIGNER_WAIT_MS)))])
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export interface BlobUse {
   hashes: Set<string>
   /** Ids of the old-shape files whose record is still there. */

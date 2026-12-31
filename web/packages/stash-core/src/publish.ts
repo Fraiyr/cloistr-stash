@@ -41,7 +41,7 @@ import {
   settlePublicCopy,
   type PublicCopy,
 } from './publicCopies'
-import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
+import { BlobUseUnknownError, hashesInUse, MayBeUsedError, type BlobUse } from './blobUse'
 import { notePublished } from './publicUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -271,7 +271,7 @@ export class PublishedFileInUseError extends Error {
  * Returns normally on success. The caller is responsible for telling the user
  * the honest thing: our copy is gone, already-cached copies elsewhere are not.
  */
-export async function unpublish(sha256: string): Promise<void> {
+export async function unpublish(sha256: string, { anyway = false }: { anyway?: boolean } = {}): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
   let used: BlobUse
   try {
@@ -284,11 +284,7 @@ export async function unpublish(sha256: string): Promise<void> {
     )
   }
   if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
-  if (used.unread > 0) {
-    throw new Error(
-      `Not unpublished: Stash could not open ${used.unread} of your files, and one of them may use this data. Nothing was removed; check that your signer is connected and try again.`,
-    )
-  }
+  if (used.unread > 0 && !anyway) throw new MayBeUsedError(used.unread)
   const authHeader = await authPort.createDeleteAuth(sha256)
   Keys.assertAccount(fence)
   // Same endpoint any file removal uses; the published copy is an ordinary

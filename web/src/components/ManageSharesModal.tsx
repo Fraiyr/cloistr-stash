@@ -3,6 +3,7 @@ import { Modal } from '@cloistr/ui/components'
 import { Sharing, RevokeIncompleteError, type PendingRevoke } from '@cloistr/stash-core/sharing'
 import { authPort } from '@cloistr/stash-core/authBridge'
 import type { StashFile } from '../state/types'
+import { useStash } from '../state/useStash'
 import { revokeStatus } from './revokeStatus'
 
 interface OutgoingShareInfo {
@@ -34,6 +35,7 @@ export function ManageSharesModal({
   onClose: () => void
   onRekeyed?: () => void
 }) {
+  const { offerRemoveAnyway } = useStash()
   const [shares, setShares] = useState<OutgoingShareInfo[]>([])
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState<{ text: string; kind: 'info' | 'success' | 'error' } | null>(null)
@@ -123,11 +125,11 @@ export function ManageSharesModal({
     }
   }
 
-  const retryRevoke = async () => {
+  const retryRevoke = async (anyway = false): Promise<void> => {
     setRekeying(true)
     setStatus({ text: 'Finishing re-encryption…', kind: 'info' })
     try {
-      await Sharing.retryRevoke(file)
+      await Sharing.retryRevoke(file, { anyway })
       setPending(null)
       setStatus({ text: 'File re-encrypted with new key. All prior shares are invalid.', kind: 'success' })
       setShares([])
@@ -137,6 +139,7 @@ export function ManageSharesModal({
       if (err instanceof RevokeIncompleteError) {
         setStatus(null)
         setPending(err.pending)
+        await offerRemoveAnyway(err.reason, () => retryRevoke(true))
         return
       }
       const msg = err instanceof Error ? err.message : String(err)

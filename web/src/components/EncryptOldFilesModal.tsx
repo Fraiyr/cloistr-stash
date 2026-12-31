@@ -9,6 +9,7 @@ import { publicUse } from '@cloistr/stash-core/publicUse'
 import { RevokeIncompleteError, Sharing } from '@cloistr/stash-core/sharing'
 import type { StashFile } from '../state/types'
 import { fetchDrive } from '../state/driveSource'
+import { useStash } from '../state/useStash'
 
 interface OldFile {
   file: StashFile
@@ -20,6 +21,8 @@ interface OldFile {
 }
 
 type Outcome = { text: string; ok: boolean; retry?: boolean }
+
+const refusedFor = (err: unknown) => (err instanceof RevokeIncompleteError ? err.reason : err)
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -49,6 +52,7 @@ export function EncryptOldFilesModal({
   /** Files were replaced: the listing is out of date. */
   onChanged: () => void
 }) {
+  const { offerRemoveAnyway } = useStash()
   const [found, setFound] = useState<{ files: OldFile[]; unreadShares: number; postsRead: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
@@ -96,9 +100,9 @@ export function EncryptOldFilesModal({
     }
   }, [isOpen, account])
 
-  const encrypt = async (file: StashFile): Promise<Outcome> => {
+  const encrypt = async (file: StashFile, anyway: boolean): Promise<Outcome> => {
     try {
-      const { originalKept } = Sharing.pendingRevoke(file.id!) ? await Sharing.retryRevoke(file) : await Sharing.encryptOldFile(file)
+      const { originalKept } = Sharing.pendingRevoke(file.id!) ? await Sharing.retryRevoke(file, { anyway }) : await Sharing.encryptOldFile(file, { anyway })
       return {
         ok: true,
         text: originalKept
@@ -107,15 +111,16 @@ export function EncryptOldFilesModal({
       }
     } catch (err) {
       const why = (err as Error).message
+      await offerRemoveAnyway(refusedFor(err), () => run([file], true))
       if (err instanceof RevokeIncompleteError) return { ok: false, retry: true, text: `${why} Nothing is lost; try again to finish it.` }
       return { ok: false, retry: true, text: `Not encrypted, nothing was changed: ${why}` }
     }
   }
 
-  const run = async (files: StashFile[]) => {
+  const run = async (files: StashFile[], anyway = false): Promise<void> => {
     for (const file of files) {
       setRunning(file.id!)
-      const outcome = await encrypt(file)
+      const outcome = await encrypt(file, anyway)
       setOutcomes((all) => new Map(all).set(file.id!, outcome))
     }
     setRunning(null)

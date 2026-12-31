@@ -34,7 +34,7 @@ vi.mock('./authBridge', () => ({
 
 import { Keys } from './keys'
 import { Relay, type SignedEvent } from './relay'
-import { hashesInUse } from './blobUse'
+import { BlobUseUnknownError, MayBeUsedError, hashesInUse, signerAnswers } from './blobUse'
 import { BlobDeleteError, permanentDeleteFile, permanentDeleteFiles } from './operations'
 import { unpublish } from './publish'
 import { folderQ, randomD, rootContainerKey, sealFileEvent, sealRing } from './sealed'
@@ -172,27 +172,57 @@ describe('the file being revoked is left out of the check', () => {
   })
 })
 
-describe('records that cannot all be read keep the bytes, and it is said', () => {
+// The record stays as well (spec R48): it used to go first, and the bytes were
+// then left in storage with nothing naming them.
+describe('records that cannot all be read stop a permanent delete of unencrypted data', () => {
+  const listed = (id: string) => !relay.events.some((e) => e.kind === 5 && JSON.stringify(e.tags).includes(`:${id}"`))
   it('the relay read fails', async () => {
     const one = record('one', X)
     relay.fail = new Error('Subscription timeout')
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
-    expect(stored.has(X)).toBe(true)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobUseUnknownError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
   })
 
   it('a sealed file cannot be opened, for a file stored unencrypted', async () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', X, false)
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
-    expect(stored.has(X)).toBe(true)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(MayBeUsedError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
   })
 
   it('the root key is unavailable and there are sealed files', async () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', X)
     vi.mocked(Keys.getRootKey).mockRejectedValue(new Error('signer down'))
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
-    expect(stored.has(X)).toBe(true)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(MayBeUsedError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
+  })
+
+  it('goes when the person says so, in Empty Trash and Unpublish too', async () => {
+    await sealedRecord('5ea1ed', Y, false)
+    await permanentDeleteFile(record('one', X), { anyway: true })
+    expect([stored.has(X), listed('one')]).toEqual([false, false])
+    stored.add(X)
+    const two = record('two', X)
+    await expect(permanentDeleteFiles([two])).rejects.toBeInstanceOf(MayBeUsedError)
+    expect(listed('two')).toBe(true)
+    await permanentDeleteFiles([two], { anyway: true })
+    expect(stored.has(X)).toBe(false)
+    stored.add(X)
+    await unpublish(X, { anyway: true })
+    expect(stored.has(X)).toBe(false)
+  })
+})
+
+describe('signerAnswers', () => {
+  it('only when the root key is there and what it encrypts comes back', async () => {
+    const enc = vi.spyOn(Keys, 'selfEncrypt').mockImplementation(async (_p, t) => `e:${t}`)
+    vi.spyOn(Keys, 'selfDecrypt').mockImplementation(async (_p, c) => c.slice(2))
+    expect(await signerAnswers()).toBe(true)
+    enc.mockRejectedValueOnce(new Error('refused'))
+    expect(await signerAnswers()).toBe(false)
+    vi.mocked(Keys.getRootKey).mockRejectedValueOnce(new Error('down'))
+    expect(await signerAnswers()).toBe(false)
   })
 })
 
@@ -261,7 +291,7 @@ describe('unpublish', () => {
 
   it('removes nothing when one of the files cannot be opened, and says so', async () => {
     await sealedRecord('5ea1ed', Y, false)
-    await expect(unpublish(X)).rejects.toThrow(/could not open 1 of your files.*Nothing was removed/)
+    await expect(unpublish(X)).rejects.toThrow(/Nothing was removed.*1 of your files cannot be opened/)
     expect(stored.has(X)).toBe(true)
   })
 

@@ -710,7 +710,7 @@ describe('encrypting a file stored unencrypted', () => {
     ['an empty answer', () => { served = new Uint8Array() }, /not the ones/],
     ['other bytes', () => { served = new Uint8Array([1]) }, /not the ones/],
     ['an error page', () => vi.stubGlobal('fetch', async () => new Response(PLAIN, { status: 502 })), /502/],
-    ['files that cannot be read', () => { others.unread = 2 }, /2 of your files could not be opened/],
+    ['files that cannot be read', () => { others.unread = 2 }, /2 of your files cannot be opened/],
     ['records that cannot be read', () => { others.unreadable = true }, /could not check/],
   ])('%s: stops and changes nothing', async (_n, arrange, why) => {
     arrange()
@@ -738,6 +738,13 @@ describe('encrypting a file stored unencrypted', () => {
     answer.back = (b) => b.slice(0, -1)
     gone.on = true
     expect((await run()).message).toMatch(/came back different/)
+  })
+
+  it('files that cannot be read stop it, unless the person says to go on', async () => {
+    others.unread = 2
+    expect(await run()).toMatchObject({ name: 'MayBeUsedError', unread: 2 })
+    await Sharing.encryptOldFile(old, { anyway: true })
+    expect(calls.deleted).toEqual([(old as { sha256: string }).sha256])
   })
 
   it('a file that is encrypted after all, without saying so, is left alone', async () => {

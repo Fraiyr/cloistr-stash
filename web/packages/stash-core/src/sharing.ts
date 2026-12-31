@@ -13,7 +13,7 @@
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
 //   - UI.toast()                      → dropped (pure UI; callers handle feedback)
 
-import { hashesInUse, isAlreadyGone, isEncryptedFile } from './blobUse'
+import { hashesInUse, MayBeUsedError, isAlreadyGone, isEncryptedFile } from './blobUse'
 import { allBlobsOf } from './operations'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence } from './keys'
@@ -115,6 +115,8 @@ export interface PendingRevoke {
   oldVersions?: string[]
   /** The old copy was stored encrypted, so no other file can have its bytes. */
   oldEncrypted?: boolean
+  /** The person said to remove the old data although an unreadable file may use it. */
+  anyway?: boolean
   /** Started by encryptOldFile: the original is stored unencrypted. */
   encryptOnly?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
@@ -811,14 +813,12 @@ export const Sharing = {
    * back from the relay, and one that stopped is finished by retryRevoke.
    * Changes nothing unless the stored bytes are the ones the record names.
    */
-  async encryptOldFile(file: StashFile): Promise<ReencryptResult> {
+  async encryptOldFile(file: StashFile, { anyway = false }: { anyway?: boolean } = {}): Promise<ReencryptResult> {
     if (isEncryptedFile(file)) throw new Error('This file is already encrypted')
     // Known before anything changes, not after the new copy is there.
     const used = await hashesInUse(Keys.accountFence() ?? undefined, file.id)
-    if (used.unread > 0) {
-      throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
-    }
-    return this.replaceWithNewCopy(file, true)
+    if (used.unread > 0 && !anyway) throw new MayBeUsedError(used.unread)
+    return this.replaceWithNewCopy(file, true, anyway)
   },
 
   /**
@@ -855,7 +855,7 @@ export const Sharing = {
     }
   },
 
-  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean): Promise<ReencryptResult> {
+  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, anyway = false): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
     }
@@ -892,6 +892,7 @@ export const Sharing = {
       oldSealed,
       ...old,
       ...(encryptOnly ? { encryptOnly } : {}),
+      ...(anyway ? { anyway } : {}),
     })
     // Kept before the step it guards, not only after a failure: a closed tab
     // throws nothing, and Retry must still be offered.
@@ -1089,9 +1090,7 @@ export const Sharing = {
         if (used.hashes.has(p.oldSha256) && !originalKept) {
           throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
         }
-        if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed) {
-          throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
-        }
+        if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed && !p.anyway) throw new MayBeUsedError(used.unread)
         // Whoever deleted the new copy since must not lose the old one as well.
         if (p.newHash) {
           if (!used.hashes.has(p.newHash) && used.unread === 0) throw new NewCopyGoneError()
@@ -1190,7 +1189,7 @@ export const Sharing = {
    * account that started it may finish it: another account holds neither the
    * file's key nor the right to remove its blob.
    */
-  async retryRevoke(file: StashFile): Promise<ReencryptResult> {
+  async retryRevoke(file: StashFile, { anyway = false }: { anyway?: boolean } = {}): Promise<ReencryptResult> {
     const fileId = (file.file_id ?? file.fileId ?? file.id ?? file.d) as string | undefined
     const pending = fileId ? this.pendingRevoke(fileId) : null
     if (!pending) throw new Error('No unfinished re-encryption for this file')
@@ -1198,8 +1197,8 @@ export const Sharing = {
     if (!fence || fence.pubkey !== pending.pubkey) {
       throw new Error('Sign in with the account that started this re-encryption to finish it')
     }
-    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file) : this.revokeAndReencryptFile(file)
-    return this.completeRevoke(pending, fence)
+    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file, { anyway }) : this.revokeAndReencryptFile(file)
+    return this.completeRevoke(anyway ? { ...pending, anyway } : pending, fence)
   },
 
   // Accept a shared file/folder.
