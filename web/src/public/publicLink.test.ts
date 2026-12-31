@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Crypto } from '@cloistr/stash-core/crypto'
-import { openPublicLink, parsePublicLink } from './publicLink'
+import { cleanFileName, openPublicLink, parsePublicLink } from './publicLink'
 
 const HASH = 'ab'.repeat(32)
 
@@ -55,14 +57,13 @@ describe('parsePublicLink', () => {
 })
 
 describe('openPublicLink', () => {
-  it('decrypts a file Stash encrypted, with its name and type', async () => {
+  it('decrypts a file Stash encrypted, with its name', async () => {
     const plain = new TextEncoder().encode('hello from a share link')
     const { key, blob } = await encrypted(plain)
     const { fetchFn } = fakeServer(blob, { file_name: 'note.txt', file_mime_type: 'text/plain' })
     const out = await openPublicLink({ sha256: HASH, key }, fetchFn)
     expect(new TextDecoder().decode(out.bytes)).toBe('hello from a share link')
     expect(out.name).toBe('note.txt')
-    expect(out.mimeType).toBe('text/plain')
   })
 
   // The server answers 503 when the relay did not: the name is not lost, only late.
@@ -126,5 +127,41 @@ describe('openPublicLink', () => {
   it('a missing blob says the file is gone', async () => {
     const { fetchFn } = fakeServer(null)
     await expect(openPublicLink({ sha256: HASH, key: Crypto.generateKey() }, fetchFn)).rejects.toThrow(/no longer available/)
+  })
+})
+
+// The name comes from the newest record that names this hash, whoever wrote
+// it, so it is somebody else's text on the reader's screen and disk.
+describe('cleanFileName', () => {
+  const c = String.fromCodePoint
+  it.each([
+    ['direction characters', `invoice${c(0x202e)}fdp.exe`, 'invoicefdp.exe'],
+    ['isolates and marks', `${c(0x2066)}a${c(0x2069)}${c(0x200f)}${c(0x061c)}.pdf`, 'a.pdf'],
+    ['control characters and line breaks', `a${c(0)}b${c(27)}\r\nc${c(0x2028)}.txt`, 'abc.txt'],
+    ['invisible characters', `a${c(0x200b)}${c(0xfeff)}${c(0x2060)}.txt`, 'a.txt'],
+    ['spaces that push the ending out of sight', `invoice.pdf${' '.repeat(80)}.exe`, 'invoice.pdf .exe'],
+    ['path separators', '../../etc/passwd', '_.._etc_passwd'],
+    ['a Windows path and stream', 'C:\\a.txt:x', 'C__a.txt_x'],
+  ])('%s', (_what, given, want) => {
+    expect(cleanFileName(given)).toBe(want)
+  })
+  it('keeps ordinary names in any script', () => {
+    for (const n of ['my note.txt', 'Übergrößen 2026.pdf', '写真.jpg', 'קובץ.pdf', 'holiday 🎉.png']) expect(cleanFileName(n)).toBe(n)
+  })
+  it('shortens a long name and keeps its ending visible', () => {
+    const out = cleanFileName(`${'🎉'.repeat(300)}.pdf.exe`)!
+    expect([...out].length).toBeLessThanOrEqual(120)
+    expect(out.endsWith('.pdf.exe')).toBe(true)
+    expect(out).toContain('…')
+  })
+  it('nothing left is no name', () => {
+    for (const n of ['', ' . ', c(0x202e), 5, null]) expect(cleanFileName(n)).toBeUndefined()
+  })
+  it('is what the reader gets, and never with the type the record claims', async () => {
+    const { key, blob } = await encrypted(new TextEncoder().encode('x'))
+    const { fetchFn } = fakeServer(blob, { file_name: `invoice${c(0x202e)}fdp.exe`, file_mime_type: 'text/html' })
+    const out = await openPublicLink({ sha256: HASH, key }, fetchFn)
+    expect(out).toEqual({ name: 'invoicefdp.exe', bytes: expect.anything() })
+    expect(readFileSync(join(__dirname, 'PublicLinkPage.tsx'), 'utf8')).toContain("{ type: 'application/octet-stream' }")
   })
 })

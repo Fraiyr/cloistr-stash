@@ -40,7 +40,8 @@ export function PublicLinkPage({ parsed }: { parsed: ParsedLink }) {
     try {
       const file = await openPublicLink(parsed.link)
       setFileName(file.name)
-      const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.mimeType }))
+      // Saved, never opened as a page: the type a record claims is not used.
+      const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: 'application/octet-stream' }))
       const a = document.createElement('a')
       a.href = url
       a.download = file.name
