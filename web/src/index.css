@@ -637,6 +637,13 @@ body {
   color: var(--cloistr-error);
 }
 
+/* A reason is a sentence: on its own line, or it leaves no room for the name. */
+.upload-progress-item.status-error,
+.upload-progress-item.status-duplicate {
+  flex-direction: column;
+  gap: 0;
+}
+
 /* Desktop sidebar toggle button (inside the sidebar nav content).
    AppShell owns the mobile hamburger. This toggle is for the desktop
    icons-only rail preference and is only reachable when the sidebar aside
