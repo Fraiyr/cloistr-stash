@@ -58,11 +58,42 @@ describe('openPublicLink', () => {
   it('decrypts a file Stash encrypted, with its name and type', async () => {
     const plain = new TextEncoder().encode('hello from a share link')
     const { key, blob } = await encrypted(plain)
-    const { fetchFn } = fakeServer(blob, { name: 'note.txt', mime_type: 'text/plain' })
+    const { fetchFn } = fakeServer(blob, { file_name: 'note.txt', file_mime_type: 'text/plain' })
     const out = await openPublicLink({ sha256: HASH, key }, fetchFn)
     expect(new TextDecoder().decode(out.bytes)).toBe('hello from a share link')
     expect(out.name).toBe('note.txt')
     expect(out.mimeType).toBe('text/plain')
+  })
+
+  // The server answers 503 when the relay did not: the name is not lost, only late.
+  it('asks again for the name when the server says "try again"', async () => {
+    const { key, blob } = await encrypted(new TextEncoder().encode('x'))
+    const { fetchFn } = fakeServer(blob, { file_name: 'note.txt', file_mime_type: 'text/plain' })
+    let asked = 0
+    const busyOnce = async (url: string) => {
+      if (url.startsWith('/api/public/') && ++asked === 1) return { ...(await fetchFn(url)), ok: false, status: 503 }
+      return fetchFn(url)
+    }
+    expect((await openPublicLink({ sha256: HASH, key }, busyOnce, 1)).name).toBe('note.txt')
+    expect(asked).toBe(2)
+  })
+
+  it('still opens the file when its name stays unavailable', async () => {
+    const { key, blob } = await encrypted(new TextEncoder().encode('x'))
+    const { fetchFn } = fakeServer(blob, {})
+    let asked = 0
+    const busy = async (url: string) => {
+      if (!url.startsWith('/api/public/')) return fetchFn(url)
+      asked++
+      return { ...(await fetchFn(url)), ok: false, status: 503 }
+    }
+    const out = await openPublicLink({ sha256: HASH, key }, busy, 1)
+    expect([out.name, new TextDecoder().decode(out.bytes), asked]).toEqual(['download', 'x', 3])
+  })
+
+  it('says to try again when the storage does not answer', async () => {
+    const down = async () => ({ ok: false, status: 502, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) })
+    await expect(openPublicLink({ sha256: HASH, key: Crypto.generateKey() }, down, 1)).rejects.toThrow('Try again in a minute')
   })
 
   it('decrypts a chunked (large) file', async () => {

@@ -106,7 +106,7 @@ export function mayTakeDownUnasked(c: PublicCopy, now = Date.now()): boolean {
 
 /** Not again for this failure: the signer was asked once. */
 export function askedOnce(c: PublicCopy): void {
-  failedHere.delete(c.sha256)
+  if (failedHere.get(c.sha256) === c.at) failedHere.delete(c.sha256)
 }
 
 /**

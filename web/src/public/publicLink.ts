@@ -44,15 +44,22 @@ export interface OpenedFile {
 
 type Fetch = (url: string) => Promise<Pick<Response, 'ok' | 'status' | 'json' | 'arrayBuffer'>>
 
+const NAME_ATTEMPTS = 3
+
 /** The file's name and type, if the server can still read them (old-shape files). */
-async function metadata(fetchFn: Fetch, sha256: string): Promise<{ name?: string; mimeType?: string }> {
+async function metadata(fetchFn: Fetch, sha256: string, waitMs: number): Promise<{ name?: string; mimeType?: string }> {
   try {
-    const r = await fetchFn(`/api/public/${sha256}`)
+    let r = await fetchFn(`/api/public/${sha256}`)
+    // 503: the server could not look the name up just now.
+    for (let i = 1; r.status === 503 && i < NAME_ATTEMPTS; i++) {
+      await new Promise((done) => setTimeout(done, waitMs * i))
+      r = await fetchFn(`/api/public/${sha256}`)
+    }
     if (!r.ok) return {}
-    const m = (await r.json()) as { name?: unknown; mime_type?: unknown }
+    const m = (await r.json()) as { file_name?: unknown; file_mime_type?: unknown }
     return {
-      name: typeof m.name === 'string' && m.name ? m.name : undefined,
-      mimeType: typeof m.mime_type === 'string' && m.mime_type ? m.mime_type : undefined,
+      name: typeof m.file_name === 'string' && m.file_name ? m.file_name : undefined,
+      mimeType: typeof m.file_mime_type === 'string' && m.file_mime_type ? m.file_mime_type : undefined,
     }
   } catch {
     return {}
@@ -60,11 +67,12 @@ async function metadata(fetchFn: Fetch, sha256: string): Promise<{ name?: string
 }
 
 /** Download and decrypt. Throws a message fit to show the reader. */
-export async function openPublicLink(link: PublicLinkTarget, fetchFn: Fetch = fetch): Promise<OpenedFile> {
+export async function openPublicLink(link: PublicLinkTarget, fetchFn: Fetch = fetch, waitMs = 1000): Promise<OpenedFile> {
   await Crypto.init()
-  const [meta, res] = await Promise.all([metadata(fetchFn, link.sha256), fetchFn(`/api/files/${link.sha256}/download`)])
+  const [meta, res] = await Promise.all([metadata(fetchFn, link.sha256, waitMs), fetchFn(`/api/files/${link.sha256}/download`)])
   if (res.status === 404) throw new Error('This file is no longer available.')
   if (res.status === 403) throw new Error('This link has reached its download limit.')
+  if (res.status === 429 || res.status >= 500) throw new Error('The file could not be downloaded just now. Try again in a minute.')
   if (!res.ok) throw new Error(`The file could not be downloaded (${res.status}).`)
   const stored = new Uint8Array(await res.arrayBuffer())
   let bytes: Uint8Array

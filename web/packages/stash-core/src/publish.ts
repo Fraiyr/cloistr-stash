@@ -185,7 +185,20 @@ export class PublishedBySomebodyElseError extends Error {
  * any more (publicCopies.ts). Throws when the copy is still served, or when
  * that cannot be told.
  */
-export async function takeDownPublicCopy(copy: PublicCopy): Promise<'taken down' | 'not there'> {
+export function takeDownPublicCopy(copy: PublicCopy): Promise<'taken down' | 'not there'> {
+  // The publish and the notice may both want this one gone: one delete, one signature.
+  const attempt = `${copy.pubkey}:${copy.sha256}:${copy.at}`
+  let running = takingDown.get(attempt)
+  if (!running) {
+    running = takeDown(copy).finally(() => takingDown.delete(attempt))
+    takingDown.set(attempt, running)
+  }
+  return running
+}
+
+const takingDown = new Map<string, Promise<'taken down' | 'not there'>>()
+
+async function takeDown(copy: PublicCopy): Promise<'taken down' | 'not there'> {
   if (copy.pubkey !== authPort.pubkey) throw new Error('Sign in with the account that published this file to take it down.')
   try {
     if (!(await isServed(copy.sha256))) {

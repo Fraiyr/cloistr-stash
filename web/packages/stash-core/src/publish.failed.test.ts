@@ -9,6 +9,8 @@ const h = vi.hoisted(() => {
   return {
     stored: new Set<string>(),
     uploads: 0,
+    deletes: 0,
+    deleteTakes: 0, // milliseconds
     lands: true, // the failing upload leaves its bytes behind
     fails: true,
     refuseDelete: false,
@@ -37,6 +39,8 @@ vi.mock('./api', () => ({
       return { sha256: sha }
     },
     deleteFile: async (sha: string) => {
+      h.deletes++
+      if (h.deleteTakes) await new Promise((r) => setTimeout(r, h.deleteTakes))
       if (h.refuseDelete) throw new Error('Delete failed')
       if (!h.alsoElsewhere) h.stored.delete(sha)
     },
@@ -44,7 +48,7 @@ vi.mock('./api', () => ({
 }))
 
 import { lookAtPublicCopy, MayBePublicError, PublishedBySomebodyElseError, publishPublicly, takeDownPublicCopy } from './publish'
-import { beginPublicCopy, LANDING_WINDOW_MS, publicCopyFailed, settlePublicCopy, unsettledPublicCopies } from './publicCopies'
+import { askedOnce, beginPublicCopy, LANDING_WINDOW_MS, mayTakeDownUnasked, publicCopyFailed, settlePublicCopy, unsettledPublicCopies } from './publicCopies'
 
 const KEY = 'cloistr-stash-unsettled-public-copies'
 const MINUTE = 60_000
@@ -55,7 +59,7 @@ const publish = () => publishPublicly(file, bytes).catch((e: unknown) => e as Er
 let disk: Map<string, string>
 
 beforeEach(() => {
-  Object.assign(h, { uploads: 0, lands: true, fails: true, refuseDelete: false, alsoElsewhere: false, checkStatus: 0, statusAfterUpload: 0 })
+  Object.assign(h, { uploads: 0, deletes: 0, deleteTakes: 0, lands: true, fails: true, refuseDelete: false, alsoElsewhere: false, checkStatus: 0, statusAfterUpload: 0 })
   h.stored.clear()
   disk = new Map()
   vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) })
@@ -213,6 +217,31 @@ describe('"not there" is proof only once no upload can land any more', () => {
     answer()
     await looking
     expect(h.stored.size).toBe(1)
+  })
+
+  // Live 2026-12-31: the notice looked at the moment the publish took its copy
+  // down. Both asked for a delete, and the one that lost could fail.
+  it('the publish and the notice take one copy down together, with one delete', async () => {
+    const note = failedNote()
+    h.stored.add(FRESH.sha256)
+    h.deleteTakes = 30
+    const [said, state] = await Promise.all([takeDownPublicCopy(note), lookAtPublicCopy(note)])
+    expect([said, state, h.deletes]).toEqual(['taken down', 'watched', 1])
+  })
+
+  it('a take-down that fails late says nothing about the next attempt', () => {
+    vi.useFakeTimers()
+    try {
+      const first = failedNote()
+      vi.advanceTimersByTime(3000)
+      const second = failedNote()
+      askedOnce(first)
+      expect(mayTakeDownUnasked(second)).toBe(true)
+      askedOnce(second)
+      expect(mayTakeDownUnasked(second)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a closed tab: its fresh note stays, and what landed is not taken down unasked', async () => {

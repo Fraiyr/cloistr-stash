@@ -53,6 +53,44 @@ export class ApiError extends Error {
   }
 }
 
+const UPLOAD_ATTEMPTS = 5
+const UPLOAD_WAIT_MAX_S = 30
+
+interface UploadAnswer {
+  status: number
+  text: string
+  retryAfter: string | null
+}
+
+/**
+ * Send one upload. fetch reports no upload progress; XMLHttpRequest does (spec
+ * R17). It is used only when someone asks for progress and it exists (a
+ * browser): Node and other headless callers keep fetch.
+ */
+async function sendUpload(
+  url: string,
+  headers: Record<string, string>,
+  body: FormData,
+  onProgress?: (fraction: number) => void,
+): Promise<UploadAnswer> {
+  if (onProgress && typeof XMLHttpRequest !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', url)
+      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total))
+      }
+      xhr.onload = () =>
+        resolve({ status: xhr.status, text: xhr.responseText, retryAfter: xhr.status === 503 ? xhr.getResponseHeader('Retry-After') : null })
+      xhr.onerror = () => reject(new Error('Upload failed: the connection dropped'))
+      xhr.send(body)
+    })
+  }
+  const response = await fetch(url, { method: 'POST', headers, body })
+  return { status: response.status, text: await response.text(), retryAfter: response.status === 503 ? response.headers.get('Retry-After') : null }
+}
+
 export const API = {
   baseURL: '',
 
@@ -95,59 +133,39 @@ export const API = {
   },
 
   // Upload a file with Blossom auth. encryptionMode: 'e2e' (default), 'server', or 'none'.
+  /**
+   * Store the bytes. A busy file server (503) is waited for and asked again:
+   * the same bytes are stored once, whatever became of the earlier attempt.
+   */
   async uploadFile(
     file: File | Blob,
     authHeader?: string | null,
     encryptionMode: EncryptionMode = 'e2e',
     opts: { onProgress?: (fraction: number) => void } = {},
   ): Promise<FileMetadata> {
-    const formData = new FormData()
-    // The multipart filename reaches the server; never send the real one.
-    formData.append('file', file, 'blob')
-
     const headers: Record<string, string> = {}
     if (authHeader) headers['X-Blossom-Auth'] = authHeader
     if (encryptionMode) headers['X-Encryption'] = encryptionMode
 
-    // fetch reports no upload progress; XMLHttpRequest does (spec R17). Used
-    // only when someone asks for progress and XHR exists (a browser): Node and
-    // other headless callers keep fetch.
-    if (opts.onProgress && typeof XMLHttpRequest !== 'undefined') {
-      const onProgress = opts.onProgress
-      return new Promise<FileMetadata>((resolve, reject) => {
-        const xhr = new XMLHttpRequest()
-        xhr.open('POST', `${this.baseURL}/api/files`)
-        for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total))
+    for (let attempt = 1; ; attempt++) {
+      const formData = new FormData()
+      // The multipart filename reaches the server; never send the real one.
+      formData.append('file', file, 'blob')
+      const answer = await sendUpload(`${this.baseURL}/api/files`, headers, formData, opts.onProgress)
+      if (answer.status >= 200 && answer.status < 300) {
+        try {
+          return JSON.parse(answer.text) as FileMetadata
+        } catch {
+          throw new Error('Upload failed: the server sent an unreadable answer')
         }
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              resolve(JSON.parse(xhr.responseText) as FileMetadata)
-            } catch {
-              reject(new Error('Upload failed: the server sent an unreadable answer'))
-            }
-          } else {
-            reject(new Error(xhr.responseText || `Upload failed: ${xhr.status}`))
-          }
-        }
-        xhr.onerror = () => reject(new Error('Upload failed: the connection dropped'))
-        xhr.send(formData)
-      })
+      }
+      if (answer.status !== 503) throw new ApiError(answer.text || `Upload failed: ${answer.status}`, answer.status)
+      if (attempt === UPLOAD_ATTEMPTS) throw new ApiError('The file server is busy. Try again in a minute.', 503)
+      const asked = Number(answer.retryAfter)
+      const seconds = Math.min(UPLOAD_WAIT_MAX_S, asked > 0 ? asked : 2 ** (attempt - 1))
+      // Not all at the same moment again: up to half a second later.
+      await new Promise((r) => setTimeout(r, seconds * 1000 + Math.random() * 500))
     }
-
-    const response = await fetch(`${this.baseURL}/api/files`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    })
-
-    if (!response.ok) {
-      const error = await response.text()
-      throw new Error(error || `Upload failed: ${response.status}`)
-    }
-    return response.json()
   },
 
   async listFiles(pubkey?: string): Promise<FileListResponse> {

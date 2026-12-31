@@ -417,35 +417,6 @@ func (s *Store) ListFiles(ctx context.Context, pubkey string) ([]*FileMetadata, 
 	return files, nil
 }
 
-// GetFile retrieves a specific file's metadata
-func (s *Store) GetFile(ctx context.Context, pubkey, identifier string) (*FileMetadata, error) {
-	if err := s.ensureConnected(); err != nil {
-		return nil, err
-	}
-
-	// Create filter for specific file
-	filter := nostr.Filter{
-		Kinds:   []int{KindFileMetadata},
-		Authors: []string{pubkey},
-		Tags:    map[string][]string{"d": {identifier}},
-		Limit:   1,
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	events, err := s.relay.QuerySync(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query event: %w", err)
-	}
-
-	if len(events) == 0 {
-		return nil, fmt.Errorf("file not found: %s", identifier)
-	}
-
-	return ParseFileEvent(events[0])
-}
-
 // GetFileBySHA256 retrieves file metadata by its SHA256 hash
 // This is used for public links where we don't know the owner
 func (s *Store) GetFileBySHA256(ctx context.Context, sha256 string) (*FileMetadata, error) {
@@ -463,7 +434,8 @@ func (s *Store) GetFileBySHA256(ctx context.Context, sha256 string) (*FileMetada
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	events, err := s.relay.QuerySync(ctx, filter)
+	// Only a completed answer may mean "none".
+	events, err := s.queryUntilEOSE(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query event: %w", err)
 	}

@@ -47,7 +47,7 @@ describe('API.uploadFile with progress', () => {
   })
 
   it('without onProgress it still uses fetch', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ sha256: 'f' }) }))
+    const fetchMock = vi.fn(async () => new Response('{"sha256":"f"}'))
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     expect(await API.uploadFile(new Blob(['abc']), null)).toEqual({ sha256: 'f' })
