@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Crypto } from '@cloistr/stash-core/crypto'
-import { cleanFileName, openPublicLink, parsePublicLink } from './publicLink'
+import { cleanFileName } from '@cloistr/stash-core/fileName'
+import { openPublicLink, parsePublicLink } from './publicLink'
 
 const HASH = 'ab'.repeat(32)
 
@@ -95,6 +96,29 @@ describe('openPublicLink', () => {
   it('says to try again when the storage does not answer', async () => {
     const down = async () => ({ ok: false, status: 502, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) })
     await expect(openPublicLink({ sha256: HASH, key: Crypto.generateKey() }, down, 1)).rejects.toThrow('Try again in a minute')
+  })
+
+  describe('a link that brings the name', () => {
+    const open = async (name: string, mangle = (s: string) => s) => {
+      const { key, blob } = await encrypted(new TextEncoder().encode('x'))
+      const sealed = mangle(Crypto.bytesToBase64url(Crypto.encryptString(name, key)))
+      const parsed = parsePublicLink(`/public/${HASH}`, `#${Crypto.bytesToBase64url(key)}.${sealed}`)
+      if (!parsed.ok) throw new Error(parsed.reason)
+      const { fetchFn, urls } = fakeServer(blob, { file_name: 'a stranger says.exe' })
+      return { out: await openPublicLink(parsed.link, fetchFn), urls }
+    }
+    it('uses it, and does not ask the server for one', async () => {
+      const { out, urls } = await open('plan.txt')
+      expect(out.name).toBe('plan.txt')
+      expect(urls).toEqual([`/api/files/${HASH}/download`])
+    })
+    it('cleans it all the same: whoever made the link chose it', async () => {
+      expect((await open('a\u202efdp.exe')).out.name).toBe('afdp.exe')
+    })
+    it('a damaged name does not stop the file', async () => {
+      expect((await open('plan.txt', (s) => s.slice(0, -4))).out.name).toBe('a stranger says.exe')
+      expect((await open('plan.txt', () => '')).out.name).toBe('a stranger says.exe')
+    })
   })
 
   it('decrypts a chunked (large) file', async () => {

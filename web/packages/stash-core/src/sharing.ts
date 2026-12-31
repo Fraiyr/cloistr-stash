@@ -24,6 +24,8 @@ import { uploadSigner } from './uploadAuth'
 import { addWrappedKeyToFolder } from './upload'
 import { Events } from './events'
 import * as Sealed from './driveWrite'
+import { cleanFileName } from './fileName'
+import { fileKeyFor } from './fileKey'
 import { writeContext, writesSealed } from './sealedDrive'
 import { SEALED_FILE_KIND } from './sealed'
 import { listSharedFolder, type DriveSnapshot } from './drive'
@@ -226,10 +228,10 @@ interface ShareFolderContent {
   message: string
 }
 
+// Readable by anyone: never the file's name, nor a sealed file's id.
 interface SharePublicContent {
   type: 'public'
-  fileId: string
-  fileName: string
+  fileId?: string
   fileSHA256: string
   expiresAt: number | null
   maxDownloads: number | null
@@ -452,11 +454,7 @@ export const Sharing = {
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
     const fence = Keys.accountFence() ?? undefined
-    const fileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const fileKey = await fileKeyFor(file, fence)
 
     // Encrypt the file key for the recipient (NIP-44 preferred, NIP-04 fallback),
     // then wipe it, on failure too: for a wrapped file it is the only key.
@@ -675,24 +673,24 @@ export const Sharing = {
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
     const fence = Keys.accountFence() ?? undefined
-    const fileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const fileKey = await fileKeyFor(file, fence)
 
     // Encode the key for URL fragment; the bytes are not needed after that.
+    // The name goes with it, sealed: the server has none for a sealed file, and
+    // for others any stranger's record that names the hash.
     let keyBase64url: string
+    let sealedName: string
     try {
       Keys.assertAccount(fence)
       keyBase64url = Crypto.bytesToBase64url(fileKey)
+      sealedName = Crypto.bytesToBase64url(Crypto.encryptString(cleanFileName(file.name) ?? '', fileKey))
     } finally {
       Crypto.wipeKey(fileKey)
     }
 
     // Build the public link URL
-    // Format: {origin}/public/{sha256}#{key}
-    const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}`
+    // Format: {origin}/public/{sha256}#{key}.{name}
+    const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}.${sealedName}`
 
     // Optionally create a share record for tracking/expiration
     if (expiresAt || maxDownloads) {
@@ -700,8 +698,7 @@ export const Sharing = {
 
       const shareContent: SharePublicContent = {
         type: this.SHARE_TYPE_PUBLIC,
-        fileId: fileId,
-        fileName: file.name,
+        ...(file.sealed === true ? {} : { fileId }),
         fileSHA256: file.sha256,
         expiresAt: expiresAt ?? null,
         maxDownloads: maxDownloads ?? null,
@@ -710,7 +707,7 @@ export const Sharing = {
       // Create a public share event (no recipient, no encrypted key)
       const tags: string[][] = [
         ['d', shareId],
-        ['file', `30078:${authPort.pubkey}:${fileId}`],
+        ...(file.sealed === true ? [] : [['file', `30078:${authPort.pubkey}:${fileId}`]]),
         ['x', file.sha256],
       ]
 
@@ -750,7 +747,7 @@ export const Sharing = {
     const parsed = new URL(url)
     const pathParts = parsed.pathname.split('/')
     const sha256 = pathParts[pathParts.length - 1]
-    const key = parsed.hash.slice(1) // Remove the #
+    const [key] = parsed.hash.slice(1).split('.')
 
     return {
       sha256: sha256,
@@ -838,11 +835,7 @@ export const Sharing = {
     const encryptedData = await response.arrayBuffer()
 
     // Step 2: Decrypt with old key
-    const oldFileKey = await Keys.getFileKey(folderId, fileId, {
-      ownerEnvelope: file.owner_key,
-      signer: getSigner(),
-      fence,
-    })
+    const oldFileKey = await fileKeyFor(file, fence)
 
     // Step 3: Generate new file ID
     newFileId = Crypto.generateFileId()

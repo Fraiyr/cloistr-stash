@@ -133,6 +133,8 @@ vi.mock('./blobUse', async (real) => ({
   },
 }))
 vi.mock('./sealedDrive', () => ({
+  // The drive is loaded, as for any file on the screen.
+  sealedFileKey: (f: { sealed?: boolean }) => (f.sealed ? drive.fileKey?.slice() : undefined),
   writesSealed: async () => drive.sealed,
   writeContext: async () => ({}),
 }))
@@ -223,6 +225,7 @@ beforeEach(async () => {
   Keys.keyCache.clear()
   await Keys.storeEncryptedKey('root', Crypto.generateKey(), null)
   const key = await Keys.getFileKey(null, 'file-1')
+  drive.fileKey = key.slice()
   const blob = await Crypto.encryptFile(new Uint8Array([7, 7, 7]), key)
   vi.stubGlobal('fetch', async () => new Response(blob as BodyInit))
   vi.spyOn(Sharing, 'listOutgoingSharesForFile').mockResolvedValue([{ id: 'share-1' }] as never)
