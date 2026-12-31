@@ -202,6 +202,19 @@ describe('"not there" is proof only once no upload can land any more', () => {
     settlePublicCopy(retry) // its upload ends
   })
 
+  it('a quick retry that succeeds while a look waits for its answer is not taken down', async () => {
+    const note = failedNote()
+    let answer = () => {}
+    vi.stubGlobal('fetch', () => new Promise((r) => (answer = () => r(new Response('', { status: 200 })))))
+    const looking = lookAtPublicCopy(note)
+    const retry = beginPublicCopy(FRESH) // the retry uploads and is published
+    h.stored.add(FRESH.sha256)
+    settlePublicCopy(retry)
+    answer()
+    await looking
+    expect(h.stored.size).toBe(1)
+  })
+
   it('a closed tab: its fresh note stays, and what landed is not taken down unasked', async () => {
     disk.set('cloistr-stash-unsettled-public-copies', JSON.stringify([{ ...FRESH, at: Date.now() - 3000 }]))
     const [note] = await unsettledPublicCopies('me')

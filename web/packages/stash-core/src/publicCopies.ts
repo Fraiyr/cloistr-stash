@@ -84,6 +84,8 @@ export function notedPublicCopy(pubkey: string, sha256: string): PublicCopy | un
 /** Note the copy, before its upload starts. */
 export function beginPublicCopy(c: Pick<PublicCopy, 'pubkey' | 'sha256' | 'fileId'>): PublicCopy {
   const copy = { ...c, at: Date.now() }
+  // A new attempt: what turns up now is no longer surely the failed one.
+  failedHere.delete(c.sha256)
   const until = new Promise<void>((r) => uploadingHere.set(c.sha256, r))
   void globalThis.navigator?.locks?.request(lockName(c.sha256), () => until).then(changed, () => {})
   write([...others(copy), copy])

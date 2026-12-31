@@ -223,8 +223,8 @@ export async function lookAtPublicCopy(copy: PublicCopy): Promise<PublicCopyStat
     return 'may be public'
   }
   if (served) {
-    if (copy.pubkey !== authPort.pubkey || !mayTakeDownUnasked(copy)) return 'may be public'
     if (await isUploading(copy.sha256)) return 'watched' // a retry has just begun
+    if (copy.pubkey !== authPort.pubkey || !mayTakeDownUnasked(copy)) return 'may be public'
     try {
       await takeDownPublicCopy(copy)
     } catch {
