@@ -92,8 +92,11 @@ the closed ring and refuses.
 
 - **Any version of the app** refuses a closed ring: `openRing` reads `f`, `c` and
   `t`, which are not there, and fails, so the write that asked for it stops (A7).
-  That is how the present code behaves; a test runs the released version of the day
-  against a closed ring.
+  Tried with the present code on 2026-12-31: refused, no key published. The build
+  runs the released version of the day against a closed ring.
+- **What such a refusal leaves behind**: `addFile` publishes the file's record before
+  the ring, so the owner has a record in no ring, readable by its owner envelope
+  only. No other person ever got its key. The look puts it into the new ring.
 - **From this version on**, after each ring write a device checks the way down from
   the root ring: is the ring it wrote to still the one its parent names? If not, it
   puts the file into the new ring with a NEW key, not the one it just used.

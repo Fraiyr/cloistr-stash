@@ -101,24 +101,31 @@ R16. WHILE an upload runs THE uploads panel SHALL show each file and its
      state. Test: UploadBar.panel.test.ts. Live: PASS (upload panel present)
 R17. THE uploads panel SHALL show a percentage for files over 1 MB and SHALL
      offer Cancel for an upload that has not finished. Test:
-     upload.cancel.test.ts; UploadBar.panel.test.ts. Live: PASS (percentage while
-     encrypting and sending 12 MB); FAIL (files waiting in the queue were not
-     listed, so could not be cancelled; fixed in !286)
+     upload.cancel.test.ts; UploadBar.panel.test.ts. Live: PASS 2026-12-31 on staging, the build that is live (percentage; a waiting
+     file cancelled, the others went on)
+
 R18. Files over 10 MB SHALL upload and download in encrypted chunks, and the
      download SHALL be byte-identical to the upload (STASH-04).
      Test: crypto.test.ts :: "encryptFile routes large input through the
      chunked path"; keys.blossom-e2e. Live: PASS (row appears after 73 s);
      PASS (downloaded file has the same SHA-256 as the upload)
 R19. Dropping a folder SHALL upload it with its structure (STASH-05).
-     Test: FileBrowser.features.test.ts (source check). Live: NOT CHECKED
+     Test: FileBrowser.features.test.ts (source check). Live: FAIL 2026-12-31 (nothing
+     happened in the blank space under a short list; no progress; a file that
+     failed vanished without a word). Fixed on fix/walk-gaps: PASS there against
+     staging (4 files in 3 folders; one refused stays named; dropped again adds
+     only that one). Test: state/folderUpload.test.ts; useDropToUpload.test.ts
+
 R20. THE file menu SHALL offer Download. Test: GAP (download exists only in
-     Info and the d shortcut). Live: FAIL (menu: Info, Preview, Encryption Info, Share, Manage Shares, Publish publicly…, Versions, Comments, Tags…, Rename, Move to…, Copy to…, Delete)
+     Info and the d shortcut). Live: PASS 2026-12-31 on staging, the build that is live
+
 
 R43. WHEN a file's contents match a file already in the folder but its name
      differs THE app SHALL either add it under the new name or say plainly,
      where the user is looking, that it was skipped and why. Test: GAP.
-     Live: FAIL (a same-content image under a new name was refused; the only
-     sign was a red "Duplicate of …" line in the uploads panel)
+     Live: PASS 2026-12-31 on staging, the build that is live (added under the new name; same
+     name and contents: "Skipped: … is already in this folder")
+
 
 ### Folders, move, rename, delete
 
@@ -150,10 +157,10 @@ R25. WHEN the user deletes a folder THE app SHALL first move every file in it
 R26. Preview SHALL show images, text and code, markdown (rendered, with any
      embedded script stripped), PDF, video and audio, and say in plain words
      when a type cannot be previewed (STASH-09). Test: PreviewModal.sanitize.test.ts
-     (markdown only); GAP for the other types. Live: PASS (text shown in preview);
-     PASS (heading rendered, embedded onerror did not run); PASS (image shown);
-     PASS (a binary file: "Preview is not supported for this file type.");
-     NOT CHECKED (PDF, video, audio)
+     (markdown only); GAP for the other types. Live: PASS 2026-12-31 on staging (text, markdown,
+     image, PDF, video, audio, unknown type); FAIL (.py, .yaml and .ts: no
+     preview; fixed on fix/walk-gaps, PASS there)
+
 R27. Edit on a text file SHALL save a new version, and a download straight
      after SHALL have the edit (STASH-10). Test: operations.account-fence.test.ts
      :: "collaborative save after a switch".
@@ -162,14 +169,17 @@ R27. Edit on a text file SHALL save a new version, and a download straight
 ### Search
 
 R28. Search SHALL find my files by name and list only matches (STASH-15).
-     Test: GAP. Live: FAIL (a full-name search also listed other files sharing a word; on another device nothing is found by name (fixed in !262))
+     Test: GAP. Live: PASS 2026-12-31 on staging, the build that is live
+
 R29. Search SHALL find a file by words inside it, including files uploaded
      from another device or before this browser was used. Test: GAP (the index
      is filled only by uploads on this device; nothing rebuilds it).
      Live: PASS (text file found by its contents)
 R30. A search with no matches SHALL say so, and a search that failed SHALL
      say it failed, not "No matches". Test: GAP.
-     Live: FAIL (a query matching nothing listed files: the index matched any one word (fixed in !262))
+     Live: PASS 2026-12-31 on staging, the build that is live
+     ("No files match your search.")
+
 
 ### Sharing between accounts
 
@@ -225,9 +235,14 @@ R39. At 390 px the page SHALL not scroll sideways and the sidebar SHALL be a
      be"). Test: mobile-toggle.test.ts (source checks).
      Live: PASS (no sideways scroll (390/390); sidebar hidden behind a toggle)
 R40. At 1400 px the page SHALL not scroll sideways. Test: GAP.
-     Live: PASS (scrollWidth 1400 = clientWidth 1400)
+     Live: PASS 2026-12-31 on staging, the build that is live
+     (1400, 1024, 768 and 390 px)
+
 R41. Errors SHALL be in plain words that name what failed, never a raw
-     exception string. Test: GAP. Live: FAIL (one "Failed to load resource: 404" in the console; source not yet identified)
+     exception string. Test: GAP. Live: FAIL 2026-12-31 ("Preview failed: Failed to
+     fetch", "Download failed: 500": worded in !302; a refused upload showed the
+     server's JSON: fixed on fix/walk-gaps)
+
 R42. Anything the UI can do with files, a key-holding script SHALL be able to
      do through `@cloistr/stash-core` without a browser (operator directive,
      cloistr-orchestrator log: "our fleet has all capabilities that a human
@@ -241,7 +256,8 @@ R44. THE file menu SHALL be grouped: Open (Preview, Edit, Download), Share
      [was "Manage Shares"]), Organise (Rename, Move to…, Copy to…,
      Tags…, Star), History (Versions, Comments), Details (Info), and Delete;
      Encryption Info, the E2E badge and the hash SHALL sit behind a Details
-     toggle inside Info. Test: GAP. Live: FAIL (14 flat items; card #612)
+     toggle inside Info. Test: GAP. Live: PASS 2026-12-31 on staging, the build that is live
+
 R45. Each section and folder SHALL have its own address (/files,
      /files/<folder id>, /shared, /starred, /recent, /trash), and the browser's
      Back and Forward SHALL move between them. Test: state/sectionUrl.test.ts.
@@ -249,9 +265,11 @@ R45. Each section and folder SHALL have its own address (/files,
      unknown folder opens My Files)
 R46. THE header SHALL show the shared notifications bell with the count of
      new shares; the sidebar Notifications entry stays. Depends on
-     cloistr-common's shared-header bell. Test: GAP. Live: FAIL (no bell)
+     cloistr-common's shared-header bell. Test: GAP. Live: PASS 2026-12-31 (production: count, window, cleared by reading)
+
 R47. THE app SHALL be called "Stash" everywhere it names itself (the app menu
-     said "Files"). Test: GAP. Live: FAIL (card #612)
+     said "Files"). Test: GAP. Live: PASS 2026-12-31 on staging, the build that is live
+
 
 ### Added 2026-12-29 from the live walk (card #614) and cloistr-space
 
@@ -312,7 +330,8 @@ R53. Editing a text file SHALL keep its byte-order mark and line endings, and a
      Test: collaboration.encoding.test.ts. Live: PASS
 R54. A file that is not text SHALL be indexed for search by name only, and
      indexing SHALL NOT hold an upload at "Publishing". Test: search.binary.test.ts.
-     Live: FAIL (12 MB: stored in 6 s, then 130 s of indexing; fixed in !288)
+     Live: PASS (!288)
+
 R55. THE app SHALL NOT delete stored bytes that another record of the same person
      still names, Trash and earlier versions included. Permanent delete, Empty
      Trash, Unpublish and Re-encrypt File SHALL read the records fresh from the
@@ -321,7 +340,7 @@ R55. THE app SHALL NOT delete stored bytes that another record of the same perso
      fate, and Unpublish deleted an unencrypted original.)
      Test: blobUse.test.ts. Live: PASS (Unpublish kept the original; one of two
      identical files deleted for good, the other opened; the last one took its
-     bytes with it; Empty Trash NOT CHECKED)
+     bytes with it; Empty Trash kept the bytes of a twin, 2026-12-31 on staging)
 R56. "Encrypt old files" SHALL replace a file stored unencrypted with an encrypted
      copy, only when the user starts it; it SHALL NOT open by itself. The text and
      the button SHALL say that the original is removed. For each file it SHALL
