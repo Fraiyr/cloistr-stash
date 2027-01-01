@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"git.aegis-hq.xyz/coldforge/cloistr-common/logsafe"
 	"git.aegis-hq.xyz/coldforge/cloistr-common/relayprefs"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/auth"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/blossom"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/config"
-	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/logsafe"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/metadata"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/platform"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/quota"
@@ -25,7 +25,7 @@ import (
 func main() {
 	// Initialize structured logger with JSON output to stdout; what must not stand in a line is masked
 	level, levelErr := logsafe.Level(os.Getenv("LOG_LEVEL"))
-	logger := logsafe.New(os.Stdout, level)
+	logger := slog.New(logsafe.New(os.Stdout, level))
 	slog.SetDefault(logger)
 	if levelErr != nil {
 		logger.Warn("log level not understood", "error", levelErr)
