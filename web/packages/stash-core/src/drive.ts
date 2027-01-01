@@ -112,6 +112,18 @@ function deletedAddresses(events: SignedEvent[], pubkey: string): Set<string> {
   return out
 }
 
+/**
+ * The same with the time of the latest deletion, for records whose address is
+ * used again after one (a folder can be shared and taken back many times): a
+ * deletion covers what is not newer than itself (NIP-09). Files and folders
+ * never use an address again, and stay deleted whatever a slow clock says.
+ */
+function deletedUntil(events: SignedEvent[], pubkey: string): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const ev of events) for (const addr of deletedAddresses([ev], pubkey)) out.set(addr, Math.max(ev.created_at, out.get(addr) ?? 0))
+  return out
+}
+
 /** Ids of the exact events the author's own kind-5 deletions name. */
 function deletedIds(events: SignedEvent[], pubkey: string): Set<string> {
   return new Set(
@@ -372,7 +384,7 @@ export async function buildOwnDrive(
         ? 'unknown'
         : 'legacy'
     await walkRings([{ id: '', key: rootCK }], sealed, deleted, snap, reached, tombstoned, opts.opener)
-    await readOwnerRecords(snap, rootKey, sealed, deleted)
+    await readOwnerRecords(snap, rootKey, sealed, deletedUntil(own, pubkey))
   }
   const reason = rootKey ? 'not in any key ring' : 'root key unavailable'
   for (const [addr, ev] of sealed) {
@@ -402,12 +414,12 @@ export async function buildOwnDrive(
   return listOnce(snap)
 }
 
-async function readOwnerRecords(snap: DriveSnapshot, rootKey: Uint8Array, sealed: Map<string, SignedEvent>, deleted: Set<string>): Promise<void> {
+async function readOwnerRecords(snap: DriveSnapshot, rootKey: Uint8Array, sealed: Map<string, SignedEvent>, deleted: Map<string, number>): Promise<void> {
   const read = async <T>(name: string, into: (v: T) => void) => {
     const d = await ownerRecordD(rootKey, name)
     const addr = `${SEALED_FOLDER_KIND}:${d}`
     const ev = sealed.get(addr)
-    if (!ev || deleted.has(addr)) return
+    if (!ev || ev.created_at <= (deleted.get(addr) ?? 0)) return
     try {
       into(await openOwnerRecord<T>(ev, rootKey))
     } catch (err) {

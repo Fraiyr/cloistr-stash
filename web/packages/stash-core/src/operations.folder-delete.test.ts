@@ -32,7 +32,11 @@ vi.mock('./editEvent', async (orig) => ({
     calls.push(`file:${id}:folder=${draft.tags.find((t) => t[0] === 'folder')?.[1] ?? 'root'}:trashed=${'deleted_at' in draft.content}`)
   },
 }))
+const { shared } = vi.hoisted(() => ({ shared: { on: false } }))
 vi.mock('./driveWrite', () => ({
+  assertNotShared: async () => {
+    if (shared.on) throw new Error('stop sharing it first')
+  },
   updateFile: async (_c: unknown, ref: { id: string }, change: (m: Record<string, unknown>) => Record<string, unknown>) => {
     const m = change({ folderId: 'x' })
     calls.push(`sealed-file:${ref.id}:folder=${m.folderId ?? 'root'}:trashed=${!!m.deletedAt}`)
@@ -83,6 +87,14 @@ describe('deleting a folder sends its files to Trash', () => {
     failOn.id = 'deep'
     await expect(deleteFolders(['dir'], drive)).rejects.toThrow('relay has no record')
     expect(calls.some((c) => c.startsWith('publish:5'))).toBe(false)
+  })
+
+  it('a shared one is refused before any of its files is moved', async () => {
+    sealed.ids.add('dir')
+    shared.on = true
+    const drive = { folders: [folder('dir', null, true)], files: [file('in-dir', 'dir', { sealed: true })], unreadable: [] }
+    await expect(deleteFolders(['dir'], drive).finally(() => (shared.on = false))).rejects.toThrow('stop sharing it first')
+    expect(calls).toEqual([])
   })
 
   it('sealed: the files are trashed first and the folder delete no longer names them', async () => {

@@ -482,12 +482,17 @@ describe('a folder that got a new key', () => {
     expect(asked.some((f) => f.since !== undefined && !f['#d'])).toBe(true)
   })
 
-  it('a check the relay does not answer fails no write', async () => {
+  it('when the relay does not answer: refused before anything is written, and no failure once it is', async () => {
     const { relay, ctx, A } = await shared()
+    const before = relay.published.length
+    let after = before
     ctx.query = async (filters) => {
-      if ((filters[0] as { since?: number }).since !== undefined) throw new Error('timeout')
+      if ((filters[0] as { since?: number }).since !== undefined && relay.published.length >= after) throw new Error('timeout')
       return relay.query(filters)
     }
+    await expect(addFile(ctx, { key: k(6), meta: meta(id(12), 'x.txt', A.id) })).rejects.toThrow('timeout')
+    expect(relay.published.length).toBe(before)
+    after = before + 1
     await expect(addFile(ctx, { key: k(6), meta: meta(id(12), 'x.txt', A.id) })).resolves.toMatchObject({ exposed: false })
   })
 

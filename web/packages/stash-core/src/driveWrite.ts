@@ -46,11 +46,13 @@ import {
   sealRing,
   sealOwnerRecord,
   shareListName,
+  stopJobName,
   type Ring,
   type RingEntry,
   type SealedFileMeta,
   type SealedFolderMeta,
   type ShareList,
+  type StopJob,
 } from './sealed'
 
 const DELETE_KIND = 5
@@ -79,6 +81,8 @@ export interface WriteContext extends WritePorts {
   shareLists: Map<string, ShareList>
   /** When that listing was read, in seconds. */
   listedAt: number
+  /** Finish what a stop of sharing on this folder needs before anything may be added (stopSharing.finishSwitch). */
+  finishSwitch?: (folderId: string) => Promise<void>
 }
 
 /** An item as its container's ring holds it: event d, id and key. */
@@ -114,7 +118,7 @@ export async function latest(ctx: WritePorts, kind: number, d: string): Promise<
 
 /** Publish `ev` strictly newer than `prev`, so it replaces it even with clock skew. */
 export function after(ev: UnsignedEvent, prev: { created_at: number } | null): UnsignedEvent {
-  return { ...ev, created_at: Math.max(now(), (prev?.created_at ?? 0) + 1) }
+  return { ...ev, created_at: Math.max(now(), ev.created_at, (prev?.created_at ?? 0) + 1) }
 }
 
 const upsert = (list: RingEntry[], e: RingEntry) => [...list.filter((x) => x.d !== e.d), e]
@@ -237,12 +241,44 @@ export async function updateRing(ctx: WriteContext, folderId: string | null, cha
   throw new SealedWriteError('the folder kept changing on another device; reload and try again')
 }
 
-/** Throws FolderClosedError when the folder's key was replaced since the listing, before anything is published. */
+/**
+ * Before anything is added to a folder. Throws FolderClosedError when its key
+ * was replaced since the listing. When sharing of it, or of one above it, is
+ * being stopped and has come to the switch, that is finished first: a file put
+ * into the new ring now would be missing for the people who stay, who read the
+ * old one until it is closed.
+ */
 async function assertFolderOpen(ctx: WriteContext, folderId: string | null): Promise<void> {
   if (!folderId) return
   const key = await containerKey(ctx, folderId)
-  const ring = await latest(ctx, SEALED_FOLDER_KIND, await ringD(key, folderId))
+  const changed = await changedSince(ctx)
+  const ring = changed.get(await ringD(key, folderId))
+  for (const id of wayTo(ctx, folderId) ?? [folderId]) {
+    const ev = changed.get(await ownerRecordD(ctx.rootKey, stopJobName(id)))
+    const step = ev ? (await openOwnerRecord<StopJob>(ev, ctx.rootKey)).step : 0
+    if (step !== 3 && step !== 4) continue
+    if (!ctx.finishSwitch) throw new SealedWriteError('Sharing of this folder is being stopped. Nothing was changed; finish that first.')
+    await ctx.finishSwitch(id)
+    await namedKey(ctx, folderId) // the keys in use from now on
+    return
+  }
   if (ring) await openRing(ring, key, folderId)
+}
+
+/**
+ * A folder with a share, or with one being taken back, is not deleted: its key
+ * and the list of who has it would be gone, and the files that were in it still
+ * open to these people.
+ */
+export async function assertNotShared(ctx: WriteContext, folderIds: string[]): Promise<void> {
+  const changed = await changedSince(ctx)
+  for (const id of folderIds) {
+    const shares = changed.get(await ownerRecordD(ctx.rootKey, shareListName(id)))
+    const list = shares ? await openOwnerRecord<ShareList>(shares, ctx.rootKey) : ctx.shareLists.get(id)
+    if (list && (list.people.length || list.left.length)) throw new SealedWriteError('This folder, or one in it, is shared, or files that were in it are still open to somebody. Nothing was deleted; stop sharing it first.')
+    const stop = (await readOwner<StopJob>(ctx, stopJobName(id)))
+    if (stop) throw new SealedWriteError('Sharing of this folder, or of one in it, is being stopped. Nothing was deleted; finish that first.')
+  }
 }
 
 // ── Who a folder is shared with ──────────────────────────────────────────
@@ -258,9 +294,14 @@ export async function readOwner<T>(ctx: WriteContext, name: string): Promise<T |
 /** Change one of the owner's own records; null when there is none yet. `change` must be idempotent (see rewrite). */
 export async function updateOwner<T>(ctx: WriteContext, name: string, change: (now: T | null) => T): Promise<T> {
   let next!: T
-  await rewrite(ctx, await ownerRecordD(ctx.rootKey, name), async (current) => {
+  const d = await ownerRecordD(ctx.rootKey, name)
+  await rewrite(ctx, d, async (current) => {
     next = change(current ? await openOwnerRecord<T>(current, ctx.rootKey) : null)
-    return sealOwnerRecord(ctx.rootKey, name, next)
+    const ev = await sealOwnerRecord(ctx.rootKey, name, next)
+    if (current) return ev
+    // Its address may have been used and deleted before: newer than that, or it counts as deleted too.
+    const gone = await ctx.query([{ kinds: [DELETE_KIND], authors: [ctx.pubkey], '#a': [`${SEALED_FOLDER_KIND}:${ctx.pubkey}:${d}`] }])
+    return after(ev, gone.filter((e) => e.pubkey === ctx.pubkey).reduce<SignedEvent | null>((a, b) => (a && a.created_at > b.created_at ? a : b), null))
   })
   return next
 }
@@ -455,6 +496,7 @@ export async function deleteFolder(
   parentId: string | null,
   subtree: { folders: ItemRef[]; files: ItemRef[] },
 ): Promise<void> {
+  await assertNotShared(ctx, [ref.id, ...subtree.folders.map((f) => f.id)])
   // With new keys there are new records, which `subtree` does not name.
   const changed = await changedSince(ctx)
   for (const f of [ref, ...subtree.folders]) {

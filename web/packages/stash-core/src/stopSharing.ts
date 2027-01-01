@@ -166,6 +166,19 @@ export async function stopSharing(
   const ctx = contextOf(ports, snap)
   assertNoOpenStop(snap, ctx, folderId)
 
+  for (const person of removed) {
+    const through = wayUp(ctx, folderId).slice(1).find((id) => ctx.shareLists.get(id)?.people.some((p) => p.pubkey === person))
+    if (!through) continue
+    const name = snap.folders.find((f) => f.id === through)?.name ?? ''
+    throw new StopSharingError(`“${name}” contains this folder and is shared with the same person, so they could still open it. Stop sharing “${name}” first.`)
+  }
+  for (const [id, people] of Object.entries(keep)) {
+    const own = ctx.shareLists.get(id)?.people.map((p) => p.pubkey) ?? []
+    if (id === folderId || !wayUp(ctx, id).includes(folderId) || people.some((p) => !own.includes(p) || !removed.includes(p))) {
+      throw new StopSharingError('Somebody was to keep a subfolder that is not shared with them. Nothing was changed.')
+    }
+  }
+
   const job: StopJob = { folderId, removed: [...new Set(removed)], step: 1, folders: [], keep, kept: [], parts: 0 }
   const queue = [folderId]
   while (queue.length) {
@@ -215,6 +228,17 @@ function keepsOwn(ctx: WriteContext, job: StopJob, folderId: string, person: str
   return false
 }
 
+/**
+ * For a device that wants to write into a folder whose sharing is being stopped
+ * (WriteContext.finishSwitch): the switch and the closing, and no more.
+ */
+export async function finishSwitch(ports: StopPorts, folderId: string): Promise<void> {
+  await Crypto.init()
+  const snap = await ports.drive()
+  const job = snap.stopJobs.get(folderId)
+  if (job && (job.step === 3 || job.step === 4)) await new Stop(ports, job, snap).stepsBefore(5)
+}
+
 /** Go on with a stop, from where any of the owner's devices left it. */
 export async function continueStop(ports: StopPorts, folderId: string, onProgress?: (p: StopProgress) => void): Promise<StopResult> {
   await Crypto.init()
@@ -237,7 +261,8 @@ class Stop {
     this.ctx = contextOf(ports, snap)
   }
 
-  async run(onProgress?: (p: StopProgress) => void): Promise<StopResult> {
+  /** Steps 1 to 7, up to and without `end`. */
+  async stepsBefore(end: number, onProgress?: (p: StopProgress) => void): Promise<void> {
     for (const f of await openInStop(this.ctx, this.job)) this.open.set(f.d, f)
     const steps: Record<number, () => Promise<void>> = {
       1: () => this.copyAll(),
@@ -248,12 +273,16 @@ class Stop {
       6: async () => void (await this.look(true)),
       7: () => this.sendKeys(false),
     }
-    let waited = this.job.step <= 6 // this session does step 6, which waits
-    while (this.job.step < 8) {
+    while (this.job.step < end) {
       onProgress?.({ step: this.job.step, open: this.open.size })
       await steps[this.job.step]()
       await this.setStep(this.job.step + 1)
     }
+  }
+
+  async run(onProgress?: (p: StopProgress) => void): Promise<StopResult> {
+    let waited = this.job.step <= 6 // this session does step 6, which waits
+    await this.stepsBefore(8, onProgress)
     // A session that goes on here waits again: another device may have written a moment ago.
     for (; ; waited = true) {
       await this.replaceFiles(onProgress)
@@ -521,8 +550,12 @@ class Stop {
   private async finish(): Promise<void> {
     const names = [...Array(this.job.parts).keys()].map((n) => partName(this.job.folderId, n))
     const ds = await Promise.all([...names, stopJobName(this.job.folderId)].map((name) => ownerRecordD(this.ctx.rootKey, name)))
-    for (const portion of inPortions(ds.map((d) => `${SEALED_FOLDER_KIND}:${d}`))) {
-      await repeatOnTimeout(() => this.ctx.publish(deletion(this.ctx.pubkey, portion)))
+    for (const portion of inPortions(ds)) {
+      // Not older than what it deletes, or it deletes nothing: a record is dated past the one it replaced.
+      const now = await Promise.all(portion.map((d) => latest(this.ctx, SEALED_FOLDER_KIND, d)))
+      const ev = deletion(this.ctx.pubkey, portion.map((d) => `${SEALED_FOLDER_KIND}:${d}`))
+      ev.created_at = Math.max(ev.created_at, ...now.map((e) => e?.created_at ?? 0))
+      await repeatOnTimeout(() => this.ctx.publish(ev))
     }
   }
 }

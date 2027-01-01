@@ -7,10 +7,10 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { SignedEvent } from './api'
 import { Crypto } from './crypto'
 import { loadOwnDrive, listSharedFolder, type QueryFn } from './drive'
-import { addFile, createFolder, deleteFile, readShareList, updateFile, updateFolder, type WriteContext } from './driveWrite'
+import { addFile, createFolder, deleteFile, deleteFolder, readShareList, updateFile, updateFolder, type WriteContext } from './driveWrite'
 import type { UnsignedEvent } from './relay'
 import { FolderClosedError, openRing, ringD, rootContainerKey, type RingEntry, type SealedFileMeta } from './sealed'
-import { FILES_PER_PART, continueStop, shareFolderWith, stopSharing, type OwnShare, type StopPorts } from './stopSharing'
+import { FILES_PER_PART, continueStop, finishSwitch, shareFolderWith, stopSharing, type OwnShare, type StopPorts } from './stopSharing'
 import type { StashFile } from './types'
 
 const OWNER = 'a'.repeat(64)
@@ -40,8 +40,10 @@ function world() {
     if (ev.kind === 5) {
       for (const t of ev.tags) {
         const [kind, , d] = t[1].split(':')
-        events.delete(`${kind}:${d}`)
+        // As a relay does (NIP-09): not what is newer; and the deletion itself is kept.
+        if ((events.get(`${kind}:${d}`)?.created_at ?? Infinity) <= ev.created_at) events.delete(`${kind}:${d}`)
       }
+      events.set(`5:${ev.id}`, ev)
       return
     }
     const at = `${ev.kind}:${dOf(ev)}`
@@ -52,8 +54,8 @@ function world() {
   const query: QueryFn = async (filters) =>
     [...events.values()].filter((e) =>
       filters.some((f) => {
-        const g = f as { kinds?: number[]; '#d'?: string[]; since?: number; until?: number }
-        return (!g.kinds || g.kinds.includes(e.kind)) && (!g['#d'] || g['#d'].includes(dOf(e)!)) && e.created_at >= (g.since ?? 0) && e.created_at <= (g.until ?? Infinity)
+        const g = f as { kinds?: number[]; '#d'?: string[]; '#a'?: string[]; since?: number; until?: number }
+        return (!g.kinds || g.kinds.includes(e.kind)) && (!g['#d'] || g['#d'].includes(dOf(e)!)) && (!g['#a'] || e.tags.some((t) => t[0] === 'a' && g['#a']!.includes(t[1]))) && e.created_at >= (g.since ?? 0) && e.created_at <= (g.until ?? Infinity)
       }),
     )
   const publish = async (ev: UnsignedEvent) => {
@@ -78,6 +80,7 @@ function world() {
       parents: new Map(snap.folders.map((f) => [f.id, f.parent_id || null])),
       shareLists: snap.shareLists,
       listedAt: Math.floor(Date.now() / 1000),
+      finishSwitch: (id) => finishSwitch(ports, id),
     }
   }
   const ports: StopPorts = {
@@ -411,6 +414,80 @@ describe('stop sharing', () => {
     await expect(stopSharing(s.ports, B.id, [CAROL])).rejects.toThrow(words)
     await expect(shareFolderWith(s.ports, B.id, ALICE)).rejects.toThrow(words)
     await expect(shareFolderWith(s.ports, A.id, CAROL)).rejects.toThrow(words)
+  })
+
+  it('the next person is taken out of the same folder at once, and a share given again', async () => {
+    const { s, A } = await scene()
+    expect(await stopSharing(s.ports, A.id, [ALICE])).toMatchObject({ done: true })
+    expect(await stopSharing(s.ports, A.id, [BOB])).toMatchObject({ done: true })
+    expect(await s.canOpen(BOB)).toEqual([])
+    await shareFolderWith(s.ports, A.id, ALICE)
+    expect(await s.canOpen(ALICE)).toEqual(['a1', 'a2', 'b1'])
+    expect(await stopSharing(s.ports, A.id, [ALICE])).toMatchObject({ done: true })
+    expect(await s.canOpen(ALICE)).toEqual([])
+    expect((await s.drive()).stopJobs.size).toBe(0)
+  })
+
+  it('refused, with the name, while the person has the folder through one above it', async () => {
+    const { s, B } = await scene()
+    await shareFolderWith(s.ports, B.id, ALICE)
+    const before = s.copy()
+    await expect(stopSharing(s.ports, B.id, [ALICE])).rejects.toThrow('“A” contains this folder and is shared with the same person')
+    expect(s.copy()).toEqual(before)
+  })
+
+  it('nobody keeps a subfolder that is not shared with them', async () => {
+    const { s, A, B } = await scene()
+    await shareFolderWith(s.ports, B.id, ALICE)
+    const before = s.copy()
+    for (const keep of [{ [B.id]: [BOB] }, { [B.id]: [CAROL] }, { [A.id]: [ALICE] }, { [idOf(9)]: [ALICE] }]) {
+      await expect(stopSharing(s.ports, A.id, [ALICE], keep)).rejects.toThrow('not shared with them')
+    }
+    expect(s.copy()).toEqual(before)
+  })
+
+  it('a device that finds it at the switch finishes that before it adds a file: those who stay see it at once', async () => {
+    for (const at of ['switched', 'step 4']) {
+      const { s, A, B } = await scene()
+      const root = `30079:${await ringD(await rootContainerKey(ROOT), '')}`
+      const before = s.events.get(root)!.id
+      s.w.after = async () => {
+        const step = (await s.drive()).stopJobs.get(A.id)?.step
+        if (at === 'switched' ? s.events.get(root)!.id !== before : step === 4) throw new Stopped()
+      }
+      await expect(stopSharing(s.ports, A.id, [ALICE])).rejects.toThrow(Stopped)
+      s.w.after = null
+      const other = await s.device()
+      await addFile(other, { key: Crypto.generateKey(), meta: metaOf(idOf(41), 'new', B.id) })
+      expect(await s.canOpen(BOB), at).toContain('new')
+      expect(await s.canOpen(CAROL), at).toContain('new')
+      expect(await s.canOpen(ALICE), at).not.toContain('new')
+      expect((await s.drive()).stopJobs.get(A.id)!.step).toBe(5)
+      expect((await continueStop(s.ports, A.id)).done).toBe(true)
+    }
+  })
+
+  it('a device that cannot finish the switch adds nothing', async () => {
+    const { s, A } = await scene()
+    s.w.after = async () => {
+      if ((await s.drive()).stopJobs.get(A.id)?.step === 4) throw new Stopped()
+    }
+    await expect(stopSharing(s.ports, A.id, [ALICE])).rejects.toThrow(Stopped)
+    s.w.after = null
+    const other = { ...(await s.device()), finishSwitch: undefined }
+    const before = s.w.published
+    await expect(addFile(other, { key: Crypto.generateKey(), meta: metaOf(idOf(41), 'new', A.id) })).rejects.toThrow('finish that first')
+    expect(s.w.published).toBe(before)
+  })
+
+  it('a shared folder, one with a stop open, or one holding such a folder is not deleted', async () => {
+    const { s, A, B } = await scene()
+    const ctx = await s.device()
+    await expect(deleteFolder(ctx, A, null, { folders: [B], files: [] })).rejects.toThrow('stop sharing it first')
+    s.w.failFile = 'b1'
+    await stopSharing(s.ports, B.id, [CAROL])
+    await expect(deleteFolder(await s.device(), { ...B, key: (await s.drive()).folderKeys.get(B.id)! }, A.id, { folders: [], files: [] })).rejects.toThrow('finish that first')
+    expect(await names(s)).toEqual(ALL)
   })
 
   it('an old-shape drive shares nothing', async () => {

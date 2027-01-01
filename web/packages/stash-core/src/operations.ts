@@ -148,6 +148,8 @@ export async function deleteFolders(
   const doomed = withSubfolders(folderIds, drive.folders)
   // An unreadable sealed item names no folder, so it may be in one of these.
   if (notAgreed(drive.unreadable.map((u) => u.d), agreed).length > 0 && [...doomed].some((id) => sealedFolder(id))) throw new FolderContentsUnknownError(drive.unreadable)
+  const sealedDoomed = [...doomed].filter((id) => sealedFolder(id))
+  if (sealedDoomed.length) await Sealed.assertNotShared(await writeContext(), sealedDoomed)
   const at = Math.floor(Date.now() / 1000)
   for (const file of filesUnder(folderIds, drive)) {
     Keys.assertAccount(fence)
