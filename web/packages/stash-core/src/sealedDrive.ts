@@ -15,10 +15,11 @@ import { Keys } from './keys'
 import { Relay } from './relay'
 import type { StashFile, StashFolder } from './types'
 
-let current: { pubkey: string; snap: DriveSnapshot } | null = null
+let current: { pubkey: string; snap: DriveSnapshot; parents: Map<string, string | null>; listedAt: number } | null = null
 
 export function rememberDrive(pubkey: string, snap: DriveSnapshot): void {
-  current = { pubkey, snap }
+  const parents = new Map(snap.folders.filter((f) => f.sealed).map((f) => [f.id, f.parent_id || null]))
+  current = { pubkey, snap, parents, listedAt: Math.floor(Date.now() / 1000) }
 }
 
 export function forgetDrive(): void {
@@ -73,7 +74,7 @@ export async function writeContext(): Promise<WriteContext> {
   const pubkey = authPort.pubkey
   if (!current || !pubkey || current.pubkey !== pubkey) throw new DriveShapeUnknownError()
   const fence = Keys.accountFence() ?? undefined
-  const { folderKeys } = current.snap
+  const { snap: { folderKeys, shareLists }, parents, listedAt } = current
   const rootKey = await Keys.getRootKey()
   Keys.assertAccount(fence)
   return {
@@ -94,6 +95,9 @@ export async function writeContext(): Promise<WriteContext> {
     },
     rootKey,
     folderKeys,
+    parents,
+    shareLists,
+    listedAt,
   }
 }
 
@@ -102,6 +106,11 @@ export function fileRef(file: StashFile): ItemRef {
   const key = file.id ? current?.snap.fileKeys.get(file.id) : undefined
   if (!file.d || !file.id || !key) throw new Error('This file is not in the loaded drive; reload and try again.')
   return { d: file.d as string, id: file.id, key }
+}
+
+/** Keep the key of a file written since the last listing, so that it can be read before the next one. */
+export function rememberFileKey(fileId: string, key: Uint8Array): void {
+  current?.snap.fileKeys.set(fileId, key.slice())
 }
 
 /** A sealed folder's ring reference from the last listing. */

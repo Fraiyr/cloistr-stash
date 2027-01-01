@@ -48,4 +48,8 @@ describe('Shared view opens a folder share', () => {
     expect(BROWSER).toMatch(/saveAsDownload\(data, name\)/)
     expect(BROWSER).not.toMatch(/URL\.createObjectURL\(new Blob\(\[data/)
   })
+
+  it('says so when the owner stopped sharing, instead of an empty folder or an error', () => {
+    expect(VIEW).toMatch(/if \(listed\.closed\) setError\('This folder is no longer shared with you\.'\)/)
+  })
 })

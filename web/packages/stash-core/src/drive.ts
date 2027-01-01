@@ -12,20 +12,23 @@
 import type { SignedEvent } from './api'
 import type { NostrFilter } from './relay'
 import {
+  FolderClosedError,
   SEALED_FILE_KIND,
   SEALED_FOLDER_KIND,
-  folderQ,
   isSealedEvent,
   openFileEvent,
   openFolderEvent,
   openRing,
+  openShareList,
   ringD,
   rootContainerKey,
+  shareListD,
   type Ring,
   type RingEntry,
   type SealedFileMeta,
   type SealedFolderMeta,
   type SealedVersion,
+  type ShareList,
 } from './sealed'
 import type { StashFile, StashFolder } from './types'
 import { Keys } from './keys'
@@ -53,6 +56,10 @@ export interface DriveSnapshot {
    * stored data, so whoever deletes data must count it.
    */
   shadowed: StashFile[]
+  /** Who each shared folder is shared with, by folder id (the owner's own drive only). */
+  shareLists: Map<string, ShareList>
+  /** A folder someone shared with us whose key was replaced: no longer shared with us. */
+  closed?: true
   /**
    * How this drive is written: 'sealed' once its root key ring exists,
    * 'legacy' before that, 'unknown' without the root key (no write may then
@@ -66,6 +73,8 @@ export type DriveShape = 'sealed' | 'legacy' | 'unknown'
 
 const DELETE_KIND = 5
 const DEFAULT_PAGE = 500
+/** How many records one request names. */
+const D_PER_FILTER = 200
 const NOT_DRIVE_FILES = new Set(['root-key', 'cloistr-relays'])
 
 const tag = (ev: SignedEvent, name: string) => ev.tags.find((t) => t[0] === name)?.[1]
@@ -298,7 +307,7 @@ function pushSealedFile(snap: DriveSnapshot, ev: SignedEvent, d: string, key: Ui
 }
 
 function emptySnapshot(): DriveSnapshot {
-  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shape: 'unknown' }
+  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shareLists: new Map(), shape: 'unknown' }
 }
 
 export interface OwnDriveOptions {
@@ -358,6 +367,7 @@ export async function buildOwnDrive(
         ? 'unknown'
         : 'legacy'
     await walkRings([{ id: '', key: rootCK }], sealed, deleted, snap, reached, tombstoned, opts.opener)
+    await readShareLists(snap, rootKey, sealed, deleted)
   }
   const reason = rootKey ? 'not in any key ring' : 'root key unavailable'
   for (const [addr, ev] of sealed) {
@@ -384,6 +394,20 @@ export async function buildOwnDrive(
     snap.unreadable.push({ kind: ev.kind, d, reason })
   }
   return listOnce(snap)
+}
+
+async function readShareLists(snap: DriveSnapshot, rootKey: Uint8Array, sealed: Map<string, SignedEvent>, deleted: Set<string>): Promise<void> {
+  for (const folderId of snap.folderKeys.keys()) {
+    const d = await shareListD(rootKey, folderId)
+    const addr = `${SEALED_FOLDER_KIND}:${d}`
+    const ev = sealed.get(addr)
+    if (!ev || deleted.has(addr)) continue
+    try {
+      snap.shareLists.set(folderId, await openShareList(ev, rootKey))
+    } catch (err) {
+      snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d, reason: `share list: ${(err as Error).message}` })
+    }
+  }
 }
 
 /** One record per file and folder: the sealed one counts from the root ring on, the old one before it. */
@@ -471,9 +495,10 @@ export async function loadOwnDrive(
 }
 
 /**
- * One folder someone shared with us: its files and child folders, from one
- * REQ by the folder's #q and its ring d. Child folders come back with their
- * keys, so opening one is the same call again.
+ * One folder someone shared with us: its ring, then the files and child folders
+ * the ring names, by their d. Never by #q: that is made from the folder's key,
+ * and a folder that got a new key keeps the records it had (specs/folder-sharing).
+ * Child folders come back with their keys, so opening one is the same call again.
  */
 export async function listSharedFolder(
   query: QueryFn,
@@ -482,14 +507,22 @@ export async function listSharedFolder(
   folderKey: Uint8Array,
 ): Promise<DriveSnapshot> {
   const snap = emptySnapshot()
-  const [q, rd] = await Promise.all([folderQ(folderKey, folderId), ringD(folderKey, folderId)])
-  const events = await query([
-    { kinds: [SEALED_FILE_KIND, SEALED_FOLDER_KIND], authors: [owner], '#q': [q] },
-    { kinds: [SEALED_FOLDER_KIND], authors: [owner], '#d': [rd] },
-  ])
+  const rd = await ringD(folderKey, folderId)
   const sealed = new Map<string, SignedEvent>()
-  for (const [addr, ev] of latestByAddress(events.filter((e) => e.pubkey === owner))) {
-    if (isSealedEvent(ev)) sealed.set(addr, ev)
+  const read = async (kind: number, ds: string[]) => {
+    for (let i = 0; i < ds.length; i += D_PER_FILTER) {
+      const events = await query([{ kinds: [kind], authors: [owner], '#d': ds.slice(i, i + D_PER_FILTER) }])
+      for (const [addr, ev] of latestByAddress(events.filter((e) => e.pubkey === owner))) if (isSealedEvent(ev)) sealed.set(addr, ev)
+    }
+  }
+  await read(SEALED_FOLDER_KIND, [rd])
+  const ringEv = sealed.get(`${SEALED_FOLDER_KIND}:${rd}`)
+  if (ringEv) {
+    // null when it does not open: walkRings, below, reports that.
+    const ring = await openRing(ringEv, folderKey, folderId).catch((err) => (err instanceof FolderClosedError ? ('closed' as const) : null))
+    if (ring === 'closed') return { ...snap, closed: true }
+    await read(SEALED_FILE_KIND, ring?.files.map((f) => f.d) ?? [])
+    await read(SEALED_FOLDER_KIND, ring?.folders.map((f) => f.d) ?? [])
   }
   // Only this level: walk the shared folder's ring without descending.
   const one = emptySnapshot()

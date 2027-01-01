@@ -34,6 +34,7 @@ const SEAL_VERSION = 1
 const LABEL_FILE = 'cloistr-stash-meta-v1'
 const LABEL_FOLDER = 'cloistr-stash-folder-meta-v1'
 const LABEL_RING = 'cloistr-stash-ring-v1'
+const LABEL_SHARES = 'cloistr-stash-shares-v1'
 
 export interface SealedVersion {
   sha256: string
@@ -253,7 +254,7 @@ export function openFolderEvent(ev: UnsignedEvent, folderKey: Uint8Array): Promi
 // Ring entries are compact (hex d, id and key) to keep a folder's ring well
 // under the relay's 512 KB event limit: about 5,900 entries per folder.
 type WireEntry = [string, string, string]
-type WireRing = { f: WireEntry[]; c: WireEntry[]; t: [string, number][] }
+type WireRing = { f: WireEntry[]; c: WireEntry[]; t: [string, number][]; closed?: undefined } | { closed: true }
 
 const toWire = (e: RingEntry): WireEntry => [e.d, e.id, Crypto.bytesToHex(e.key)]
 const fromWire = ([d, id, key]: WireEntry): RingEntry => ({ d, id, key: Crypto.hexToBytes(key) })
@@ -284,9 +285,64 @@ export async function openRing(ev: UnsignedEvent, folderKey: Uint8Array, folderI
     throw new Error('not the key ring for this folder (d differs)')
   }
   const wire = await open<WireRing>(folderKey, LABEL_RING, ev)
+  if (wire.closed) throw new FolderClosedError()
   return {
     files: wire.f.map(fromWire),
     folders: wire.c.map(fromWire),
     tombstones: wire.t.map(([d, deletedAt]) => ({ d, deletedAt })),
   }
+}
+
+/** The ring of a folder whose key was replaced: nothing is read from it or added to it again. */
+export class FolderClosedError extends Error {
+  constructor() {
+    super('This folder has new keys since it was loaded. Nothing was changed; reload and try again.')
+    this.name = 'FolderClosedError'
+  }
+}
+
+/**
+ * What replaces a folder's old ring once its key is replaced (specs/folder-sharing,
+ * step 4). Replaced and not deleted: a device that finds no ring starts a new
+ * one, readable with the old key. An app that does not know `closed` finds no
+ * entries in it and fails, so it adds nothing either.
+ */
+export async function sealClosedRing(args: { folderKey: Uint8Array; folderId: string }): Promise<UnsignedEvent> {
+  const d = await ringD(args.folderKey, args.folderId)
+  const wire: WireRing = { closed: true }
+  return {
+    kind: SEALED_FOLDER_KIND,
+    created_at: now(),
+    tags: [['d', d]],
+    content: await seal(args.folderKey, LABEL_RING, SEALED_FOLDER_KIND, d, wire),
+  }
+}
+
+/** Who a folder is shared with, and what left it while it was. For the owner only. */
+export interface ShareList {
+  people: { pubkey: string; since: number }[]
+  /** Files moved out that these people can still open, until they are re-encrypted or deleted. */
+  left: { d: string; id: string; people: string[] }[]
+}
+
+// One record per shared folder, its address and key made from the root key: every
+// device of the owner finds it, nobody else can tell it from a key ring.
+// Sealed here and not by the signer, whose limit (65,535 bytes) is about a
+// thousand files.
+export async function shareListD(rootKey: Uint8Array, folderId: string): Promise<string> {
+  return hmacHex(await subkey(rootKey, LABEL_SHARES), 'stash-shares' + folderId, 32)
+}
+
+export async function sealShareList(rootKey: Uint8Array, folderId: string, list: ShareList): Promise<UnsignedEvent> {
+  const d = await shareListD(rootKey, folderId)
+  return {
+    kind: SEALED_FOLDER_KIND,
+    created_at: now(),
+    tags: [['d', d]],
+    content: await seal(rootKey, LABEL_SHARES, SEALED_FOLDER_KIND, d, list),
+  }
+}
+
+export function openShareList(ev: UnsignedEvent, rootKey: Uint8Array): Promise<ShareList> {
+  return open<ShareList>(rootKey, LABEL_SHARES, ev)
 }

@@ -1,7 +1,7 @@
 // Drive interop Phase 1, step 2: reading a drive from the relay. The owner
 // lists with ONE filter (author + kinds) and builds the tree locally, so the
 // relay never learns parent-to-child edges (conscience 2026-10-16). A
-// recipient lists one shared folder by #q.
+// recipient lists one shared folder by its ring, then by what that names.
 import { describe, it, expect } from 'vitest'
 import { buildOwnDrive, fetchAll, loadOwnDrive, listSharedFolder, type QueryFn } from './drive'
 import {
@@ -292,7 +292,7 @@ describe('fetchAll', () => {
 })
 
 describe('listSharedFolder', () => {
-  it('lists exactly the shared folder in one REQ by #q and the ring d, and reads its files and child folders', async () => {
+  it('lists exactly the shared folder: its ring by d, then what the ring names by d, never by #q', async () => {
     const s = await sampleDrive()
     const asked: Record<string, unknown>[][] = []
     const query: QueryFn = async (filters) => {
@@ -302,11 +302,13 @@ describe('listSharedFolder', () => {
       return s.events.filter((e) => e.tags.some((t) => (t[0] === 'q' && qs.includes(t[1])) || (t[0] === 'd' && ds.includes(t[1]))))
     }
     const list = await listSharedFolder(query, OWNER, s.A.id, s.A.key)
-    // The sealed level is one REQ by #q and ring d; old-shape reads follow it.
-    expect(asked[0]).toEqual([
-      { kinds: [30078, 30079], authors: [OWNER], '#q': [await folderQ(s.A.key, s.A.id)] },
-      { kinds: [30079], authors: [OWNER], '#d': [await ringD(s.A.key, s.A.id)] },
+    // The sealed level first; old-shape reads follow it.
+    expect(asked.slice(0, 3)).toEqual([
+      [{ kinds: [30079], authors: [OWNER], '#d': [await ringD(s.A.key, s.A.id)] }],
+      [{ kinds: [30078], authors: [OWNER], '#d': [s.a1.d, s.gone.d] }],
+      [{ kinds: [30079], authors: [OWNER], '#d': [s.B.d] }],
     ])
+    expect(JSON.stringify(asked)).not.toContain('#q')
     expect(list.files.map((f) => f.name)).toEqual(['alpha.txt'])
     expect(list.folders.map((f) => f.name)).toEqual(['Beta'])
     expect(list.folders.map((f) => f.pubkey)).toEqual([OWNER])

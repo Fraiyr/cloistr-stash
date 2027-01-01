@@ -11,6 +11,9 @@
 //     and published again
 //   - a move republishes the item under its new q and moves its ring entry; a
 //     stale entry left by a race loses to the file's own content (reader)
+//   - a folder whose key was replaced has a closed ring (specs/folder-sharing):
+//     nothing is written for it, and a write that crossed with the replacing is
+//     carried into the ring its parent names now
 //   - a permanent delete is a kind 5 of the item event plus a ring tombstone
 //
 // The owner_key envelope on a sealed file is bound to the event's d, not the
@@ -23,30 +26,37 @@
 import { inPortions, repeatOnTimeout } from './deletions'
 import type { SignedEvent } from './api'
 import { Crypto } from './crypto'
-import type { QueryFn } from './drive'
+import { fetchAll, type QueryFn } from './drive'
 import type { UnsignedEvent } from './relay'
 import {
+  FolderClosedError,
   SEALED_FILE_KIND,
   SEALED_FOLDER_KIND,
   folderQ,
   openFileEvent,
   openFolderEvent,
   openRing,
+  openShareList,
   randomD,
   ringD,
   rootContainerKey,
   sealFileEvent,
   sealFolderEvent,
   sealRing,
+  sealShareList,
+  shareListD,
   type Ring,
   type RingEntry,
   type SealedFileMeta,
   type SealedFolderMeta,
+  type ShareList,
 } from './sealed'
 
 const DELETE_KIND = 5
 /** Publish attempts for one ring change when other writers keep replacing the ring. */
 const RING_ATTEMPTS = 3
+/** How far another device's clock may be behind when asking for what changed since the listing. */
+const SKEW_SECONDS = 86_400
 
 export interface WritePorts {
   pubkey: string
@@ -62,6 +72,12 @@ export interface WriteContext extends WritePorts {
   rootKey: Uint8Array
   /** Folder keys learned from the rings (DriveSnapshot.folderKeys), by folder id. */
   folderKeys: Map<string, Uint8Array>
+  /** Each folder's parent (null at the root), by folder id. */
+  parents: Map<string, string | null>
+  /** Who each shared folder is shared with (DriveSnapshot.shareLists). */
+  shareLists: Map<string, ShareList>
+  /** When that listing was read, in seconds. */
+  listedAt: number
 }
 
 /** An item as its container's ring holds it: event d, id and key. */
@@ -103,24 +119,181 @@ function after(ev: UnsignedEvent, prev: { created_at: number } | null): Unsigned
 const upsert = (list: RingEntry[], e: RingEntry) => [...list.filter((x) => x.d !== e.d), e]
 const without = (list: RingEntry[], d: string) => list.filter((x) => x.d !== d)
 
+const sameKey = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i])
+
 /**
- * Read-merge-write one container's ring. `change` must be idempotent: it is
- * applied again on top of any ring another writer published in between.
+ * Read-merge-write one record that is replaced whole. `next` must be idempotent:
+ * it is applied again on top of any version another device published in between.
  */
-async function updateRing(ctx: WriteContext, folderId: string | null, change: (ring: Ring) => Ring): Promise<void> {
-  const id = folderId ?? ''
-  const key = await containerKey(ctx, folderId)
-  const d = await ringD(key, id)
+async function rewrite(ctx: WriteContext, d: string, next: (current: SignedEvent | null) => Promise<UnsignedEvent>): Promise<void> {
   for (let attempt = 1; attempt <= RING_ATTEMPTS; attempt++) {
     const current = await latest(ctx, SEALED_FOLDER_KIND, d)
-    const ring = current ? await openRing(current, key, id) : { files: [], folders: [], tombstones: [] }
-    const next = change(ring)
-    const mine = await ctx.publish(after(await sealRing({ folderKey: key, folderId: id, ...next }), current))
-    // Another device may have replaced the ring between our read and write.
+    const mine = await ctx.publish(after(await next(current), current))
+    // Another device may have replaced it between our read and write.
     const check = await latest(ctx, SEALED_FOLDER_KIND, d)
     if (!check || check.id === mine.id) return
   }
   throw new SealedWriteError('the folder kept changing on another device; reload and try again')
+}
+
+/** Folder ids from the root's child down to `folderId`; null when the listing does not know the way. */
+function wayTo(ctx: WriteContext, folderId: string): string[] | null {
+  const way: string[] = []
+  for (let id: string | null | undefined = folderId; id; id = ctx.parents.get(id)) {
+    if (way.includes(id) || !ctx.parents.has(id)) return null
+    way.unshift(id)
+  }
+  return way
+}
+
+/**
+ * Folder records, rings and share lists written since the listing, newest per d.
+ * One filter without any d: asking for the rings on the way to a folder would
+ * tell the relay which folders lie in which.
+ */
+async function changedSince(ctx: WriteContext): Promise<Map<string, SignedEvent>> {
+  const events = await fetchAll(ctx.query, { kinds: [SEALED_FOLDER_KIND], authors: [ctx.pubkey], since: ctx.listedAt - SKEW_SECONDS })
+  const out = new Map<string, SignedEvent>()
+  for (const ev of events) {
+    const d = ev.tags.find((t) => t[0] === 'd')?.[1]
+    if (ev.pubkey !== ctx.pubkey || ev.kind !== SEALED_FOLDER_KIND || d === undefined) continue
+    const had = out.get(d)
+    if (!had || ev.created_at > had.created_at || (ev.created_at === had.created_at && ev.id < had.id)) out.set(d, ev)
+  }
+  return out
+}
+
+/**
+ * The key the rings name for a folder now, from the root down; null when that
+ * cannot be told. Every key on the way that is new is taken into `ctx`.
+ */
+async function namedKey(ctx: WriteContext, folderId: string): Promise<Uint8Array | null> {
+  const way = wayTo(ctx, folderId)
+  if (!way) return null
+  const changed = await changedSince(ctx)
+  let id = ''
+  let key = await rootContainerKey(ctx.rootKey)
+  let replaced = false
+  for (const child of way) {
+    const ring = changed.get(await ringD(key, id))
+    const known = ctx.folderKeys.get(child)
+    let named: Uint8Array | undefined
+    if (ring) named = (await openRing(ring, key, id)).folders.find((f) => f.id === child)?.key
+    // A ring not written since the listing still names what the listing read. A
+    // new ring is always newer than it, so one that is missing tells nothing.
+    else if (!replaced) named = known
+    if (!named) return null
+    if (!known || !sameKey(named, known)) {
+      replaced = true
+      ctx.folderKeys.set(child, named)
+    }
+    id = child
+    key = named
+  }
+  return key
+}
+
+/**
+ * Change one container's ring, and make sure it is the ring in use: another
+ * device may have replaced the folder's key meanwhile. Then the change goes into
+ * the new ring as well. True when it was also written to the old one, where
+ * somebody who lost access can have read the keys in it.
+ */
+async function updateRing(ctx: WriteContext, folderId: string | null, change: (ring: Ring) => Ring): Promise<boolean> {
+  const id = folderId ?? ''
+  let key = await containerKey(ctx, folderId)
+  let wroteOld = false
+  for (let attempt = 1; attempt <= RING_ATTEMPTS; attempt++) {
+    let wrote = false
+    let closed: FolderClosedError | null = null
+    try {
+      await rewrite(ctx, await ringD(key, id), async (current) => {
+        const ring = current ? await openRing(current, key, id) : { files: [], folders: [], tombstones: [] }
+        const ev = await sealRing({ folderKey: key, folderId: id, ...change(ring) })
+        wrote = true
+        return ev
+      })
+    } catch (err) {
+      if (!(err instanceof FolderClosedError)) throw err
+      closed = err
+    }
+    if (!id) return false
+    let named: Uint8Array | null = null
+    try {
+      named = await namedKey(ctx, id)
+    } catch (err) {
+      // The change is written. Whoever replaces a folder's key looks for writes
+      // that crossed with it, so this look being unable to read loses nothing.
+      if (!closed) console.warn('Stash: could not check whether the folder has new keys', err)
+    }
+    if (!named || sameKey(named, key)) {
+      if (closed) throw closed
+      return wroteOld
+    }
+    wroteOld ||= wrote
+    key = named
+  }
+  throw new SealedWriteError('the folder kept changing on another device; reload and try again')
+}
+
+/** Throws FolderClosedError when the folder's key was replaced since the listing, before anything is published. */
+async function assertFolderOpen(ctx: WriteContext, folderId: string | null): Promise<void> {
+  if (!folderId) return
+  const key = await containerKey(ctx, folderId)
+  const ring = await latest(ctx, SEALED_FOLDER_KIND, await ringD(key, folderId))
+  if (ring) await openRing(ring, key, folderId)
+}
+
+// ── Who a folder is shared with ──────────────────────────────────────────
+
+const noShares = (): ShareList => ({ people: [], left: [] })
+
+/** A folder's share list as the relay has it now. */
+export async function readShareList(ctx: WriteContext, folderId: string): Promise<ShareList> {
+  const ev = await latest(ctx, SEALED_FOLDER_KIND, await shareListD(ctx.rootKey, folderId))
+  return ev ? openShareList(ev, ctx.rootKey) : noShares()
+}
+
+/** Change a folder's share list. `change` must be idempotent (see rewrite). */
+export async function updateShareList(ctx: WriteContext, folderId: string, change: (list: ShareList) => ShareList): Promise<void> {
+  let next = noShares()
+  await rewrite(ctx, await shareListD(ctx.rootKey, folderId), async (current) => {
+    next = change(current ? await openShareList(current, ctx.rootKey) : noShares())
+    return sealShareList(ctx.rootKey, folderId, next)
+  })
+  ctx.shareLists.set(folderId, next)
+}
+
+/**
+ * Before a file leaves a shared folder: note it there as still open to the
+ * folder's people, who keep its key until it is re-encrypted. Counts for every
+ * shared folder the file is in now and will not be in afterwards.
+ */
+async function noteLeaving(ctx: WriteContext, ref: ItemRef, from: string | null, to: string | null): Promise<void> {
+  if (!from) return
+  const stays = new Set(to ? (wayTo(ctx, to) ?? [to]) : [])
+  const leaves = (wayTo(ctx, from) ?? [from]).filter((id) => !stays.has(id))
+  if (!leaves.length) return
+  const changed = await changedSince(ctx)
+  for (const folderId of leaves) {
+    const ev = changed.get(await shareListD(ctx.rootKey, folderId))
+    const list = ev ? await openShareList(ev, ctx.rootKey) : ctx.shareLists.get(folderId)
+    if (!list?.people.length) continue
+    await updateShareList(ctx, folderId, (l) => {
+      const before = l.left.find((x) => x.d === ref.d)?.people ?? []
+      const people = [...new Set([...before, ...l.people.map((p) => p.pubkey)])]
+      return { ...l, left: [...l.left.filter((x) => x.d !== ref.d), { d: ref.d, id: ref.id, people }] }
+    })
+  }
+}
+
+/** Files that are gone for good are open to nobody: take them off every list that names them. */
+async function forgetLeft(ctx: WriteContext, ds: string[]): Promise<void> {
+  const gone = new Set(ds)
+  for (const [folderId, list] of [...ctx.shareLists]) {
+    if (!list.left.some((x) => gone.has(x.d))) continue
+    await updateShareList(ctx, folderId, (l) => ({ ...l, left: l.left.filter((x) => !gone.has(x.d)) }))
+  }
 }
 
 /** Whether this drive is written sealed: its root key ring exists (the migration, or a new drive, made it). */
@@ -134,26 +307,29 @@ export async function isSealedDrive(ports: WritePorts, rootKey: Uint8Array): Pro
 /**
  * Add a file whose blob is already uploaded, encrypted with `key`. Publishes
  * the file event first (with its owner envelope, so the owner never loses it),
- * then the container's ring entry.
+ * then the container's ring entry. `exposed`: somebody who just lost access to
+ * the folder can have read the key, so the caller gives the file a new one.
  */
 export async function addFile(
   ctx: WriteContext,
   args: { key: Uint8Array; meta: SealedFileMeta },
-): Promise<ItemRef> {
+): Promise<ItemRef & { exposed: boolean }> {
   const ref: ItemRef = { d: randomD(), id: args.meta.id, key: args.key }
   const folderId = args.meta.folderId || null
+  await assertFolderOpen(ctx, folderId)
   const q = await folderQ(await containerKey(ctx, folderId), folderId ?? '')
   const ownerEnvelope = await ctx.wrapForOwner(ref.key, ref.d)
   await ctx.publish(await sealFileEvent({ d: ref.d, q, fileKey: ref.key, meta: { ...args.meta, folderId }, ownerEnvelope }))
-  await updateRing(ctx, folderId, (r) => ({ ...r, files: upsert(r.files, ref) }))
-  return ref
+  const exposed = await updateRing(ctx, folderId, (r) => ({ ...r, files: upsert(r.files, ref) }))
+  return { ...ref, exposed }
 }
 
 /**
  * Change a file's sealed metadata: rename, trash or restore (deletedAt), tags,
  * a new version, or a move (folderId). The change applies to the file's
  * CURRENT event; nothing is published unless it loaded and opened. A move
- * republishes under the new folder's q and moves the ring entry.
+ * republishes under the new folder's q and moves the ring entry, after noting
+ * the file in the shared folders it leaves.
  */
 export async function updateFile(
   ctx: WriteContext,
@@ -168,6 +344,10 @@ export async function updateFile(
   const from = meta.folderId || null
   const to = next.folderId || null
   next.folderId = to
+  if (from !== to) {
+    await assertFolderOpen(ctx, to)
+    await noteLeaving(ctx, ref, from, to)
+  }
   // Wrapped afresh, never copied from the relay's copy: the relay client does
   // not verify signatures, so a relay could hand back a broken envelope that
   // every later edit would then keep.
@@ -202,6 +382,7 @@ export async function deleteFile(ctx: WriteContext, ref: Pick<ItemRef, 'd'>, fol
     files: without(r.files, ref.d),
     tombstones: r.tombstones.some((t) => t.d === ref.d) ? r.tombstones : [...r.tombstones, { d: ref.d, deletedAt: now() }],
   }))
+  await forgetLeft(ctx, [ref.d])
 }
 
 // ── Folders ──────────────────────────────────────────────────────────────
@@ -212,15 +393,26 @@ export async function createFolder(
   args: { id: string; name: string; parentId: string | null; description?: string },
 ): Promise<ItemRef> {
   await Crypto.init()
-  const ref: ItemRef = { d: randomD(), id: args.id, key: Crypto.generateKey() }
   const parentId = args.parentId || null
-  const q = await folderQ(await containerKey(ctx, parentId), parentId ?? '')
   const meta: SealedFolderMeta = { id: args.id, name: args.name, parentId, description: args.description }
-  await ctx.publish(await sealFolderEvent({ d: ref.d, q, folderKey: ref.key, meta }))
-  await updateRing(ctx, parentId, (r) => ({ ...r, folders: upsert(r.folders, ref) }))
-  // From here on its children are written with this key.
-  ctx.folderKeys.set(ref.id, ref.key)
-  return ref
+  for (let attempt = 1; attempt <= RING_ATTEMPTS; attempt++) {
+    const ref: ItemRef = { d: randomD(), id: args.id, key: Crypto.generateKey() }
+    await assertFolderOpen(ctx, parentId)
+    const q = await folderQ(await containerKey(ctx, parentId), parentId ?? '')
+    await ctx.publish(await sealFolderEvent({ d: ref.d, q, folderKey: ref.key, meta }))
+    const exposed = await updateRing(ctx, parentId, (r) => ({ ...r, folders: upsert(r.folders, ref) }))
+    if (!exposed) {
+      // From here on its children are written with this key.
+      ctx.folderKeys.set(ref.id, ref.key)
+      ctx.parents.set(ref.id, parentId)
+      return ref
+    }
+    // Somebody who just lost access to the parent can have read this key, and
+    // would read everything put in later: take it back, and again with another.
+    await ctx.publish(deletion(ctx.pubkey, [`${SEALED_FOLDER_KIND}:${ref.d}`]))
+    await updateRing(ctx, parentId, (r) => ({ ...r, folders: without(r.folders, ref.d) }))
+  }
+  throw new SealedWriteError('the folder kept changing on another device; reload and try again')
 }
 
 /** Rename a folder (or change its description) on its CURRENT event. */
@@ -229,6 +421,8 @@ export async function updateFolder(
   ref: ItemRef,
   change: (meta: SealedFolderMeta) => SealedFolderMeta,
 ): Promise<SealedFolderMeta> {
+  // Its record under the old key is no longer the one in use.
+  await assertFolderOpen(ctx, ref.id)
   const current = await latest(ctx, SEALED_FOLDER_KIND, ref.d)
   if (!current) throw new SealedWriteError('the relay has no record of this folder; nothing was changed')
   const meta = await openFolderEvent(current, ref.key)
@@ -253,6 +447,12 @@ export async function deleteFolder(
   parentId: string | null,
   subtree: { folders: ItemRef[]; files: ItemRef[] },
 ): Promise<void> {
+  // With new keys there are new records, which `subtree` does not name.
+  const changed = await changedSince(ctx)
+  for (const f of [ref, ...subtree.folders]) {
+    const ring = changed.get(await ringD(f.key, f.id))
+    if (ring) await openRing(ring, f.key, f.id)
+  }
   const addrs = subtree.files.map((f) => `${SEALED_FILE_KIND}:${f.d}`)
   for (const f of [ref, ...subtree.folders].reverse()) {
     addrs.push(`${SEALED_FOLDER_KIND}:${await ringD(f.key, f.id)}`, `${SEALED_FOLDER_KIND}:${f.d}`)
@@ -263,6 +463,7 @@ export async function deleteFolder(
     folders: without(r.folders, ref.d),
     tombstones: r.tombstones.some((t) => t.d === ref.d) ? r.tombstones : [...r.tombstones, { d: ref.d, deletedAt: now() }],
   }))
+  await forgetLeft(ctx, subtree.files.map((f) => f.d))
   for (const f of [ref, ...subtree.folders]) ctx.folderKeys.delete(f.id)
 }
 

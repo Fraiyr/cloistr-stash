@@ -71,7 +71,8 @@ export function SharedFolderView({
           return
         }
         held.current.push(...keys)
-        setSnap(listed)
+        if (listed.closed) setError('This folder is no longer shared with you.')
+        else setSnap(listed)
       } catch (err) {
         if (mine !== generation.current) return
         console.error('Shared folder listing failed', err)

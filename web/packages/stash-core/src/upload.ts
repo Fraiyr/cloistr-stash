@@ -16,8 +16,10 @@ import { authPort, getSigner } from './authBridge'
 import { Relay } from './relay'
 import { Search } from './search'
 import type { StashFile } from './types'
-import { addFile as addSealedFile } from './driveWrite'
-import { writeContext, writesSealed } from './sealedDrive'
+import { addFile as addSealedFile, type WriteContext } from './driveWrite'
+import type { SealedFileMeta } from './sealed'
+import { rememberFileKey, writeContext, writesSealed } from './sealedDrive'
+import { Sharing } from './sharing'
 import { fileKeyFor } from './fileKey'
 
 export type UploadStatus =
@@ -199,14 +201,14 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
             emit(item)
           },
         })
-        const sha256 = (result.sha256 as string) || encryptedHash
+        let sha256 = (result.sha256 as string) || encryptedHash
 
         if (authPort.isConnected && sealed) {
           item.status = 'publishing'
           emit(item)
           const ctx = await writeContext()
           Keys.assertAccount(fence)
-          await addSealedFile(ctx, {
+          const added = await addUploaded(ctx, {
             key: fileKey,
             meta: {
               id: item.fileId,
@@ -219,6 +221,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
               mimeType: item.file.type || 'application/octet-stream',
             },
           })
+          item.fileId = added.id
+          sha256 = added.sha256
         } else if (authPort.isConnected) {
           item.status = 'publishing'
           emit(item)
@@ -291,6 +295,40 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
 }
 
 /**
+ * Add an uploaded file to the sealed drive. If its folder got new keys at that
+ * moment, somebody who lost access can have read the file's key: it is stored
+ * again under another one, and that copy is the file from then on.
+ */
+async function addUploaded(ctx: WriteContext, args: { key: Uint8Array; meta: SealedFileMeta }): Promise<{ id: string; sha256: string }> {
+  const { meta } = args
+  const ref = await addSealedFile(ctx, args)
+  if (!ref.exposed) return meta
+  try {
+    rememberFileKey(ref.id, ref.key)
+    const done = await Sharing.revokeAndReencryptFile({
+      sealed: true,
+      d: ref.d,
+      id: meta.id,
+      file_id: meta.id,
+      name: meta.name,
+      folder_id: meta.folderId ?? '',
+      sha256: meta.sha256,
+      size: meta.size,
+      mime_type: meta.mimeType,
+      encrypted: true,
+      pubkey: ctx.pubkey,
+    })
+    return { id: done.newFileId, sha256: done.newHash }
+  } catch (err) {
+    if (err instanceof AccountChangedError) throw err
+    // The file is saved and readable. Replacing the folder's keys is not
+    // finished before it has looked for files added meanwhile, and counts this one.
+    console.warn('Upload: a file added while its folder got new keys was not encrypted again yet', err)
+    return meta
+  }
+}
+
+/**
  * Encrypt a raw Uint8Array and upload it as an encrypted file.
  *
  * This is the analog of the legacy `Upload.uploadEncryptedFile(data, name, mimeType, folderId)`
@@ -333,7 +371,7 @@ export async function uploadEncryptedBytes(
     if (authPort.isConnected && sealed) {
       const ctx = await writeContext()
       Keys.assertAccount(fence)
-      await addSealedFile(ctx, {
+      await addUploaded(ctx, {
         key: fileKey,
         meta: {
           id: fileId,
