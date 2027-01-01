@@ -38,7 +38,8 @@ const event = { id: 'e'.repeat(64), pubkey: 'p', kind: 1, created_at: 1, tags: [
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  vi.spyOn(Math, 'random').mockReturnValue(0)
+  let n = 0 // next to nothing, but never the same: request ids are made from it too
+  vi.spyOn(Math, 'random').mockImplementation(() => ++n * 1e-9)
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   made.length = 0
