@@ -314,6 +314,7 @@ function pushSealedFile(snap: DriveSnapshot, ev: SignedEvent, d: string, key: Ui
     deleted_at: m.deletedAt,
     tags: m.userTags ?? [],
     versions: m.versions,
+    ...(m.replaces ? { replaces: m.replaces } : {}),
     owner_key: tag(ev, 'owner_key'),
     pubkey: ev.pubkey,
     created_at: ev.created_at,

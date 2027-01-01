@@ -85,6 +85,8 @@ export interface BlobUse {
   unread: number
   /** Their record ids. */
   unreadIds: string[]
+  /** The drive this was read from. */
+  drive: DriveSnapshot
 }
 
 /**
@@ -134,7 +136,7 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
     }
   }
   const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
-  return { hashes: used, plainIds, sealed: unread > 0 || [...drive.files, ...drive.shadowed].some((f) => f.sealed === true), unread, unreadIds }
+  return { hashes: used, plainIds, sealed: unread > 0 || [...drive.files, ...drive.shadowed].some((f) => f.sealed === true), unread, unreadIds, drive }
 }
 
 /**

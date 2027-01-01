@@ -50,6 +50,6 @@ describe('Shared view opens a folder share', () => {
   })
 
   it('says so when the owner stopped sharing, instead of an empty folder or an error', () => {
-    expect(VIEW).toMatch(/if \(listed\.closed\) setError\('This folder is no longer shared with you\.'\)/)
+    expect(VIEW).toMatch(/if \(!now \|\| \(sameTop && next\.length === 1\)\) return setError\('This folder is no longer shared with you\.'\)/)
   })
 })

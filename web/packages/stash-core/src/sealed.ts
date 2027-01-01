@@ -57,6 +57,12 @@ export interface SealedFileMeta {
   userTags?: string[]
   versions?: SealedVersion[]
   deletedAt?: number
+  /**
+   * The id of the file this one is the newly encrypted copy of, when sharing was
+   * stopped. Any device that finds both knows that the original is what is left
+   * to remove, and makes no second copy.
+   */
+  replaces?: string
 }
 
 export interface SealedFolderMeta {

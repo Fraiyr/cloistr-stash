@@ -1,0 +1,382 @@
+// specs/folder-sharing, "Stop sharing", the whole way: the real sharing,
+// re-encryption, writer and readers. Only relay, file server and signer are
+// stand-ins. stopSharing.test.ts has the cases of the job itself; here it is
+// what reaches the relay and the file server, and that a person opens contents.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SignedEvent } from './api'
+
+type F = { kinds?: number[]; authors?: string[]; since?: number; until?: number; '#d'?: string[]; '#a'?: string[]; '#p'?: string[] }
+
+const { ME, ROOT, relay, blobs, hook } = vi.hoisted(() => ({
+  ME: 'a'.repeat(64),
+  ROOT: new Uint8Array(32).fill(1),
+  relay: { events: [] as SignedEvent[] },
+  blobs: new Map<string, Uint8Array>(),
+  hook: { as: 'a'.repeat(64), after: null as null | (() => Promise<void>), seq: 0, no44: false, used04: 0, refuseDelete: false, noIndex: false },
+}))
+const ALICE = 'b'.repeat(64) // removed
+const BOB = 'c'.repeat(64) // stays
+const CAROL = 'd'.repeat(64) // has the subfolder only
+
+const dOf = (e: { tags: string[][] }) => e.tags.find((t) => t[0] === 'd')?.[1]
+const addr = (e: SignedEvent) => `${e.kind}:${e.pubkey}:${dOf(e)}`
+function store(ev: SignedEvent) {
+  if (ev.kind === 5) {
+    const gone = new Set(ev.tags.filter((t) => t[0] === 'a').map((t) => t[1]))
+    relay.events = relay.events.filter((e) => e.kind === 5 || !gone.has(addr(e)) || e.created_at > ev.created_at)
+  } else {
+    const had = relay.events.find((e) => e.kind !== 5 && addr(e) === addr(ev))
+    if (had && (had.created_at > ev.created_at || (had.created_at === ev.created_at && had.id < ev.id))) return
+    relay.events = relay.events.filter((e) => e !== had)
+  }
+  relay.events.push(ev)
+}
+const sign = (e: object) => ({ ...e, pubkey: hook.as, id: (++hook.seq).toString(16).padStart(64, '0'), sig: 's' }) as SignedEvent
+
+vi.mock('./relay', () => {
+  const has = (e: SignedEvent, name: string, want?: string[]) => !want || e.tags.some((t) => t[0] === name && want.includes(t[1]))
+  const query = async (filters: F[]) =>
+    relay.events.filter((e) =>
+      filters.some(
+        (f) =>
+          (!f.kinds || f.kinds.includes(e.kind)) &&
+          (!f.authors || f.authors.includes(e.pubkey)) &&
+          has(e, 'd', f['#d']) && has(e, 'a', f['#a']) && has(e, 'p', f['#p']) &&
+          e.created_at >= (f.since ?? 0) &&
+          e.created_at <= (f.until ?? Infinity),
+      ),
+    )
+  return { Relay: { query, subscribe: async (f: F) => (hook.noIndex ? Promise.reject(new Error('timeout')) : query([f])) } }
+})
+vi.mock('./authBridge', () => {
+  // Opens for the two people it is between, as NIP-44 does.
+  const seal = async (to: string, text: string) => `44:${[hook.as, to].sort().join(':')}:${btoa(text)}`
+  const unseal = async (peer: string, text: string) => {
+    const [, a, b, body] = text.split(':')
+    if ([hook.as, peer].sort().join(':') !== `${a}:${b}`) throw new Error('not for us')
+    return atob(body)
+  }
+  const authPort = {
+    isConnected: true,
+    get pubkey() {
+      return hook.as
+    },
+    nip44Encrypt: (to: string, text: string) => (hook.no44 ? Promise.reject(new Error('signer:no-nip44')) : seal(to, text)),
+    nip44Decrypt: unseal,
+    nip04Encrypt: (to: string, text: string) => (hook.used04++, seal(to, text)),
+    nip04Decrypt: unseal,
+    createUploadAuth: async () => 'Nostr x',
+    signEvent: async (e: object) => sign(e),
+    publishEvent: async (e: SignedEvent) => {
+      store(e)
+      await hook.after?.()
+    },
+  }
+  return { authPort, getSigner: () => ({ getPublicKey: async () => hook.as }) }
+})
+vi.mock('./api', async (real) => ({
+  ...(await real<object>()),
+  API: {
+    uploadFile: async (file: Blob) => {
+      const { Crypto } = await import('./crypto')
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const sha256 = await Crypto.hash(bytes)
+      blobs.set(sha256, bytes)
+      return { sha256 }
+    },
+    getDownloadURL: (sha: string) => `https://blossom.test/${sha}`,
+    deleteFile: async (sha: string) => {
+      if (hook.refuseDelete) throw new Error('file server away')
+      if (!blobs.delete(sha)) throw Object.assign(new Error('gone'), { status: 404 })
+      await hook.after?.()
+    },
+  },
+}))
+vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
+vi.mock('./keys', async (orig) => {
+  const real = (await orig()) as { Keys: Record<string, unknown> }
+  const { authPort } = await import('./authBridge')
+  return {
+    ...real,
+    Keys: Object.assign(real.Keys, {
+      auth: authPort,
+      userPubkey: ME,
+      getRootKey: async () => ROOT,
+      accountFence: () => ({ pubkey: hook.as }),
+      assertAccount: () => {},
+      wrapFileKeyForOwner: async (k: Uint8Array, s: string) => `env.${s}.${btoa(String.fromCharCode(...k))}`,
+      unwrapFileKeyFromOwner: async (e: string, s: string) => {
+        const [, subject, key] = e.split('.')
+        if (subject !== s || hook.as !== ME) throw new Error('not for this record')
+        return Uint8Array.from(atob(key), (c) => c.charCodeAt(0))
+      },
+    }),
+  }
+})
+
+import { Crypto } from './crypto'
+import { loadOwnDrive, type DriveSnapshot } from './drive'
+import { createFolder, updateFile, withNewVersion } from './driveWrite'
+import { Keys } from './keys'
+import { Relay } from './relay'
+import { fileRef, forgetDrive, rememberDrive, writeContext } from './sealedDrive'
+import { SHARE_KIND, Sharing, type DecryptedIncomingShare } from './sharing'
+import { stopPorts } from './stopPorts'
+import { continueStop, shareFolderWith, stopSharing, type StopPorts } from './stopSharing'
+import type { StashFile } from './types'
+import { uploadFiles } from './upload'
+
+const local = new Map<string, string>()
+class Stopped extends Error {}
+const A = '1'.repeat(32)
+const B = '2'.repeat(32)
+const NAMES = ['a1', 'a2', 'b1', 'r1']
+
+const load = async () => {
+  const drive = await loadOwnDrive((f) => Relay.query(f), ME, ROOT, { unwrapOwner: (e, d) => Keys.unwrapFileKeyFromOwner(e as never, d, null) })
+  rememberDrive(ME, drive)
+  return drive
+}
+const ports = async (): Promise<StopPorts> => ({ ...(await stopPorts()), wait: async () => {} })
+const named = (drive: DriveSnapshot, name: string) => drive.files.find((f) => f.name === name) as StashFile
+
+/** What somebody can open now, contents and all, as the Shared view does it. Each item once per share that opens it. */
+async function opens(who: string): Promise<string[]> {
+  hook.as = who
+  const { after } = hook
+  hook.after = null
+  try {
+    const out: string[] = []
+    const check = (name: string, data: Uint8Array) => {
+      expect(new TextDecoder().decode(data)).toBe(`contents of ${name}`)
+      out.push(name)
+    }
+    const walk = async (folderId: string, key: Uint8Array): Promise<void> => {
+      const l = await Sharing.browseSharedFolder(ME, folderId, key)
+      for (const f of l.files) {
+        const got = await Sharing.downloadFromSharedFolder(f, l.fileKeys.get(f.id!)!).catch(() => null)
+        if (got) check(f.name, got.data)
+      }
+      for (const f of l.folders) await walk(f.id, l.folderKeys.get(f.id)!)
+    }
+    for (const s of await Sharing.listIncomingShares()) {
+      const type = (s.content as { type: string }).type
+      if (type === 'folder') {
+        const { folderId, key } = await Sharing.sharedFolderKey(s)
+        await walk(folderId, key)
+      } else {
+        const got = await Sharing.downloadSharedFile(s).catch(() => null)
+        if (got) check(got.name, got.data)
+      }
+    }
+    return out.sort()
+  } finally {
+    hook.as = ME
+    hook.after = after
+  }
+}
+
+beforeEach(async () => {
+  await Crypto.init()
+  Object.assign(hook, { as: ME, after: null, no44: false, used04: 0, refuseDelete: false, noIndex: false })
+  vi.stubGlobal('localStorage', { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) })
+  vi.stubGlobal('fetch', async (url: string) => {
+    const bytes = blobs.get(url.split('/').pop()!)
+    return new Response((bytes as BodyInit) ?? null, { status: bytes ? 200 : 404 })
+  })
+  await scene()
+})
+
+/** A (Alice and Bob): a1, a2; in it B (Carol): b1. Outside: r1. Alice and Bob were also sent a1 by itself. */
+async function scene() {
+  relay.events = []
+  blobs.clear()
+  forgetDrive()
+  otherDevice()
+  await load()
+  await createFolder(await writeContext(), { id: A, name: 'A', parentId: null })
+  await load()
+  await createFolder(await writeContext(), { id: B, name: 'B', parentId: A })
+  await load()
+  for (const [name, folder] of [['a1', A], ['a2', A], ['b1', B], ['r1', null]] as const) {
+    await uploadFiles([new File([`contents of ${name}`], name)], { folderId: folder } as never)
+  }
+  const drive = await load()
+  await shareFolderWith(await ports(), A, ALICE)
+  await shareFolderWith(await ports(), A, BOB)
+  await shareFolderWith(await ports(), B, CAROL)
+  await Sharing.shareFile(named(drive, 'a1'), ALICE)
+  await Sharing.shareFile(named(drive, 'a1'), BOB)
+}
+/** What only this browser knows is gone. */
+function otherDevice() {
+  forgetDrive()
+  for (const id of Object.keys(JSON.parse(local.get('cloistr-stash-pending-revokes') ?? '{}'))) Sharing.clearPendingRevoke(id)
+}
+
+async function assertStopped() {
+  const drive = await load()
+  expect(drive.files.map((f) => f.name).sort()).toEqual(NAMES)
+  expect(drive.unreadable).toEqual([])
+  expect(drive.stopJobs.size).toBe(0)
+  expect(await opens(ALICE)).toEqual([])
+  expect(await opens(BOB)).toEqual(['a1', 'a1', 'a2', 'b1'])
+  expect(await opens(CAROL)).toEqual(['b1'])
+  // No stored data that no file names.
+  expect([...blobs.keys()].sort()).toEqual(drive.files.map((f) => f.sha256).sort())
+}
+
+describe('stop sharing, with the real relay, file server and signer code', () => {
+  it('the removed person opens nothing, whatever keys they kept; the others everything, at every moment', async () => {
+    expect(await opens(ALICE)).toEqual(['a1', 'a1', 'a2', 'b1'])
+    const kept = new Set<string>()
+    const remember = async () => {
+      const d = await loadOwnDrive((f) => Relay.query(f), ME, ROOT)
+      // Everything in the old rings: what Alice can have read.
+      for (const f of d.files) if (f.folder_id) kept.add(Crypto.bytesToHex(d.fileKeys.get(f.id!)!))
+    }
+    await remember()
+    hook.after = async () => {
+      expect([...new Set(await opens(BOB))]).toEqual(['a1', 'a2', 'b1'])
+      expect([...new Set(await opens(CAROL))]).toEqual(['b1'])
+    }
+    expect(await stopSharing(await ports(), A, [ALICE])).toMatchObject({ done: true, open: 0 })
+    hook.after = null
+    await assertStopped()
+    for (const key of kept) for (const bytes of blobs.values()) expect(await Crypto.decryptFile(bytes, Crypto.hexToBytes(key)).catch(() => null)).toBeNull()
+    expect(hook.used04).toBe(0)
+  })
+
+  it('stopped after any record or deletion, and gone on with by another device: finished, and no file twice', async () => {
+    let steps = 0
+    hook.after = async () => void steps++
+    await stopSharing(await ports(), A, [ALICE])
+    expect(steps).toBeGreaterThan(40)
+    for (let n = 1; n < steps; n++) {
+      hook.after = null
+      await scene()
+      let left = n
+      hook.after = async () => {
+        if (--left <= 0) throw new Stopped('the tab was closed')
+      }
+      await stopSharing(await ports(), A, [ALICE]).catch(() => null)
+      hook.after = null
+      otherDevice()
+      expect([...new Set(await opens(BOB))], `stopped after ${n}`).toEqual(['a1', 'a2', 'b1'])
+      const drive = await load()
+      if (drive.stopJobs.has(A)) expect(await continueStop(await ports(), A), `stopped after ${n}`).toMatchObject({ done: true })
+      else if (drive.shareLists.get(A)!.people.some((p) => p.pubkey === ALICE)) await stopSharing(await ports(), A, [ALICE])
+      await assertStopped()
+    }
+  }, 120_000)
+
+  it('with the file server away it is not done, the old data stays, and Retry finishes it', async () => {
+    hook.refuseDelete = true
+    const first = await stopSharing(await ports(), A, [ALICE])
+    expect(first).toMatchObject({ done: false, open: 3 })
+    expect([...first.failed.values()][0]).toMatch(/file server away/)
+    expect([...new Set(await opens(BOB))]).toEqual(['a1', 'a2', 'b1'])
+    hook.refuseDelete = false
+    expect(await continueStop(await ports(), A)).toMatchObject({ done: true })
+    await assertStopped()
+  })
+
+  it('a new copy that does not open is not trusted: the old data stays', async () => {
+    const real = globalThis.fetch
+    const before = new Set(blobs.keys())
+    vi.stubGlobal('fetch', async (url: string) => {
+      const res = await real(url)
+      // The file server hands back other bytes for what was just stored.
+      return before.has(url.split('/').pop()!) ? res : new Response(new Uint8Array(40))
+    })
+    expect(await stopSharing(await ports(), A, [ALICE])).toMatchObject({ done: false, open: 3 })
+    for (const sha of before) expect(blobs.has(sha)).toBe(true)
+    vi.stubGlobal('fetch', real)
+    expect(await continueStop(await ports(), A)).toMatchObject({ done: true })
+    await assertStopped()
+  })
+
+  it('a copy changed since is never taken for the finished one: both are kept, and it says so', async () => {
+    hook.refuseDelete = true
+    await stopSharing(await ports(), A, [ALICE])
+    hook.refuseDelete = false
+    otherDevice()
+    const drive = await load()
+    const original = drive.files.find((f) => f.name === 'a2' && !f.replaces) as StashFile
+    await updateFile(await writeContext(), fileRef(original), (m) => withNewVersion(m, { sha256: 'e'.repeat(64), size: 1, encryptedSize: 2, plaintextHash: 'f'.repeat(64) }))
+    const r = await continueStop(await ports(), A)
+    expect(r).toMatchObject({ done: false, open: 1 })
+    expect([...r.failed.values()][0]).toMatch(/two copies of “a2”/)
+    expect((await load()).files.filter((f) => f.name === 'a2')).toHaveLength(2)
+  })
+
+  it('folder keys go out in NIP-44 only: a signer without it sends nothing', async () => {
+    const before = relay.events.filter((e) => e.kind === SHARE_KIND).length
+    hook.no44 = true
+    await expect(shareFolderWith(await ports(), B, BOB)).rejects.toThrow(/nip44/)
+    expect(hook.used04).toBe(0)
+    expect(relay.events.filter((e) => e.kind === SHARE_KIND)).toHaveLength(before)
+  })
+
+  it('a share that cannot be read stops it with words; it is not left out', async () => {
+    store(sign({ kind: SHARE_KIND, created_at: 1, tags: [['d', 'odd'], ['p', BOB]], content: '44:x:y:z' }))
+    await expect(stopSharing(await ports(), A, [ALICE])).rejects.toThrow(/1 of your shares could not be read/)
+    expect((await load()).stopJobs.has(A)).toBe(true)
+    relay.events = relay.events.filter((e) => dOf(e) !== 'odd')
+    await continueStop(await ports(), A)
+    await assertStopped()
+  })
+
+  it('a share withdrawn earlier is not sent again', async () => {
+    const shares = (await (await ports()).ownShares()).filter((s) => s.type === 'file' && s.pubkey === BOB)
+    const record = relay.events.find((e) => dOf(e) === shares[0].id)!
+    await Sharing.withdrawShares(shares.map((s) => s.id))
+    relay.events.push(record) // a relay may still hand out what was deleted
+    await stopSharing(await ports(), A, [ALICE])
+    expect(await opens(BOB)).toEqual(['a1', 'a2', 'b1'])
+  })
+
+  it('the old share of a file goes, also when the list of its shares cannot be read', async () => {
+    hook.noIndex = true
+    await stopSharing(await ports(), A, [ALICE])
+    hook.noIndex = false
+    const left = (await (await ports()).ownShares()).filter((s) => s.type === 'file')
+    expect(left).toHaveLength(1)
+    expect(left[0].target).toBe(named(await load(), 'a1').id)
+  })
+
+  it('an upload by a device that finds it half done finishes the switch first, so nobody who stays misses the file', async () => {
+    let seen = false
+    hook.after = async () => {
+      const job = (await loadOwnDrive((f) => Relay.query(f), ME, ROOT)).stopJobs.get(A)
+      if (job?.step === 4) seen = true
+      if (seen) throw new Stopped('the tab was closed')
+    }
+    await stopSharing(await ports(), A, [ALICE]).catch(() => null)
+    hook.after = null
+    expect(seen).toBe(true)
+    otherDevice()
+    await load()
+    await uploadFiles([new File(['contents of new'], 'new')], { folderId: A } as never)
+    expect(await opens(BOB)).toContain('new')
+    expect(await opens(ALICE)).not.toContain('new')
+  })
+
+  it('with the folder open during the stop, the one who stays is sent the new key, the removed one nothing', async () => {
+    const shareOf = async (who: string): Promise<DecryptedIncomingShare> => {
+      hook.as = who
+      const s = (await Sharing.listIncomingShares()).find((x) => (x.content as { type: string }).type === 'folder')!
+      hook.as = ME
+      return s
+    }
+    const [bob, alice] = [await shareOf(BOB), await shareOf(ALICE)]
+    await stopSharing(await ports(), A, [ALICE])
+    hook.as = BOB
+    const old = await Sharing.sharedFolderKey(bob)
+    expect((await Sharing.browseSharedFolder(ME, A, old.key)).closed).toBe(true)
+    const now = await Sharing.currentFolderKey(bob)
+    expect((await Sharing.browseSharedFolder(ME, A, now!.key)).files.map((f) => f.name).sort()).toEqual(['a1', 'a2'])
+    hook.as = ALICE
+    expect(await Sharing.currentFolderKey(alice)).toBeNull()
+  })
+})

@@ -10,8 +10,8 @@
 
 import { authPort, getSigner } from './authBridge'
 import { loadOwnDrive, type DriveShape, type DriveSnapshot } from './drive'
-import type { ItemRef, WriteContext } from './driveWrite'
-import { Keys } from './keys'
+import type { ItemRef, WriteContext, WritePorts } from './driveWrite'
+import { Keys, type AccountFence } from './keys'
 import { Relay } from './relay'
 import type { StashFile, StashFolder } from './types'
 
@@ -67,16 +67,9 @@ export function isSealedItem(item: StashFile | StashFolder): boolean {
   return item.sealed === true
 }
 
-/** Write context for the signed-in user, with the folder keys from the last listing. */
-// Bound to the account signed in when it is made: once that account changes,
-// its signing ports refuse, so a write that outlives a switch publishes nothing.
-export async function writeContext(): Promise<WriteContext> {
-  const pubkey = authPort.pubkey
-  if (!current || !pubkey || current.pubkey !== pubkey) throw new DriveShapeUnknownError()
-  const fence = Keys.accountFence() ?? undefined
-  const { snap: { folderKeys, shareLists }, parents, listedAt } = current
-  const rootKey = await Keys.getRootKey()
-  Keys.assertAccount(fence)
+// Bound to the account signed in when they are made: once that account changes,
+// the signing ports refuse, so a write that outlives a switch publishes nothing.
+export function accountPorts(pubkey: string, fence?: AccountFence): WritePorts {
   return {
     pubkey,
     query: (filters) => Relay.query(filters),
@@ -93,11 +86,30 @@ export async function writeContext(): Promise<WriteContext> {
       Keys.assertAccount(fence)
       return envelope
     },
+  }
+}
+
+/** Write context for the signed-in user, with the folder keys from the last listing. */
+export async function writeContext(): Promise<WriteContext> {
+  const pubkey = authPort.pubkey
+  if (!current || !pubkey || current.pubkey !== pubkey) throw new DriveShapeUnknownError()
+  const fence = Keys.accountFence() ?? undefined
+  const { snap: { folderKeys, shareLists }, parents, listedAt } = current
+  const rootKey = await Keys.getRootKey()
+  Keys.assertAccount(fence)
+  return {
+    ...accountPorts(pubkey, fence),
     rootKey,
     folderKeys,
     parents,
     shareLists,
     listedAt,
+    // Loaded only when a stop is found half done: it needs all of sharing.
+    finishSwitch: async (folderId) => {
+      const [{ stopPorts }, { finishSwitch }] = await Promise.all([import('./stopPorts'), import('./stopSharing')])
+      Keys.assertAccount(fence)
+      await finishSwitch(await stopPorts(), folderId)
+    },
   }
 }
 

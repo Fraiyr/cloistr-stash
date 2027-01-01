@@ -23,15 +23,20 @@ import { uploadSigner } from './uploadAuth'
 import { addWrappedKeyToFolder } from './upload'
 import { Events } from './events'
 import * as Sealed from './driveWrite'
+import { inPortions, repeatOnTimeout } from './deletions'
 import { fetchAll } from './drive'
 import { cleanFileName } from './fileName'
 import { fileKeyFor } from './fileKey'
-import { writeContext, writesSealed } from './sealedDrive'
+import { accountPorts, rememberFileKey, writeContext, writesSealed } from './sealedDrive'
 import { SEALED_FILE_KIND } from './sealed'
 import { listSharedFolder, type DriveSnapshot } from './drive'
 import { recipientHex } from './recipient'
 import type { UnsignedEvent, SignedEvent } from './relay'
+import type { OwnShare } from './stopSharing'
 import type { StashFile, StashFolder } from './types'
+
+/** A share of a file or folder with one person. */
+export const SHARE_KIND = 30080
 
 /** A file in a shared folder that the shared folder's key does not open. */
 export class SharedKeyCannotOpenError extends Error {
@@ -47,6 +52,8 @@ export interface ShareFileOptions {
   permission?: string
   expiresAt?: number | null
   message?: string
+  /** The share record to write; a new one unless given. */
+  shareId?: string
 }
 
 export interface ShareFolderOptions {
@@ -114,6 +121,8 @@ export interface PendingRevoke {
   encryptOnly?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
   oldSealed?: { d: string; folderId: string | null }
+  /** Stop sharing a folder: these shares of the file go on, and get the new copy before the old data goes. */
+  reissue?: OwnShare[]
   /**
    * The new copy's signed record when its publish threw: it may have landed
    * with the answer lost. A retry asks the relay for it before publishing it
@@ -233,6 +242,8 @@ interface ShareFolderContent {
   folderId: string
   folderName: string
   folderKey: string
+  /** While sharing with somebody else is being stopped: the key in use once the ring of `folderKey` is closed. */
+  nextKey?: string
   message: string
 }
 
@@ -479,7 +490,7 @@ export const Sharing = {
     }
 
     // Generate share ID
-    const shareId = generateShareId()
+    const shareId = options.shareId ?? generateShareId()
 
     // Create the share event
     const signedEvent = await this.createShareEvent({
@@ -795,7 +806,8 @@ export const Sharing = {
     }
   },
 
-  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, agreed?: readonly string[]): Promise<ReencryptResult> {
+  /** `reissue`: one file of a stopped folder share (stopPorts). Its shares named here go on with the new copy. */
+  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, agreed?: readonly string[], reissue?: OwnShare[]): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
     }
@@ -833,6 +845,7 @@ export const Sharing = {
       ...old,
       ...(encryptOnly ? { encryptOnly } : {}),
       ...(agreed ? { agreed } : {}),
+      ...(reissue ? { reissue } : {}),
     })
     // Kept before the step it guards, not only after a failure: a closed tab
     // throws nothing, and Retry must still be offered.
@@ -841,7 +854,7 @@ export const Sharing = {
     // Step 1: Download the encrypted file
     const downloadUrl = API.getDownloadURL(file.sha256)
     const response = await fetch(downloadUrl)
-    if (encryptOnly && !response.ok) throw new Error(`The file could not be downloaded (${response.status})`)
+    if ((encryptOnly || reissue) && !response.ok) throw new Error(`The file could not be downloaded (${response.status})`)
     const encryptedData = await response.arrayBuffer()
     if (encryptOnly && (await Crypto.hash(new Uint8Array(encryptedData))) !== file.sha256) {
       throw new Error('The downloaded bytes are not the ones this file was saved with')
@@ -884,7 +897,7 @@ export const Sharing = {
       // The old copy is deleted on the strength of this one.
       if (uploadResult.sha256 !== newHash) throw new Error('The file server stored something else than what was sent')
       uploadedHash = newHash
-      if (encryptOnly) {
+      if (encryptOnly || reissue) {
         await this.assertOpens(newHash, decryptedData, async () =>
           ownerEnvelope ? Keys.unwrapFileKeyFromOwner(ownerEnvelope, newFileId!, getSigner()) : newFileKey.slice(),
         )
@@ -937,6 +950,7 @@ export const Sharing = {
               ...(userTags.length ? { userTags } : {}),
               // A file in the Trash stays there.
               ...(file.deleted_at ? { deletedAt: file.deleted_at } : {}),
+              ...(reissue ? { replaces: fileId } : {}),
             },
           },
         )
@@ -1045,6 +1059,19 @@ export const Sharing = {
           if (copy.status === 404 || copy.status === 410) throw new NewCopyGoneError()
           if (!copy.ok) throw new Error(`the new copy could not be checked (${copy.status})`)
         }
+        // While the old data is there, the old share still opens it: at no moment does the person have neither.
+        if (p.reissue?.length) {
+          const copy = used.drive.files.find((f) => f.id === p.newFileId)
+          const key = used.drive.fileKeys.get(p.newFileId ?? '')
+          if (!copy || !key) throw new Error('the new copy cannot be read yet, so the old one was kept')
+          rememberFileKey(copy.id!, key)
+          for (const s of p.reissue) {
+            Keys.assertAccount(fence)
+            // The same record each time this is done again, never a second share.
+            const shareId = (await Crypto.hash(new TextEncoder().encode(`${s.id}:${copy.id}`))).slice(0, 32)
+            await this.shareFile(copy, s.pubkey, { permission: s.permission, expiresAt: s.expiresAt, shareId })
+          }
+        }
         // The earlier versions first: with the current copy gone last, "the old
         // copy is still stored" stays true for as long as any of this is left.
         for (const sha256 of [...(p.oldVersions ?? []).filter((sha) => !used.hashes.has(sha)), ...(originalKept ? [] : [p.oldSha256])]) {
@@ -1070,6 +1097,8 @@ export const Sharing = {
       // revocation happened. Prefer expiry over deletion where both are available.
       // Best-effort, except that an account switch leaves it unfinished.
       if (stage === 'share-notices') {
+        // The person has the new share: with the old one beside it they see the file twice, and one does not open.
+        if (p.reissue?.length) await this.withdrawShares(p.reissue.map((s) => s.id), fence)
         try {
           const staleShares = await this.listOutgoingSharesForFile(p.fileId)
           for (const share of staleShares) {
@@ -1117,6 +1146,12 @@ export const Sharing = {
     this.clearPendingRevoke(p.fileId)
     console.log('Sharing: File re-encrypted with new key')
     return { oldFileId: p.fileId, newFileId: p.newFileId ?? '', oldHash: p.oldSha256, newHash: p.newHash ?? '', originalKept }
+  },
+
+  /** Withdraw share records of our own, a few names at a time (deletions.ts). */
+  async withdrawShares(ids: string[], fence?: AccountFence): Promise<void> {
+    const ports = accountPorts(authPort.pubkey!, fence)
+    for (const portion of inPortions(ids)) await repeatOnTimeout(() => ports.publish(Sealed.deletion(ports.pubkey, portion.map((id) => `${SHARE_KIND}:${id}`))))
   },
 
   /** The unfinished revoke for this file, if one stopped partway. */
@@ -1264,9 +1299,33 @@ export const Sharing = {
     if (!share.decrypted || content.type !== this.SHARE_TYPE_FOLDER || !content.folderId || !content.folderKey) {
       throw new Error('Not a folder share')
     }
-    const key = Crypto.hexToBytes(await this.decryptFromSender(share.owner_pubkey, content.folderKey))
-    if (key.length !== 32) throw new Error('Folder share carries a malformed key')
-    return { folderId: content.folderId, key }
+    const open = async (sealed: string) => {
+      const key = Crypto.hexToBytes(await this.decryptFromSender(share.owner_pubkey, sealed))
+      if (key.length !== 32) throw new Error('Folder share carries a malformed key')
+      return key
+    }
+    const { folderId } = content
+    const key = await open(content.folderKey)
+    if (!content.nextKey) return { folderId, key }
+    // Until the old ring is closed the new one is only a copy, so the old key comes first.
+    const listed = await this.browseSharedFolder(share.owner_pubkey, folderId, key)
+    for (const k of [...listed.fileKeys.values(), ...listed.folderKeys.values()]) Crypto.wipeKey(k)
+    if (!listed.closed) return { folderId, key }
+    Crypto.wipeKey(key)
+    return { folderId, key: await open(content.nextKey) }
+  },
+
+  /**
+   * The key of a shared folder as its owner sends it now, when the one we have
+   * reads closed: the folder may have a new key because somebody else lost
+   * access. Null when the share is withdrawn.
+   */
+  async currentFolderKey(share: DecryptedIncomingShare): Promise<{ folderId: string; key: Uint8Array } | null> {
+    const events = await Relay.query([{ kinds: [SHARE_KIND], authors: [share.owner_pubkey], '#d': [share.id] }])
+    const now = events.filter((e) => e.pubkey === share.owner_pubkey).sort((a, b) => b.created_at - a.created_at)[0]
+    if (!now) return null
+    const content = JSON.parse(await this.decryptFromSender(share.owner_pubkey, now.content)) as unknown
+    return this.sharedFolderKey({ ...share, encrypted_content: now.content, content, decrypted: true })
   },
 
   /**

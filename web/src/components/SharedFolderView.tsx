@@ -71,15 +71,22 @@ export function SharedFolderView({
           return
         }
         held.current.push(...keys)
-        if (listed.closed) setError('This folder is no longer shared with you.')
-        else setSnap(listed)
+        if (!listed.closed) return setSnap(listed)
+        // It has a new key when somebody else lost access: then we were sent that one.
+        const now = await Sharing.currentFolderKey(share)
+        if (now) held.current.push(now.key)
+        if (mine !== generation.current) return now ? Crypto.wipeKey(now.key) : undefined
+        const top = next[0]
+        const sameTop = now !== null && Crypto.bytesToHex(now.key) === Crypto.bytesToHex(top.key)
+        if (!now || (sameTop && next.length === 1)) return setError('This folder is no longer shared with you.')
+        return open([{ ...top, key: now.key }])
       } catch (err) {
         if (mine !== generation.current) return
         console.error('Shared folder listing failed', err)
         setError(`Could not open this folder: ${(err as Error).message}`)
       }
     },
-    [share.owner_pubkey],
+    [share],
   )
 
   useEffect(() => {
