@@ -121,7 +121,7 @@ import { Keys } from './keys'
 import { Relay } from './relay'
 import { fileRef, forgetDrive, rememberDrive, writeContext } from './sealedDrive'
 import { SHARE_KIND, Sharing, type DecryptedIncomingShare } from './sharing'
-import { stopPorts } from './stopPorts'
+import { UnreadableSharesError, stopPorts } from './stopPorts'
 import { continueStop, shareFolderWith, stopSharing, type StopPorts } from './stopSharing'
 import type { StashFile } from './types'
 import { uploadFiles } from './upload'
@@ -327,6 +327,29 @@ describe('stop sharing, with the real relay, file server and signer code', () =>
     relay.events = relay.events.filter((e) => dOf(e) !== 'odd')
     await continueStop(await ports(), A)
     await assertStopped()
+  })
+
+  // cloistr-audit, 2027-01-01.
+  it('a share that can never be read is named, and with it withdrawn the stop finishes', async () => {
+    store(sign({ kind: SHARE_KIND, created_at: 7, tags: [['d', 'odd'], ['p', BOB]], content: 'not ours' }))
+    const err = await stopSharing(await ports(), A, [ALICE]).catch((e) => e)
+    expect(err).toBeInstanceOf(UnreadableSharesError)
+    expect(err.shares).toEqual([{ id: 'odd', pubkey: BOB, createdAt: 7 }])
+    await (await ports()).withdrawShares(err.shares.map((s: { id: string }) => s.id))
+    expect(await continueStop(await ports(), A)).toMatchObject({ done: true })
+    await assertStopped()
+  })
+
+  it('a file begun earlier goes on with the shares of today: one withdrawn since is not sent again', async () => {
+    hook.refuseDelete = true
+    await stopSharing(await ports(), A, [ALICE])
+    hook.refuseDelete = false
+    const a1 = (await load()).files.find((f) => f.name === 'a1' && !f.replaces)!
+    expect(Sharing.pendingRevoke(a1.id!)?.reissue).toHaveLength(1)
+    const own = (await (await ports()).ownShares()).filter((s) => s.type === 'file')
+    await Sharing.withdrawShares(own.map((s) => s.id))
+    expect(await continueStop(await ports(), A)).toMatchObject({ done: true })
+    expect(await opens(BOB)).toEqual(['a1', 'a2', 'b1'])
   })
 
   it('a share withdrawn earlier is not sent again', async () => {

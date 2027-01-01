@@ -2,6 +2,7 @@
 // relay, file server and signer (specs/folder-sharing).
 
 import { authPort, getSigner } from './authBridge'
+import { signerAnswers } from './blobUse'
 import { Crypto } from './crypto'
 import { fetchAll, loadOwnDrive, type DriveSnapshot } from './drive'
 import { after, latest } from './driveWrite'
@@ -13,6 +14,19 @@ import type { OwnShare, StopPorts } from './stopSharing'
 import type { StashFile } from './types'
 
 const DELETE_KIND = 5
+
+/**
+ * Shares of ours that cannot be opened, though the signer works: damaged, or
+ * another app's under the same kind. Who has access is not known until they are
+ * read or withdrawn (StopPorts.withdrawShares), which needs their id only.
+ */
+export class UnreadableSharesError extends Error {
+  constructor(readonly shares: { id: string; pubkey: string; createdAt: number }[]) {
+    super(`${countShares(shares.length)} could not be read, so who has access is not known.`)
+    this.name = 'UnreadableSharesError'
+  }
+}
+const countShares = (n: number) => (n === 1 ? '1 of your shares' : `${n} of your shares`)
 
 /** Bound to the account signed in now: once it changes, everything here refuses. */
 export async function stopPorts(): Promise<StopPorts> {
@@ -85,9 +99,9 @@ export async function stopPorts(): Promise<StopPorts> {
 
 /** A new copy of this file that is there already, made here or on another device, with the original still to go. */
 async function unfinished(file: StashFile, drive: DriveSnapshot | null, pubkey: string, reissue: OwnShare[]): Promise<PendingRevoke | null> {
-  // Changed since: that copy is of older contents.
+  // Changed since: that copy is of older contents. How far it got stands; who keeps the file is asked anew.
   const here = Sharing.pendingRevoke(file.id!)
-  if (here && here.pubkey === pubkey && here.stage !== 'not-started' && here.oldSha256 === file.sha256) return here
+  if (here && here.pubkey === pubkey && here.stage !== 'not-started' && here.oldSha256 === file.sha256) return { ...here, reissue }
   const copy = drive?.files.find((f) => f.replaces === file.id)
   if (!copy) return null
   if (copy.plaintext_hash !== file.plaintext_hash) {
@@ -125,7 +139,7 @@ async function ownShares(pubkey: string, fence?: AccountFence): Promise<OwnShare
     if (!had || e.created_at > had.created_at || (e.created_at === had.created_at && e.id < had.id)) newest.set(d, e)
   }
   const out: OwnShare[] = []
-  let unread = 0
+  const unread: UnreadableSharesError['shares'] = []
   for (const [id, e] of newest) {
     const person = tag(e, 'p')
     if (!person || Number(tag(e, 'expiration') ?? Infinity) <= Date.now() / 1000) continue
@@ -138,9 +152,13 @@ async function ownShares(pubkey: string, fence?: AccountFence): Promise<OwnShare
       out.push({ id, pubkey: person, type, target, permission: c.permission, expiresAt: c.expiresAt ?? null })
     } catch (err) {
       console.warn('Stash: a share could not be read', err)
-      unread++
+      unread.push({ id, pubkey: person, createdAt: e.created_at })
     }
   }
-  if (unread) throw new Error(`${unread} of your shares could not be read, so who has access is not known. Check that your signer is connected, and try again.`)
+  if (unread.length) {
+    // Without an answer from the signer nothing is known to be damaged, and nothing may be offered to go.
+    if (out.length || (await signerAnswers())) throw new UnreadableSharesError(unread)
+    throw new Error(`${countShares(unread.length)} could not be read, so who has access is not known. Check that your signer is connected, and try again.`)
+  }
   return out
 }

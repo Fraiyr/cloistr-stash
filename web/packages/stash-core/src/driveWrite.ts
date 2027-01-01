@@ -26,7 +26,7 @@
 import { inPortions, repeatOnTimeout } from './deletions'
 import type { SignedEvent } from './api'
 import { Crypto } from './crypto'
-import { fetchAll, type QueryFn } from './drive'
+import { fetchAll, SKEW_SECONDS, type QueryFn } from './drive'
 import type { UnsignedEvent } from './relay'
 import {
   FolderClosedError,
@@ -58,8 +58,6 @@ import {
 const DELETE_KIND = 5
 /** Publish attempts for one ring change when other writers keep replacing the ring. */
 const RING_ATTEMPTS = 3
-/** How far another device's clock may be behind when asking for what changed since the listing. */
-const SKEW_SECONDS = 86_400
 
 export interface WritePorts {
   pubkey: string

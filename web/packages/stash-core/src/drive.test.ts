@@ -271,17 +271,18 @@ describe('fetchAll', () => {
     expect(await read).toHaveLength(2)
   })
 
-  it('a record replaced between two pages is still in the listing (cloistr-pr, 2027-01-01)', async () => {
-    const events = many(8, (i) => 1_760_000_000 + i)
+  // cloistr-pr and cloistr-audit, 2027-01-01.
+  it.each([['right', 1001], ['50 s behind', 950]])('a record replaced between two pages, by a device whose clock is %s, is in the listing', async (_, at) => {
+    const ev = (d: string, created_at: number, id = d) => ({ ...signed({ kind: 30078, created_at: 0, tags: [['d', d]], content: '' }, created_at), id })
+    let all = Array.from({ length: 20 }, (_, i) => ev(`f${i}`, 1000 - i * 10))
     let asked = 0
-    const read = await fetchAll(async (f) => {
-      // e1 is not in the first page; before the second is asked for, a rename replaces it.
-      if (++asked === 2) events.splice(1, 1, { ...events[1], id: 'f'.repeat(64), created_at: 1_760_000_100 })
-      const since = (f[0] as { since?: number }).since ?? 0
-      return (await cappedRelay(events.filter((e) => e.created_at >= since), 3)(f))
-    }, {}, 500)
-    expect(read.filter((e) => e.tags[0][1] === 'e1')).toHaveLength(1)
-    expect(read).toHaveLength(8)
+    const got = await fetchAll(async (fs) => {
+      const f = fs[0] as { limit: number; until?: number; since?: number }
+      const page = all.filter((e) => e.created_at <= (f.until ?? Infinity) && e.created_at >= (f.since ?? 0)).sort((a, b) => b.created_at - a.created_at).slice(0, f.limit)
+      if (asked++ === 0) all = [...all.filter((e) => e.id !== 'f19'), ev('f19', at, 'new')]
+      return page
+    }, {}, 10)
+    expect(new Set(got.map((e) => e.tags[0][1])).size).toBe(20)
   })
 
   it('a longer page later does not disprove a cap proven before', async () => {

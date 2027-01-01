@@ -80,6 +80,8 @@ export type DriveShape = 'sealed' | 'legacy' | 'unknown'
 
 const DELETE_KIND = 5
 const DEFAULT_PAGE = 500
+/** How far another device's clock may be behind: how far back to look for what it wrote a moment ago. */
+export const SKEW_SECONDS = 86_400
 /** How many records one request names. */
 const D_PER_FILTER = 200
 const NOT_DRIVE_FILES = new Set(['root-key', 'cloistr-relays'])
@@ -464,6 +466,16 @@ function listOnce(snap: DriveSnapshot): DriveSnapshot {
  * `pageSize` on a drive whose events all share one second.
  */
 export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = DEFAULT_PAGE): Promise<SignedEvent[]> {
+  const first = await readPages(query, filter, pageSize)
+  if (first.pages < 2) return first.events
+  // A record replaced while this was paging is in no page: its new version is
+  // newer than the ones read by then, and the old one is gone from the relay.
+  const since = Math.max(Number(filter.since ?? 0), first.newest - SKEW_SECONDS)
+  const late = await readPages(query, { ...filter, since }, pageSize)
+  return [...new Map([...first.events, ...late.events].map((ev) => [ev.id, ev])).values()]
+}
+
+async function readPages(query: QueryFn, filter: NostrFilter, pageSize: number): Promise<{ events: SignedEvent[]; pages: number; newest: number }> {
   const byId = new Map<string, SignedEvent>()
   let until: number | undefined
   let cap = 0
@@ -504,10 +516,7 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
     // the id map drops the repeats.
     until = Math.min(...page.map((e) => e.created_at))
   }
-  // A record replaced while this was paging is in no page: its new version is
-  // newer than the ones read by then, and the old one is gone from the relay.
-  if (pages > 1) for (const ev of await query([{ ...filter, limit: pageSize, since: newest }])) byId.set(ev.id, ev)
-  return [...byId.values()]
+  return { events: [...byId.values()], pages, newest }
 }
 
 /** The owner's drive: one filter by author and kind, the tree built locally. */

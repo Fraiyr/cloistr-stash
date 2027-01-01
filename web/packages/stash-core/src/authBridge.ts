@@ -32,6 +32,13 @@ export interface AuthSnapshot {
   pubkey: string | null
 }
 
+/**
+ * How often an event is sent that the relay refuses for now, 1, 2, 3, 4 s apart.
+ * Ten seconds in all: stop sharing (LOOK_AFTER_MS) counts on a write being over
+ * within a minute of its start.
+ */
+const RATE_LIMIT_TRIES = 5
+
 const ROOT_KEY_KIND = 30078 // parameterized-replaceable; d='root-key'
 
 // Mutable current auth, updated by updateAuth(). Port getters read these so the
@@ -99,7 +106,16 @@ const authPort = {
   async publishEvent(event: unknown): Promise<void> {
     const ev = event as SignedEvent
     if (changesDrive(ev)) await assertNotSealing(ev.pubkey)
-    await Relay.publish(event as SignedEvent)
+    for (let n = 1; ; n++) {
+      try {
+        return void (await Relay.publish(ev))
+      } catch (err) {
+        // Refused and not kept: the relay takes 5 events a second from somebody it does not know.
+        if (!/^rate-limited/.test((err as Error)?.message ?? '') || n >= RATE_LIMIT_TRIES) throw err
+        await new Promise((resolve) => setTimeout(resolve, n * 1000))
+        if (authPort.pubkey !== ev.pubkey) throw err
+      }
+    }
   },
 
   // Blossom upload auth (kind 24242), encoded as the `Nostr <base64>` header.
