@@ -17,8 +17,8 @@ const enc = (key: Uint8Array) => `nip44:${Crypto.bytesToHex(key)}`
 const hex = (k: Uint8Array | null | undefined) => (k ? Crypto.bytesToHex(k) : null)
 
 let storage: InMemoryKeyStorage
-let publishEvent: ReturnType<typeof vi.fn>
-let getKeyring: ReturnType<typeof vi.fn>
+let publishEvent: ReturnType<typeof vi.fn<(event: unknown) => Promise<void>>>
+let getKeyring: ReturnType<typeof vi.fn<(pubkey: string) => Promise<{ encrypted_root_key?: string } | null>>>
 
 function auth(): AuthPort {
   return {

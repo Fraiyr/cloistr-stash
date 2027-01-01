@@ -82,7 +82,7 @@ describe('sharing an untagged folder', () => {
   it('an own folder whose key cannot be verified is refused, in plain words, and nothing is published', async () => {
     const planted = Crypto.generateKey()
     await Keys.storeEncryptedKey('folder:f-mine', planted, 'f-mine') // pre-provenance, not the derived key
-    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient')
+    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient').mockClear()
 
     const out = await Sharing.shareFolder({ id: 'f-mine', name: 'mine', pubkey: ME } as never, RECIPIENT).catch((e: unknown) => e)
 
@@ -115,7 +115,7 @@ describe('sharing an untagged folder', () => {
     const ours = await Keys.generateFolderKey('f-mine')
     const tag = enc(ours)
     await Keys.resolveOwnFolderKey('f-mine', tag, null) // as a drive load leaves it
-    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient')
+    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient').mockClear()
 
     const out = await Sharing.shareFolder(
       { id: 'f-mine', name: 'trap', pubkey: MALLORY, ...(tagged ? { encrypted_key: tag } : {}) } as never,
@@ -148,7 +148,7 @@ describe('sharing an untagged folder', () => {
     // What accepting the crafted share stores: the attacker's key, sharedBy the attacker.
     const planted = Crypto.generateKey()
     await Keys.storeEncryptedKey('folder:f-mine', planted, 'f-mine', { sharedBy: MALLORY })
-    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient')
+    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient').mockClear()
 
     const out = await Sharing.shareFolder({ id: 'f-mine', name: 'mine', pubkey: ME } as never, RECIPIENT).catch((e: unknown) => e)
 
@@ -159,7 +159,7 @@ describe('sharing an untagged folder', () => {
   })
 
   it('a folder whose author is unknown is refused, in plain words, and nothing is published', async () => {
-    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient')
+    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient').mockClear()
 
     const out = await Sharing.shareFolder({ id: 'f-anon', name: 'anon' } as never, RECIPIENT).catch((e: unknown) => e)
 
