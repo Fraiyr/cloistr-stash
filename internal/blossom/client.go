@@ -15,8 +15,8 @@ import (
 // (404 or 410). Any other failure says nothing about whether the blob exists.
 var ErrNotFound = errors.New("blob not found")
 
-// BusyError is a 503: Blossom stores a few files at a time and asks to be
-// tried again. RetryAfter is in seconds.
+// BusyError is a 503 or 429: Blossom stores a few files at a time, and so many a
+// minute, and asks to be tried again. RetryAfter is in seconds.
 type BusyError struct{ RetryAfter int }
 
 func (e *BusyError) Error() string {
@@ -115,7 +115,7 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusServiceUnavailable {
+	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
 		after, err := strconv.Atoi(resp.Header.Get("Retry-After"))
 		if err != nil || after <= 0 {
 			after = defaultRetryAfter
