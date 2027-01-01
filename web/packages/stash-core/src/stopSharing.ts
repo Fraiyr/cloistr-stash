@@ -102,6 +102,7 @@ function contextOf(ports: StopPorts, snap: DriveSnapshot): WriteContext {
     folderKeys: snap.folderKeys,
     parents: new Map(snap.folders.filter((f) => f.sealed).map((f) => [f.id, f.parent_id || null])),
     shareLists: snap.shareLists,
+    stopJobs: snap.stopJobs,
     listedAt: Math.floor(Date.now() / 1000),
   }
 }

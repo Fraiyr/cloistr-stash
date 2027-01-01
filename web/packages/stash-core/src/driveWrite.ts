@@ -79,6 +79,8 @@ export interface WriteContext extends WritePorts {
   parents: Map<string, string | null>
   /** Who each shared folder is shared with (DriveSnapshot.shareLists). */
   shareLists: Map<string, ShareList>
+  /** Stops of sharing not finished yet (DriveSnapshot.stopJobs). One can stand still for weeks. */
+  stopJobs: Map<string, StopJob>
   /** When that listing was read, in seconds. */
   listedAt: number
   /** Finish what a stop of sharing on this folder needs before anything may be added (stopSharing.finishSwitch). */
@@ -255,8 +257,9 @@ async function assertFolderOpen(ctx: WriteContext, folderId: string | null): Pro
   const ring = changed.get(await ringD(key, folderId))
   for (const id of wayTo(ctx, folderId) ?? [folderId]) {
     const ev = changed.get(await ownerRecordD(ctx.rootKey, stopJobName(id)))
-    const step = ev ? (await openOwnerRecord<StopJob>(ev, ctx.rootKey)).step : 0
-    if (step !== 3 && step !== 4) continue
+    // As listed, unless it was written since. One finished since is found gone by finishSwitch.
+    const job = ev ? await openOwnerRecord<StopJob>(ev, ctx.rootKey) : ctx.stopJobs.get(id)
+    if (job?.step !== 3 && job?.step !== 4) continue
     if (!ctx.finishSwitch) throw new SealedWriteError('Sharing of this folder is being stopped. Nothing was changed; finish that first.')
     await ctx.finishSwitch(id)
     await namedKey(ctx, folderId) // the keys in use from now on

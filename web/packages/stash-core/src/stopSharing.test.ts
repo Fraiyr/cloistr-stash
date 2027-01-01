@@ -3,7 +3,7 @@
 // the people who stay can open every file, and the owner has every file. The
 // removed person is played as somebody who reads all they can at every moment
 // and forgets nothing.
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SignedEvent } from './api'
 import { Crypto } from './crypto'
 import { loadOwnDrive, listSharedFolder, type QueryFn } from './drive'
@@ -79,6 +79,7 @@ function world() {
       folderKeys: snap.folderKeys,
       parents: new Map(snap.folders.map((f) => [f.id, f.parent_id || null])),
       shareLists: snap.shareLists,
+      stopJobs: snap.stopJobs,
       listedAt: Math.floor(Date.now() / 1000),
       finishSwitch: (id) => finishSwitch(ports, id),
     }
@@ -464,6 +465,25 @@ describe('stop sharing', () => {
       expect(await s.canOpen(ALICE), at).not.toContain('new')
       expect((await s.drive()).stopJobs.get(A.id)!.step).toBe(5)
       expect((await continueStop(s.ports, A.id)).done).toBe(true)
+    }
+  })
+
+  // cloistr-audit, 2027-01-01: the job was looked for only among what changed in the last day.
+  it('a stop that stood still for two weeks after the switch is finished before anything is added', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { s, A } = await scene()
+      s.w.after = async () => {
+        if ((await s.drive()).stopJobs.get(A.id)?.step === 4) throw new Stopped()
+      }
+      await expect(stopSharing(s.ports, A.id, [ALICE])).rejects.toThrow(Stopped)
+      s.w.after = null
+      vi.setSystemTime(Date.now() + 14 * 86_400_000)
+      await addFile(await s.device(), { key: Crypto.generateKey(), meta: metaOf(idOf(41), 'new', A.id) })
+      expect(await s.canOpen(BOB)).toContain('new')
+      expect(await s.canOpen(ALICE)).not.toContain('new')
+    } finally {
+      vi.useRealTimers()
     }
   })
 

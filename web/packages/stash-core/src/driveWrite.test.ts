@@ -96,6 +96,7 @@ function ctxFor(relay: Relay): WriteContext {
     folderKeys: new Map(),
     parents: new Map(),
     shareLists: new Map(),
+    stopJobs: new Map(),
     listedAt: Math.floor(Date.now() / 1000),
   }
 }

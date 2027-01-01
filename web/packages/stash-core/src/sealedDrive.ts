@@ -94,7 +94,7 @@ export async function writeContext(): Promise<WriteContext> {
   const pubkey = authPort.pubkey
   if (!current || !pubkey || current.pubkey !== pubkey) throw new DriveShapeUnknownError()
   const fence = Keys.accountFence() ?? undefined
-  const { snap: { folderKeys, shareLists }, parents, listedAt } = current
+  const { snap: { folderKeys, shareLists, stopJobs }, parents, listedAt } = current
   const rootKey = await Keys.getRootKey()
   Keys.assertAccount(fence)
   return {
@@ -103,6 +103,7 @@ export async function writeContext(): Promise<WriteContext> {
     folderKeys,
     parents,
     shareLists,
+    stopJobs,
     listedAt,
     // Loaded only when a stop is found half done: it needs all of sharing.
     finishSwitch: async (folderId) => {
