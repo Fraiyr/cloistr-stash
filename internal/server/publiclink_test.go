@@ -69,6 +69,9 @@ func TestPublicLinkServesTheAppAndRefusesFraming(t *testing.T) {
 	if strings.Contains(w.Body.String(), "cdn.") {
 		t.Errorf("page loads from a CDN")
 	}
+	if got := w.Header().Get("Cross-Origin-Opener-Policy"); got != "same-origin" {
+		t.Errorf("Cross-Origin-Opener-Policy = %q, want same-origin", got)
+	}
 	if got := w.Header().Get("Referrer-Policy"); got != "no-referrer" {
 		t.Errorf("Referrer-Policy = %q, want no-referrer", got)
 	}

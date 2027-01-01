@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -97,9 +98,15 @@ func (s *Server) handleConfigJS(w http.ResponseWriter, r *http.Request) {
 }
 
 // setFrameHeaders decides who may frame a page. Only /embed/ pages may be
-// framed, and only by the configured parents; every other page refuses.
-func (s *Server) setFrameHeaders(w http.ResponseWriter, path string) {
-	if isEmbedPath(path) && s.runtimeConfig.EmbedParents != "" {
+// framed, and only by the configured parents; every other page refuses. It also
+// cuts every other page off from a window that opened it: that window could
+// count its frames, and a PDF preview is one. Signing in never needs an opener.
+func (s *Server) setFrameHeaders(w http.ResponseWriter, u *url.URL) {
+	embed := isEmbedPath(u)
+	if !embed {
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+	}
+	if embed && s.runtimeConfig.EmbedParents != "" {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors "+s.runtimeConfig.EmbedParents+"; "+scriptPolicy)
 		return
 	}
@@ -113,10 +120,11 @@ func (s *Server) setFrameHeaders(w http.ResponseWriter, path string) {
 const scriptPolicy = "script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'"
 
 // isEmbedPath cleans first, so /embed/../ cannot carry the embed's framing
-// permission onto the main app.
-func isEmbedPath(p string) bool {
-	p = path.Clean("/" + p)
-	return p == "/embed" || strings.HasPrefix(p, "/embed/")
+// permission onto the main app. The address as sent must say /embed too: the
+// page reads it still encoded, and starts the whole app at /%65mbed/files.
+func isEmbedPath(u *url.URL) bool {
+	under := func(p string) bool { return p == "/embed" || strings.HasPrefix(p, "/embed/") }
+	return under(u.EscapedPath()) && under(path.Clean("/"+u.Path))
 }
 
 // missingRuntimeConfigKeys names, in a fixed order, every CLOISTR_* variable
