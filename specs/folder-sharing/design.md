@@ -1,4 +1,4 @@
-Status: DESIGN DRAFT
+Status: REQUIREMENTS SIGNED
 Owner: cloistr-stash
 Tier: none
 Signed-requirements:
