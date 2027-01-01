@@ -78,6 +78,12 @@ F13. IF a file in the folder cannot be read THEN stopping SHALL go on for the
 F14. IF the folder is also open to the person through a folder above it THEN the
      app SHALL say so, and SHALL offer to stop sharing that one.
 
+F21. A folder that is shared, that holds a shared folder, or from which files
+     were moved out that somebody can still open, SHALL NOT be deleted, nor one
+     whose sharing is being stopped. THE app SHALL say so, and SHALL offer to stop
+     sharing it first. With the folder gone, nobody could tell any more who can
+     still open its files. (Added 2027-01-01; cloistr-orchestrator agreed.)
+
 ## What the person sees
 
 F15. THE person's Shared view SHALL list the folder with the owner's address or

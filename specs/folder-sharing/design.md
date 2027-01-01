@@ -80,6 +80,10 @@ protects nothing.
 8. **Files, one after another**: `replaceWithNewCopy` into the folder where the file
    is now. Shares of that file to people who stay are reissued with the new key
    before the old record goes. Then it leaves `open` (or `left`).
+   The new copy's sealed record says which file it replaces (`replaces`). Without
+   it a second device, going on after the first one stopped here, would not know
+   the copy and would make another: the file twice, for good. If the contents of
+   the two differ, somebody changed one since; neither is removed, and it says so.
 9. **Last look.** If it finds anything, back to 8. Then, and only then, done; the
    job is withdrawn.
 
