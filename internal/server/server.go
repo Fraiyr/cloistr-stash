@@ -765,7 +765,13 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Download from Blossom
-	body, info, err := s.blossom.Download(r.Context(), sha256)
+	// Counted downloads are always whole ones: each part would count as one.
+	counted := r.URL.Query().Has("public") || maxDownloadsStr != ""
+	var part http.Header
+	if !counted {
+		part = r.Header
+	}
+	body, info, err := s.blossom.Download(r.Context(), sha256, part)
 	if err != nil {
 		s.logger.Warn("failed to download file",
 			"error", err,
@@ -786,7 +792,7 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	metrics.RecordDownload(true)
 
 	// Increment download count for public links
-	if r.URL.Query().Has("public") || maxDownloadsStr != "" {
+	if counted {
 		newCount := s.incrementDownloadCount(sha256)
 		s.logger.Info("public link download",
 			"sha256", sha256[:16],
@@ -802,6 +808,12 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", info.Size))
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", sha256))
+	if !counted {
+		for name, values := range info.Header {
+			w.Header()[name] = values
+		}
+	}
+	w.WriteHeader(info.Status)
 
 	// Stream file
 	if _, err := io.Copy(w, body); err != nil {
