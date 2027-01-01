@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   shares: new Map<string, number>(),
   unread: 0,
   used: [] as string[],
+  offered: null as null | { err: Error; run: (ok: string[]) => Promise<void> },
   postsRead: true,
   pending: new Set<string>(),
   calls: [] as string[],
@@ -24,11 +25,12 @@ vi.mock('@cloistr/ui/components', async () => {
   return { Modal: (p: { isOpen: boolean; children: unknown; footer: unknown }) => (p.isOpen ? el('div', null, p.children as never, p.footer as never) : null) }
 })
 vi.mock('@cloistr/stash-core/publicUse', () => ({ publicUse: async () => ({ used: new Set(h.used), complete: h.postsRead }) }))
+vi.mock('../state/useStash', () => ({ useStash: () => ({ offerRemoveAnyway: async (err: Error, run: (ok: string[]) => Promise<void>) => { h.offered = { err, run }; return true } }) }))
 vi.mock('../state/driveSource', () => ({ fetchDrive: async () => ({ files: h.files }) }))
 vi.mock('@cloistr/stash-core/sharing', () => {
   class RevokeIncompleteError extends Error {}
-  const go = (how: string) => async (f: { id: string }) => {
-    h.calls.push(`${how}:${f.id}`)
+  const go = (how: string) => async (f: { id: string }, o?: { agreed?: string[] }) => {
+    h.calls.push(`${how}:${f.id}${o?.agreed ? `:${o.agreed}` : ''}`)
     if (h.fail) throw h.fail
     return { originalKept: h.kept }
   }
@@ -43,6 +45,7 @@ vi.mock('@cloistr/stash-core/sharing', () => {
     },
   }
 })
+import { MayBeUsedError } from '@cloistr/stash-core/blobUse'
 import { RevokeIncompleteError } from '@cloistr/stash-core/sharing'
 import { EncryptOldFilesModal, oldFilesOf } from './EncryptOldFilesModal'
 
@@ -128,6 +131,17 @@ describe('EncryptOldFilesModal', () => {
     h.fail = null
     await click(/Try again/)
     expect(h.calls.at(-1)).toBe('retry:a')
+  })
+  it('refused because files cannot be read: stops there and asks once for all that are left', async () => {
+    h.files = [old('a'), old('b'), old('c')]
+    h.fail = new MayBeUsedError(['lost'])
+    await open()
+    await click(/^Encrypt 3/)
+    expect(h.calls).toEqual(['encrypt:a'])
+    expect(h.offered!.err).toBe(h.fail)
+    h.fail = null
+    await act(async () => h.offered!.run(['lost']))
+    expect(h.calls).toEqual(['encrypt:a', 'encrypt:a:lost', 'encrypt:b:lost', 'encrypt:c:lost'])
   })
   it('says when the unencrypted data stays for another file', async () => {
     h.kept = true

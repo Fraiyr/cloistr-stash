@@ -48,6 +48,23 @@ function getPreviewType(mimeType: string, filename: string): PreviewType {
   return 'unsupported'
 }
 
+/** Shown as text without the type saying so: larger ones would hold up the page. */
+const MAX_GUESSED_TEXT = 2 * 1024 * 1024
+
+/**
+ * A browser names no type for most code (.py, .yaml) and calls .ts a video, so
+ * the contents decide: valid UTF-8 without control characters is text.
+ */
+export function looksLikeText(data: Uint8Array): boolean {
+  if (data.length > MAX_GUESSED_TEXT) return false
+  try {
+    // eslint-disable-next-line no-control-regex
+    return !/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(new TextDecoder('utf-8', { fatal: true }).decode(data))
+  } catch {
+    return false
+  }
+}
+
 // ─── component ───────────────────────────────────────────────────────────────
 
 type MdTab = 'preview' | 'source'
@@ -110,7 +127,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
     setMdTab('preview')
 
     const mimeType = (file.mime_type as string | undefined) ?? 'application/octet-stream'
-    const pType = getPreviewType(mimeType, file.name ?? '')
+    let pType = getPreviewType(mimeType, file.name ?? '')
 
     let cancelled = false
 
@@ -120,6 +137,8 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
         const data = await readFileBytes(file)
 
         if (cancelled) return
+
+        if ((pType === 'unsupported' || mimeType === 'video/mp2t') && looksLikeText(data)) pType = 'text'
 
         // Produce preview artefact
         if (pType === 'markdown') {
@@ -168,8 +187,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           // it in an <iframe>. No external library needed — all modern browsers
           // have a built-in PDF viewer they surface through iframes with blob: URLs.
           if (prevBlobUrl.current) URL.revokeObjectURL(prevBlobUrl.current)
-          const blob = new Blob([data.buffer as ArrayBuffer], { type: 'application/pdf' })
-          const url = URL.createObjectURL(blob)
+          const url = previewUrl(data, 'application/pdf')
           prevBlobUrl.current = url
           if (cancelled) { URL.revokeObjectURL(url); prevBlobUrl.current = null; return }
           setState({

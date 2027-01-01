@@ -46,6 +46,19 @@ describe('API.uploadFile with progress', () => {
     await expect(done).rejects.toThrow('quota exceeded')
   })
 
+  it.each([
+    [413, '<html><h1>413 Request Entity Too Large</h1></html>', 'The server does not take a file this large.'],
+    [500, '{"error":"pq: deadlock"}', 'The server did not take this file (500). Try again in a minute.'],
+    [403, '', 'The server did not take this file (403). Try again in a minute.'],
+    [409, '{"error":"x","message":"Said in words."}', 'Said in words.'],
+  ])('says a %i in words, never a page or JSON', async (status, text, want) => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const done = API.uploadFile(new Blob(['abc']), null, 'e2e', { onProgress: () => {} })
+    Object.assign(FakeXHR.last, { status, responseText: text })
+    FakeXHR.last.onload!()
+    await expect(done).rejects.toMatchObject({ message: want })
+  })
+
   it('without onProgress it still uses fetch', async () => {
     const fetchMock = vi.fn(async () => new Response('{"sha256":"f"}'))
     vi.stubGlobal('fetch', fetchMock)

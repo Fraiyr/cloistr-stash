@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from 'react'
 import { API } from '@cloistr/stash-core/api'
-import { Keys, RestoreTimeoutError } from '@cloistr/stash-core/keys'
+import { AccountChangedError, Keys, RestoreTimeoutError } from '@cloistr/stash-core/keys'
 import { Crypto } from '@cloistr/stash-core/crypto'
 import { Events } from '@cloistr/stash-core/events'
 import { authPort } from '@cloistr/stash-core/authBridge'
@@ -26,6 +26,7 @@ import {
   delay,
   createFolder as opCreateFolder,
   deleteFolders,
+  filesUnder,
   FolderContentsUnknownError,
   FolderNotListedError,
   fileIdOf,
@@ -44,9 +45,13 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useToast } from '@cloistr/ui/components'
 import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles, strandedFolders } from './driveSource'
+import { readDropped, uploadDropped } from './folderUpload'
 import { pathFor, parsePath } from './sectionUrl'
+import { findLinked, linkedSha } from './fileLink'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
+import { BlobUseUnknownError, hashesInUse, MayBeUsedError, signerAnswers } from '@cloistr/stash-core/blobUse'
+import type { AnywayOffer } from '../components/RemoveAnywayDialog'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
 import { withAccess, type RecentEntry } from './recent'
@@ -58,13 +63,37 @@ import type { FolderPathItem, StashFile, StashFolder, StashNotification, StashVi
 const STARRED_KEY = 'cloistr-starred'
 const RECENT_KEY = 'cloistr-recent'
 /** The records went, but a blob would not: the file is gone, its stored copy is not. */
-const BLOB_LEFT = 'Deleted, but Stash could not remove its data from storage'
+const blobLeft = (many: boolean) =>
+  many ? 'The files are off your list, but some of their stored data could not be removed.' : 'The file is off your list, but its stored data could not be removed.'
 /** Poll for new received shares every 30 s (mirrors legacy startNotificationPolling). */
 const NOTIFICATION_POLL_MS = 30_000
 /** First check is deferred 5 s after auth, so the initial file load completes first. */
 const NOTIFICATION_INITIAL_DELAY_MS = 5_000
 
+const countFiles = (n: number) => (n === 1 ? '1 file' : `${n} files`)
+/** Go on, losing at most these unreadable files (their record ids). */
+export type Resume = (agreed: readonly string[]) => Promise<void>
+
+/** What else goes with a file, as far as it can be told. */
+async function alsoLost(file: StashFile): Promise<string | undefined> {
+  const [versions, shares] = await Promise.all([
+    Sharing.earlierVersions(file).then((v) => v.length > 0, () => false),
+    Sharing.listOutgoingSharesForFile(file.id ?? '').then((l) => l.length > 0, () => false),
+  ])
+  const said = [...(versions ? ['its earlier versions go too'] : []), ...(shares ? ['people it is shared with lose it'] : [])].join(', and ')
+  return said ? `${said[0].toUpperCase()}${said.slice(1)}.` : undefined
+}
+
 export interface StashContextValue {
+  /** Refused because some files cannot be read: what the person may do anyway (spec R48). */
+  anywayOffer: AnywayOffer | null
+  setAnywayOffer: (offer: AnywayOffer | null) => void
+  /**
+   * Offer to remove unencrypted data anyway. False when `err` is another
+   * failure, or the signer does not answer: then a retry may be all it needs.
+   */
+  offerRemoveAnyway: (err: unknown, run: Resume, also?: string) => Promise<boolean>
+
   // Data
   files: StashFile[]
   folders: StashFolder[]
@@ -143,6 +172,11 @@ export interface StashContextValue {
   reloadCurrentView: () => Promise<void>
   /** Show the section or folder a page address names (spec R45). */
   openAddress: (pathname: string) => Promise<void>
+  /** Look up the file the page address names (#file=), into `linked`; does nothing without one. */
+  openLinkedFile: () => Promise<void>
+  /** The looked-up file to open now; null inside when it is not in this drive. */
+  linked: { file: StashFile | null } | null
+  linkedDone: () => void
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -192,7 +226,7 @@ export const StashContext = createContext<StashContextValue | null>(null)
 
 /** An edit that could not load the current record changed nothing; say so, so the user knows a retry is safe. */
 function editFailure(err: unknown, fallback: string): string {
-  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError]
+  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError, MayBeUsedError, BlobUseUnknownError]
   return plain.some((c) => err instanceof c) ? (err as Error).message : fallback
 }
 
@@ -551,6 +585,23 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [navigateToFolderAbsolute, setView],
   )
 
+  // A file another app's link names (fileLink.ts). The address is used once:
+  // a reload must not open it again.
+  const [linked, setLinked] = useState<{ file: StashFile | null } | null>(null)
+  const openLinkedFile = useCallback(async () => {
+    const sha256 = linkedSha(window.location.hash)
+    const account = authPort.pubkey
+    if (!sha256 || !account) return
+    window.history.replaceState(null, '', window.location.pathname)
+    try {
+      const file = findLinked(await fetchDrive(account), sha256) ?? null
+      if (authPort.pubkey === account) setLinked({ file })
+    } catch (err) {
+      setError(`Could not open the file: ${(err as Error).message}`)
+    }
+  }, [])
+  const linkedDone = useCallback(() => setLinked(null), [])
+
   const toggleStar = useCallback((sha256: string) => {
     setStarredFiles((prev) => {
       const next = new Set(prev)
@@ -650,15 +701,69 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [reloadCurrentView],
   )
 
+  const [anywayOffer, setAnywayOffer] = useState<AnywayOffer | null>(null)
+  // One run without a question at a time: if that is refused as well, ask.
+  const wentOnRef = useRef(false)
+  const goOn = async (run: Resume) => {
+    if (wentOnRef.current) return false
+    wentOnRef.current = true
+    try {
+      await run([])
+    } finally {
+      wentOnRef.current = false
+    }
+    return true
+  }
+
+  const offerRemoveAnyway = useCallback(async (err: unknown, run: Resume, also?: string) => {
+    const account = authPort.pubkey
+    if (!(err instanceof MayBeUsedError) || !(await signerAnswers())) return false
+    // Read again now that the signer has proved it works: what it could not
+    // open before may open now, and consent is for these files only.
+    const ids = await hashesInUse().then((u) => u.unreadIds, () => null)
+    if (!ids || authPort.pubkey !== account) return false
+    if (ids.length === 0) return goOn(run)
+    setAnywayOffer({
+      title: 'Not removed',
+      refusal: new MayBeUsedError(ids).message,
+      action: 'Remove it anyway',
+      also,
+      warning: `${countFiles(ids.length)} cannot be read. If ${ids.length === 1 ? 'it uses' : 'one of them uses'} the same data, it loses its contents.`,
+      run: () => run(ids),
+    })
+    return true
+  }, [])
+
+  /** The same for folders, whose unreadable files would be lost with them. */
+  const offerDeleteAnyway = async (err: unknown, folderIds: string[], run: Resume) => {
+    const account = authPort.pubkey
+    if (!(err instanceof FolderContentsUnknownError) || !(await signerAnswers())) return false
+    const drive = await fetchDrive(account ?? '')
+    if (authPort.pubkey !== account) return false
+    if (drive.unreadable.length === 0) return goOn(run)
+    const ids = drive.unreadable.map((u) => u.d)
+    const one = folderIds.length === 1
+    setAnywayOffer({
+      title: one ? 'Folder not deleted' : 'Folders not deleted',
+      refusal: new FolderContentsUnknownError(drive.unreadable).message,
+      action: one ? 'Delete the folder anyway' : 'Delete the folders anyway',
+      toTrash: filesUnder(folderIds, drive).filter((f) => !f.deleted_at).map((f) => f.name),
+      warning: `${countFiles(ids.length)} cannot be read and may be lost with the folder${one ? '' : 's'}.`,
+      run: () => run(ids),
+    })
+    return true
+  }
+
   const deleteFolder = useCallback(
-    async (folderId: string) => {
+    async (folderId: string, agreed: readonly string[] = []) => {
       setLoading(true)
       setError(null)
       try {
-        await deleteFolders([folderId], await fetchDrive(authPort.pubkey ?? ''))
+        await deleteFolders([folderId], await fetchDrive(authPort.pubkey ?? ''), { agreed: Array.isArray(agreed) ? agreed : [] })
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('deleteFolder failed', err)
+        if (await offerDeleteAnyway(err, [folderId], (ok) => deleteFolder(folderId, ok)).catch(() => false)) return
         failAction(editFailure(err, 'Could not finish deleting the folder. Any of its files already moved are in Trash.'))
         await reloadCurrentView()
       } finally {
@@ -670,7 +775,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   // Port of app.js bulkDelete: soft-delete each selected file (throttled to
   // respect relay rate limits), then one batched kind:5 event for folders.
-  const deleteSelected = useCallback(async () => {
+  const deleteSelected = useCallback(async (agreed: readonly string[] = []) => {
     const shas = [...selectedFiles]
     const folderIds = [...selectedFolders]
     if (shas.length === 0 && folderIds.length === 0) return
@@ -679,7 +784,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setError(null)
     try {
       // Folders first: when one is refused, nothing at all has been deleted.
-      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''))
+      if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''), { agreed: Array.isArray(agreed) ? agreed : [] })
       const pool = [...files, ...specialFiles]
       for (const sha of shas) {
         const file = pool.find((f) => f.sha256 === sha)
@@ -692,6 +797,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
+      if (await offerDeleteAnyway(err, folderIds, (ok) => deleteSelected(ok)).catch(() => false)) return
       failAction(editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.'))
       await reloadCurrentView()
     } finally {
@@ -750,18 +856,19 @@ export function StashProvider({ children }: { children: ReactNode }) {
   )
 
   const permanentDeleteFile = useCallback(
-    async (file: StashFile) => {
+    async (file: StashFile, agreed: readonly string[] = []) => {
       setLoading(true)
       setError(null)
       try {
-        await opPermanentDeleteFile(file)
+        await opPermanentDeleteFile(file, { agreed: Array.isArray(agreed) ? agreed : [] })
         await reloadCurrentView()
       } catch (err) {
         console.error('permanentDeleteFile failed', err)
+        if (await offerRemoveAnyway(err, (ok) => permanentDeleteFile(file, ok), await alsoLost(file))) return
         if (err instanceof BlobDeleteError) {
-          failAction(BLOB_LEFT)
+          failAction(blobLeft(false))
           await reloadCurrentView()
-        } else failAction('Failed to permanently delete file')
+        } else failAction(editFailure(err, 'Failed to permanently delete file'))
       } finally {
         setLoading(false)
       }
@@ -771,20 +878,21 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   // Permanently delete every file in the trash with one batch kind:5 event.
   // Mirrors legacy emptyTrash() at app.js:3089.
-  const emptyTrash = useCallback(async () => {
+  const emptyTrash = useCallback(async (agreed: readonly string[] = []) => {
     const trashFiles = specialFiles.filter((f) => f.deleted_at || f.deletedAt)
     if (trashFiles.length === 0) return
     setLoading(true)
     setError(null)
     try {
-      await opPermanentDeleteFiles(trashFiles)
+      await opPermanentDeleteFiles(trashFiles, { agreed: Array.isArray(agreed) ? agreed : [] })
       await reloadCurrentView()
     } catch (err) {
       console.error('emptyTrash failed', err)
+      if (await offerRemoveAnyway(err, (ok) => emptyTrash(ok), `${trashFiles.length === 1 ? '1 file in Trash goes' : `${trashFiles.length} files in Trash go`} for good.`)) return
       if (err instanceof BlobDeleteError) {
-        failAction(BLOB_LEFT)
+        failAction(blobLeft(trashFiles.length > 1))
         await reloadCurrentView()
-      } else failAction('Failed to empty trash')
+      } else failAction(editFailure(err, 'Failed to empty trash'))
     } finally {
       setLoading(false)
     }
@@ -880,23 +988,27 @@ export function StashProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('stash:sortPrefs', JSON.stringify(prefs))
     } catch { /* ignore */ }
   }, [])
+  /** Shows an upload's state in the panel, while the account that began it is signed in. */
+  const upsertUpload = useCallback(
+    (pubkey: string | null) => (it: UploadItem) => {
+      // After an account switch the list is the next person's.
+      if (authPort.pubkey !== pubkey) return
+      setUploadItems((prev) => {
+        const idx = prev.findIndex((p) => p.id === it.id)
+        if (idx === -1) return [...prev, it]
+        const next = prev.slice()
+        next[idx] = it
+        return next
+      })
+    },
+    [],
+  )
   const uploadFiles = useCallback(
     async (fileList: File[]) => {
       const list = Array.from(fileList)
       if (list.length === 0) return
       setUploadItems([])
       const pubkey = authPort.pubkey
-      const upsert = (it: UploadItem) => {
-        // After an account switch the list is the next person's.
-        if (authPort.pubkey !== pubkey) return
-        setUploadItems((prev) => {
-          const idx = prev.findIndex((p) => p.id === it.id)
-          if (idx === -1) return [...prev, it]
-          const next = prev.slice()
-          next[idx] = it
-          return next
-        })
-      }
       // The duplicate check reads the folder fresh: the list on screen can predate
       // a publish that landed late, and a retry of that "failed" upload would
       // then store the file twice.
@@ -911,7 +1023,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const results = await libUploadFiles(list, {
         folderId: folderIdRef.current || null,
         existing,
-        onItem: upsert,
+        onItem: upsertUpload(pubkey),
         isCancelled: (id) => cancelledUploadsRef.current.has(id),
       })
       if (authPort.pubkey !== pubkey) return
@@ -919,7 +1031,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     },
-    [view, files, specialFiles, reloadCurrentView, loadFolderTree, recordFilesAccess],
+    [view, files, specialFiles, reloadCurrentView, loadFolderTree, recordFilesAccess, upsertUpload],
   )
 
   const runSearch = useCallback(async (query: string) => {
@@ -1022,61 +1134,34 @@ export function StashProvider({ children }: { children: ReactNode }) {
     async (entries: FileSystemEntry[], parentFolderId?: string) => {
       const pubkey = authPort.pubkey
       if (!authPort.isConnected || !pubkey) throw new Error('Not connected')
-
-      const readFile = (fe: FileSystemFileEntry): Promise<File> =>
-        new Promise((res, rej) => fe.file(res, rej))
-
-      const readDirEntries = (reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> =>
-        new Promise((res, rej) => reader.readEntries(res, rej))
-
-      const readAllEntries = async (dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> => {
-        const reader = dir.createReader()
-        const all: FileSystemEntry[] = []
-        for (;;) {
-          const batch = await readDirEntries(reader)
-          if (batch.length === 0) break
-          all.push(...batch)
-        }
-        return all
+      const assertAccount = () => {
+        if (authPort.pubkey !== pubkey) throw new AccountChangedError()
       }
-
-      const createFolderIn = (name: string, parentId: string | undefined): Promise<string> =>
-        opCreateFolder(name, parentId || null)
-
-      const processEntries = async (ents: FileSystemEntry[], folderId: string | undefined) => {
-        const files: File[] = []
-        for (const entry of ents) {
-          if (entry.isFile) {
-            try {
-              files.push(await readFile(entry as FileSystemFileEntry))
-            } catch (err) {
-              console.warn('uploadDirectory: skipping file', entry.name, err)
-            }
-          } else if (entry.isDirectory) {
-            const newId = await createFolderIn(entry.name, folderId)
-            const children = await readAllEntries(entry as FileSystemDirectoryEntry)
-            await processEntries(children, newId)
-          }
-        }
-        if (files.length > 0) {
-          const results = await libUploadFiles(files, { folderId: folderId || null })
-          for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
-        }
-      }
-
-      setLoading(true)
-      setError(null)
+      setUploadItems([])
       try {
-        await processEntries(entries, (parentFolderId ?? folderIdRef.current) || undefined)
-        await Promise.all([loadFilesFor(folderIdRef.current), loadFolderTree()])
+        // Now, not later: the browser takes the entries back after the drop.
+        const dropped = await readDropped(entries)
+        const drive = await fetchDrive(pubkey)
+        const results = await uploadDropped(dropped, (parentFolderId ?? folderIdRef.current) || null, {
+          folder: async (name, parentId) =>
+            foldersIn(drive, parentId ?? '').find((f) => (f.parent_id || '') === (parentId ?? '') && f.name === name)?.id ??
+            (await opCreateFolder(name, parentId)),
+          upload: (files, folderId, on) => libUploadFiles(files, { folderId, existing: filesIn(drive, folderId ?? ''), ...on }),
+          onItem: upsertUpload(pubkey),
+          isCancelled: (id) => cancelledUploadsRef.current.has(id),
+          assertAccount,
+        })
+        assertAccount()
+        recordFilesAccess(results.filter((r) => r.status === 'success' && r.sha256).map((r) => r.sha256!))
+        for (const r of results) if (r.status === 'success') logActivity('upload', { name: r.name })
       } catch (err) {
+        if (authPort.pubkey !== pubkey) return
         console.error('uploadDirectory failed', err)
-        failAction('Folder upload failed')
-      } finally {
-        setLoading(false)
+        failAction('Folder upload failed. Drop the folder again to add what is missing.')
       }
+      await Promise.all([reloadCurrentView(), loadFolderTree()])
     },
-    [loadFilesFor, loadFolderTree],
+    [reloadCurrentView, loadFolderTree, recordFilesAccess, upsertUpload, failAction],
   )
 
   // ── Notifications ──────────────────────────────────────────────────────────
@@ -1180,6 +1265,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setUploadItems([])
     setStrandedCount({ files: 0, folders: 0 })
     setStrandedFolderIds(new Set())
+    setAnywayOffer(null)
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1354,6 +1440,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
+      anywayOffer,
+      setAnywayOffer,
+      offerRemoveAnyway,
       emptyTrash: busyWhileRunning(emptyTrash),
       renameFile,
       renameFolder,
@@ -1372,6 +1461,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       clearSearch,
       reloadCurrentView,
       openAddress,
+      openLinkedFile,
+      linked,
+      linkedDone,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1425,6 +1517,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
+      anywayOffer,
+      setAnywayOffer,
+      offerRemoveAnyway,
       emptyTrash,
       renameFile,
       renameFolder,
@@ -1443,6 +1538,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       clearSearch,
       reloadCurrentView,
       openAddress,
+      openLinkedFile,
+      linked,
+      linkedDone,
       sharedItems,
       acceptShare,
       createFolder,

@@ -3,22 +3,24 @@ FROM node:22.23.3-alpine AS web-builder
 
 WORKDIR /web
 
-# Registry config first for layer caching. @cloistr scope resolves from the
+# @cloistr scope resolves from the
 # aegis npm registry (anonymous read works; CI passes NPM_TOKEN=CI_JOB_TOKEN
 # for authenticated pulls, matching the other Cloistr frontends).
-COPY web/package.json web/package-lock.json web/.npmrc ./
-# Workspace manifests must exist before `npm ci` (web/ is an npm workspace root;
-# packages/stash-core is the React-free data layer the app imports).
-COPY web/packages/stash-core/package.json packages/stash-core/
+# web/ is an npm workspace root; packages/stash-core is the React-free data layer
+# the app imports.
+COPY web/ ./
 ARG NPM_TOKEN=""
 RUN if [ -n "$NPM_TOKEN" ]; then \
       echo "//git.coldforge.xyz/api/v4/projects/44/packages/npm/:_authToken=${NPM_TOKEN}" >> .npmrc; \
     fi
-RUN npm ci
 
-# Build the app -> /web/dist
-COPY web/ ./
-RUN npm run build
+# Build the app -> /web/dist.
+# One RUN on purpose: the CI builder (kaniko) stores a copy of what every RUN
+# leaves behind, also in stages that are thrown away. So install, build and delete
+# the packages in the same RUN.
+RUN npm ci && \
+    npm run build && \
+    rm -rf ~/.npm node_modules packages/*/node_modules
 
 # --- Stage 2: build the Go server ---
 FROM golang:1.27-alpine AS go-builder
@@ -31,19 +33,21 @@ ENV GOPRIVATE=git.aegis-hq.xyz
 ENV GOINSECURE=git.aegis-hq.xyz
 
 COPY go.mod go.sum ./
-RUN go mod download
-
 COPY cmd/ cmd/
 COPY internal/ internal/
-# Build identity for /version.json. The ARGs come after `go mod download` so the
-# dependency layer stays cached; the shared kaniko template passes all three.
+# Build identity for /version.json. The shared kaniko template passes all three ARGs.
 # -require fails the build rather than ship a binary that cannot name its
 # commit (.git is excluded by .dockerignore, so git cannot stand in for CI).
 ARG CI_COMMIT_SHA
 ARG CI_COMMIT_REF_NAME
 ARG CI_PIPELINE_ID
-RUN LDF=$(go run git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo/ldflags -require) && \
-    go build -ldflags "-w -s $LDF" -o coldforge-drive ./cmd/server
+# One RUN on purpose, as in the web stage: the Go build cache and the downloaded
+# modules are deleted before the CI builder stores a copy.
+RUN export GOCACHE=/tmp/go-build && \
+    go mod download && \
+    LDF=$(go run git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo/ldflags -require) && \
+    go build -ldflags "-w -s $LDF" -o coldforge-drive ./cmd/server && \
+    rm -rf "$GOCACHE" "$(go env GOMODCACHE)"
 
 # --- Stage 3: runtime ---
 FROM alpine:latest

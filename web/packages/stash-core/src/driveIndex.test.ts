@@ -193,6 +193,17 @@ describe('loadOwnDriveIndexed', () => {
     expect(names(drive)).toEqual(['keep.txt'])
   })
 
+  it('drops an old record deleted by id on another device, though this device still holds it', async () => {
+    const relay = fakeRelay([legacyFile('old1', 'old.txt'), legacyFile('old2', 'keep.txt')])
+    const store = new MemoryDriveIndexStore()
+    await loadOwnDriveIndexed(relay.query, OWNER, ROOT, { store, now: () => T0 + 100 })
+    // As the relay does: the record goes, the deletion that names its id stays.
+    const [old] = relay.events.splice(0, 1)
+    relay.events.push(signed({ kind: 5, created_at: 0, tags: [['e', old.id]], content: '' }, T0 + 150))
+    const drive = await loadOwnDriveIndexed(relay.query, OWNER, ROOT, { store, now: () => T0 + 200 })
+    expect(names(drive)).toEqual(['keep.txt'])
+  })
+
   it('reads everything again after a day, so anything the relay dropped goes too', async () => {
     const relay = fakeRelay([legacyFile('old1', 'old.txt'), legacyFile('old2', 'keep.txt')])
     const store = new MemoryDriveIndexStore()

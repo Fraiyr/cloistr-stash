@@ -30,6 +30,11 @@ export const EMBED_VERSION = 1
 
 export type EmbedMode = 'browse' | 'pick'
 
+/** `files`: folders and files. `recent`: only the files changed last. */
+export type EmbedWhat = { view: 'files' } | { view: 'recent'; limit: number }
+const RECENT_DEFAULT = 5
+const RECENT_MAX = 50
+
 export interface PickedItem {
   name: string
   sha256: string
@@ -73,7 +78,7 @@ export function isExactOrigin(value: string): boolean {
 }
 
 export type ParentCheck =
-  | { ok: true; parent: string; mode: EmbedMode }
+  | { ok: true; parent: string; mode: EmbedMode; what: EmbedWhat }
   | { ok: false; reason: 'not-framed' | 'no-parent' | 'parent-not-allowed' | 'parent-mismatch' }
 
 /**
@@ -98,7 +103,14 @@ export function checkParent(opts: {
   const actual = opts.ancestorOrigins && opts.ancestorOrigins.length > 0 ? opts.ancestorOrigins[0] : null
   if (actual !== null && actual !== parent) return { ok: false, reason: 'parent-mismatch' }
   const mode: EmbedMode = params.get('mode') === 'pick' ? 'pick' : 'browse'
-  return { ok: true, parent, mode }
+  return { ok: true, parent, mode, what: readWhat(params) }
+}
+
+function readWhat(params: URLSearchParams): EmbedWhat {
+  if (params.get('view') !== 'recent') return { view: 'files' }
+  const asked = params.get('limit') ?? ''
+  const limit = /^[1-9]\d{0,3}$/.test(asked) ? Math.min(Number(asked), RECENT_MAX) : RECENT_DEFAULT
+  return { view: 'recent', limit }
 }
 
 /** Only these four fields cross to the parent; never keys, ids or folders. */

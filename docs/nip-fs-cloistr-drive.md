@@ -148,7 +148,7 @@ Grants a recipient access to a file or folder by wrapping the relevant key **to 
 
 ### Public share event (kind 30081)
 
-Tracks a key-in-URL public link (the key travels in the URL fragment, never to a relay or server). Used for listing/revoking public links the owner has minted.
+Tracks a key-in-URL public link (the key travels in the URL fragment, never to a relay or server). Used for listing/revoking public links the owner has minted. A date or download limit in this event does not stop the link: whoever holds it has the key and the blob address. Cloistr Stash stopped publishing this kind on 2026-12-31 for that reason.
 
 ### Root-key event (kind 30078, `d = "root-key"`)
 

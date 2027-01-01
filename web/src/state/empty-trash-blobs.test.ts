@@ -17,7 +17,7 @@ function callback(name: string): string {
 describe('Empty Trash', () => {
   it('deletes records and blobs through permanentDeleteFiles, not its own kind 5', () => {
     const body = callback('emptyTrash')
-    expect(body, 'Empty Trash never deletes the blobs').toContain('opPermanentDeleteFiles(trashFiles)')
+    expect(body, 'Empty Trash never deletes the blobs').toContain('opPermanentDeleteFiles(trashFiles,')
     expect(body).not.toContain('createBatchDeleteEvent')
   })
 

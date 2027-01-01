@@ -157,10 +157,10 @@ describe('an account switch mid-action writes nothing for the new account', () =
     expect(await storedUnder(OTHER)).toEqual(['root'])
   })
 
-  it('public link with tracking', async () => {
+  it('public link', async () => {
     const release = hold('loadEncryptedKey')
     const file = { id: 'file-1', pubkey: Keys.userPubkey, folder: 'f-2', name: 'x', sha256: 'a'.repeat(64) } as never
-    const run = Sharing.generatePublicLink(file, 'https://stash.test', { expiresAt: 2_000_000_000 })
+    const run = Sharing.generatePublicLink(file, 'https://stash.test')
     await settle()
     await switchAccount()
     release()

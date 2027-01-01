@@ -17,6 +17,8 @@ export default defineConfig({
     // @cloistr/stash-core (workspace package): resolve to TS source, not dist/.
     conditions: ['cloistr-source'],
   },
+  // The tests run as server code, which has conditions of its own.
+  ssr: { resolve: { conditions: ['cloistr-source'] } },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

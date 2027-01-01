@@ -13,7 +13,7 @@ const { ME, relay, published, history } = vi.hoisted(() => ({
   history: [] as Array<Record<string, unknown>>,
 }))
 
-vi.mock('./relay', () => ({ Relay: { subscribe: async () => relay.events } }))
+vi.mock('./relay', () => ({ Relay: { query: async () => [], subscribe: async () => relay.events } }))
 vi.mock('./authBridge', () => ({
   authPort: {
     isConnected: true,

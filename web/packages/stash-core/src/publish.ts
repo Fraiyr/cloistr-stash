@@ -41,7 +41,7 @@ import {
   settlePublicCopy,
   type PublicCopy,
 } from './publicCopies'
-import { BlobUseUnknownError, hashesInUse, type BlobUse } from './blobUse'
+import { BlobUseUnknownError, deleteUnused, hashesInUse, MayBeUsedError, notAgreed, type Agreed, type BlobUse } from './blobUse'
 import { notePublished } from './publicUse'
 import { API } from './api'
 import { authPort } from './authBridge'
@@ -130,7 +130,7 @@ export async function publishPublicly(
   const wasPublic = await isServed(hash).catch((err: Error) => {
     throw new Error(`Not published: the file server could not be reached (${err.message}). Nothing was uploaded; try again.`)
   })
-  const sign = uploadSigner(hash, bytes.byteLength, fence)
+  const sign = uploadSigner(hash, bytes.byteLength, fence, false)
   const authHeader = await sign()
 
   // encryptionMode 'none' is what makes this readable by other clients. Every
@@ -271,7 +271,7 @@ export class PublishedFileInUseError extends Error {
  * Returns normally on success. The caller is responsible for telling the user
  * the honest thing: our copy is gone, already-cached copies elsewhere are not.
  */
-export async function unpublish(sha256: string): Promise<void> {
+export async function unpublish(sha256: string, { agreed }: Agreed = {}): Promise<void> {
   const fence = Keys.accountFence() ?? undefined
   let used: BlobUse
   try {
@@ -284,18 +284,10 @@ export async function unpublish(sha256: string): Promise<void> {
     )
   }
   if (used.hashes.has(sha256)) throw new PublishedFileInUseError()
-  if (used.unread > 0) {
-    throw new Error(
-      `Not unpublished: Stash could not open ${used.unread} of your files, and one of them may use this data. Nothing was removed; check that your signer is connected and try again.`,
-    )
-  }
-  const authHeader = await authPort.createDeleteAuth(sha256)
-  Keys.assertAccount(fence)
+  if (notAgreed(used.unreadIds, agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
   // Same endpoint any file removal uses; the published copy is an ordinary
   // blob, distinguished only by having been stored unencrypted.
-  // Every record was read above. In a sealed drive the server cannot do that
-  // and would always refuse, so there it is told; elsewhere it checks as well.
-  await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  if (!(await deleteUnused(sha256, used, { fence, agreed, unencrypted: true }))) throw new PublishedFileInUseError()
   notePublished(sha256, false)
 }
 

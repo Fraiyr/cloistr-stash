@@ -41,8 +41,8 @@ describe('allowedParents', () => {
 
 describe('checkParent', () => {
   it('accepts the exact allowed parent and reads the mode', () => {
-    expect(framed(`?parent=${encodeURIComponent(SPACE)}`)).toEqual({ ok: true, parent: SPACE, mode: 'browse' })
-    expect(framed(`?parent=${SPACE}&mode=pick`)).toEqual({ ok: true, parent: SPACE, mode: 'pick' })
+    expect(framed(`?parent=${encodeURIComponent(SPACE)}`)).toEqual({ ok: true, parent: SPACE, mode: 'browse', what: { view: 'files' } })
+    expect(framed(`?parent=${SPACE}&mode=pick`)).toEqual({ ok: true, parent: SPACE, mode: 'pick', what: { view: 'files' } })
   })
 
   it('refuses when not in a frame', () => {
@@ -74,6 +74,20 @@ describe('checkParent', () => {
     expect(framed(`?parent=${SPACE}`, [SPACE]).ok).toBe(true)
     expect(framed(`?parent=${SPACE}`, []).ok).toBe(true)
     expect(framed(`?parent=${SPACE}`, null).ok).toBe(true)
+  })
+})
+
+describe('what to show', () => {
+  const what = (q: string) => {
+    const c = checkParent({ search: `?parent=https%3A%2F%2Fspace.cloistr.xyz${q}`, framed: true, allowed: ['https://space.cloistr.xyz'] })
+    return c.ok ? c.what : null
+  }
+  it('files unless asked for recent', () => {
+    expect(what('')).toEqual({ view: 'files' })
+    expect(what('&view=nonsense')).toEqual({ view: 'files' })
+  })
+  it('recent: 5 unless a sensible number is given, 50 at most', () => {
+    expect(['', '&limit=3', '&limit=999', '&limit=0', '&limit=-2', '&limit=x'].map((l) => (what(`&view=recent${l}`) as { limit: number }).limit)).toEqual([5, 3, 50, 5, 5, 5])
   })
 })
 

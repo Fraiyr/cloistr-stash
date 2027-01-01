@@ -143,11 +143,10 @@ describe('a sealed file', () => {
     expect(encrypt.mock.calls.map((c) => c[1])).toContain(hex(KEY))
   })
 
-  it('gets a link with its own key, and nothing about it is published in the clear', async () => {
-    const { url } = await Sharing.createExpiringLink(sealed(), 'https://stash.test', 60)
+  it('gets a link with its own key, and nothing is published', async () => {
+    const { url } = await Sharing.generatePublicLink(sealed(), 'https://stash.test')
     expect(Sharing.parsePublicLink(url).keyBytes).toEqual(KEY)
-    expect(published).toHaveLength(1)
-    expect(JSON.stringify(published)).not.toMatch(/secret plan|file-1/)
+    expect(published).toEqual([])
   })
 })
 
@@ -163,10 +162,9 @@ describe('public links and revoking', () => {
     expect(Sharing.parsePublicLink(url).keyBytes).toHaveLength(32)
   })
 
-  it('an expiring link publishes no file name', async () => {
-    await Sharing.createExpiringLink(file({ pubkey: ME, name: 'my divorce.pdf' }), 'https://stash.test', 60)
-    expect(published).toHaveLength(1)
-    expect(JSON.stringify(published)).not.toContain('divorce')
+  it('publishes nothing', async () => {
+    await Sharing.generatePublicLink(file({ pubkey: ME, name: 'my divorce.pdf' }), 'https://stash.test')
+    expect(published).toEqual([])
   })
 
   it("our own file gets a public link; someone else's is refused before any key is looked up", async () => {
@@ -175,7 +173,6 @@ describe('public links and revoking', () => {
     const lookup = vi.spyOn(Keys, 'getFileKey')
     for (const over of [{ pubkey: OTHER }, {}]) {
       await expect(Sharing.generatePublicLink(file(over), 'https://stash.test')).rejects.toThrow(/only the owner/)
-      await expect(Sharing.createExpiringLink(file(over), 'https://stash.test', 60)).rejects.toThrow(/only the owner/)
     }
     expect(lookup).not.toHaveBeenCalled()
   })

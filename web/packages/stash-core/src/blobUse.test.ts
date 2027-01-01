@@ -34,7 +34,7 @@ vi.mock('./authBridge', () => ({
 
 import { Keys } from './keys'
 import { Relay, type SignedEvent } from './relay'
-import { hashesInUse } from './blobUse'
+import { BlobUseUnknownError, MayBeUsedError, hashesInUse, signerAnswers } from './blobUse'
 import { BlobDeleteError, permanentDeleteFile, permanentDeleteFiles } from './operations'
 import { unpublish } from './publish'
 import { folderQ, randomD, rootContainerKey, sealFileEvent, sealRing } from './sealed'
@@ -122,6 +122,17 @@ describe('permanent delete keeps bytes another record names', () => {
     expect(stored.has(X)).toBe(true)
   })
 
+  it('and the second record of a file that is being sealed, though the list shows only one', async () => {
+    const id = '5ea1ed'.padEnd(32, '0')
+    record(id, X)
+    await sealedRecord('5ea1ed', Y)
+    const used = await hashesInUse()
+    expect(used.hashes).toEqual(new Set([X, Y]))
+    // Also when that file itself is left out of the check (a revoke).
+    expect((await hashesInUse(undefined, id)).hashes.has(X)).toBe(true)
+    expect(used.plainIds.has(id)).toBe(true)
+  })
+
   it('Empty Trash: both of a pair go, a hash a live file names stays', async () => {
     const a = record('a', X)
     const b = record('b', X)
@@ -172,27 +183,65 @@ describe('the file being revoked is left out of the check', () => {
   })
 })
 
-describe('records that cannot all be read keep the bytes, and it is said', () => {
+// The record stays as well (spec R48): it used to go first, and the bytes were
+// then left in storage with nothing naming them.
+describe('records that cannot all be read stop a permanent delete of unencrypted data', () => {
+  const listed = (id: string) => !relay.events.some((e) => e.kind === 5 && JSON.stringify(e.tags).includes(`:${id}"`))
   it('the relay read fails', async () => {
     const one = record('one', X)
     relay.fail = new Error('Subscription timeout')
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
-    expect(stored.has(X)).toBe(true)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobUseUnknownError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
   })
 
   it('a sealed file cannot be opened, for a file stored unencrypted', async () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', X, false)
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
-    expect(stored.has(X)).toBe(true)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(MayBeUsedError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
   })
 
   it('the root key is unavailable and there are sealed files', async () => {
     const one = record('one', X)
     await sealedRecord('5ea1ed', X)
     vi.mocked(Keys.getRootKey).mockRejectedValue(new Error('signer down'))
-    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(BlobDeleteError)
+    await expect(permanentDeleteFile(one)).rejects.toBeInstanceOf(MayBeUsedError)
+    expect([stored.has(X), listed('one')]).toEqual([true, true])
+  })
+
+  it('goes on only for the files the person was told of, in Empty Trash and Unpublish too', async () => {
+    const dOf = () => relay.events.filter((e) => e.kind === 30078 && e.tags.some((t: string[]) => t[0] === 'q')).map((e) => e.tags.find((t: string[]) => t[0] === 'd')![1] as string)
+    await sealedRecord('5ea1ed', Y, false)
+    const [first] = dOf()
+    await sealedRecord('5ea1ee', Y, false)
+    const one = record('one', X)
+    for (const go of [() => permanentDeleteFile(one, { agreed: [first] }), () => permanentDeleteFiles([one], { agreed: [first] })]) {
+      await expect(go()).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 2 })
+      expect([stored.has(X), listed('one')]).toEqual([true, true])
+    }
+    const agreed = dOf()
+    await permanentDeleteFile(one, { agreed })
+    expect([stored.has(X), listed('one')]).toEqual([false, false])
+    stored.add(X)
+    await permanentDeleteFiles([record('two', X)], { agreed })
+    expect(stored.has(X)).toBe(false)
+    stored.add(X)
+    await expect(unpublish(X, { agreed: [first] })).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 2 })
     expect(stored.has(X)).toBe(true)
+    await unpublish(X, { agreed })
+    expect(stored.has(X)).toBe(false)
+  })
+})
+
+describe('signerAnswers', () => {
+  it('only when the root key is there and what it encrypts comes back', async () => {
+    const enc = vi.spyOn(Keys, 'selfEncrypt').mockImplementation(async (_p, t) => `e:${t}`)
+    vi.spyOn(Keys, 'selfDecrypt').mockImplementation(async (_p, c) => c.slice(2))
+    expect(await signerAnswers()).toBe(true)
+    enc.mockRejectedValueOnce(new Error('refused'))
+    expect(await signerAnswers()).toBe(false)
+    vi.mocked(Keys.getRootKey).mockRejectedValueOnce(new Error('down'))
+    expect(await signerAnswers()).toBe(false)
   })
 })
 
@@ -261,7 +310,7 @@ describe('unpublish', () => {
 
   it('removes nothing when one of the files cannot be opened, and says so', async () => {
     await sealedRecord('5ea1ed', Y, false)
-    await expect(unpublish(X)).rejects.toThrow(/could not open 1 of your files.*Nothing was removed/)
+    await expect(unpublish(X)).rejects.toThrow(/Nothing was removed.*1 of your files cannot be opened/)
     expect(stored.has(X)).toBe(true)
   })
 
@@ -269,5 +318,66 @@ describe('unpublish', () => {
     record('one', Y)
     await unpublish(X)
     expect([...stored]).toEqual([Y])
+  })
+})
+
+// The server refuses with 409 "cannot_tell" when the drive has sealed records,
+// which it cannot read. The app may not know of one yet, sealed on another
+// device a moment ago; then it reads everything itself and asks again.
+describe('the server cannot tell whether the bytes are in use', () => {
+  let asked: number
+  let onRefusal: () => Promise<void> | void
+  beforeEach(() => {
+    asked = 0
+    onRefusal = () => {}
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'DELETE') return new Response('{}')
+      asked++
+      if (!(init.headers as Record<string, string>)['X-Stash-Record-Handled']) {
+        await onRefusal()
+        return new Response(JSON.stringify({ error: 'cannot_tell', message: 'Your Stash hides which files it holds.' }), { status: 409 })
+      }
+      stored.delete(String(url).split('/').pop()!)
+      return new Response('{}')
+    })
+  })
+
+  it.each([
+    ['a permanent delete', () => permanentDeleteFile(record('one', X))],
+    ['Unpublish', () => unpublish(X)],
+  ])('%s: reads every record again, then says that it has', async (_n, go) => {
+    onRefusal = () => sealedRecord('5ea1ed', Y)
+    await go()
+    expect([stored.has(X), asked]).toEqual([false, 2])
+  })
+  it('a record found on the second look keeps the bytes', async () => {
+    onRefusal = () => sealedRecord('5ea1ed', X)
+    await permanentDeleteFile(record('one', X))
+    expect([stored.has(X), asked]).toEqual([true, 1])
+    stored.add(X)
+    await expect(unpublish(X)).rejects.toThrow(/Not unpublished/)
+    expect(stored.has(X)).toBe(true)
+  })
+  it('so does one that cannot be opened', async () => {
+    onRefusal = () => sealedRecord('5ea1ed', Y, false)
+    await expect(unpublish(X)).rejects.toMatchObject({ name: 'MayBeUsedError', unread: 1 })
+    expect([stored.has(X), asked]).toEqual([true, 1])
+  })
+  // The server refused because it saw a sealed record; a read without any is behind.
+  it('a second look that finds no sealed record at all is not believed', async () => {
+    const one = record('one', X)
+    await expect(unpublish(Y)).rejects.toThrow(/Could not check whether another file uses this data/)
+    expect([stored.has(Y), asked]).toEqual([true, 1])
+    asked = 0
+    await permanentDeleteFile(one).catch(() => {})
+    expect([stored.has(X), asked]).toEqual([true, 1])
+  })
+  it('any other refusal is not asked again, and is said in words', async () => {
+    vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') asked++
+      return new Response(JSON.stringify({ error: 'listed_in_stash', message: 'Stash still lists this file.' }), { status: 409 })
+    })
+    const err = (await unpublish(X).catch((e: unknown) => e)) as Error & { code?: string }
+    expect([err.message, err.code, asked]).toEqual(['Stash still lists this file.', 'listed_in_stash', 1])
   })
 })

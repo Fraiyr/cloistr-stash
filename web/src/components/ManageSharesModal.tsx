@@ -3,6 +3,7 @@ import { Modal } from '@cloistr/ui/components'
 import { Sharing, RevokeIncompleteError, type PendingRevoke } from '@cloistr/stash-core/sharing'
 import { authPort } from '@cloistr/stash-core/authBridge'
 import type { StashFile } from '../state/types'
+import { useStash } from '../state/useStash'
 import { revokeStatus } from './revokeStatus'
 
 interface OutgoingShareInfo {
@@ -34,6 +35,7 @@ export function ManageSharesModal({
   onClose: () => void
   onRekeyed?: () => void
 }) {
+  const { offerRemoveAnyway } = useStash()
   const [shares, setShares] = useState<OutgoingShareInfo[]>([])
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState<{ text: string; kind: 'info' | 'success' | 'error' } | null>(null)
@@ -123,11 +125,11 @@ export function ManageSharesModal({
     }
   }
 
-  const retryRevoke = async () => {
+  const retryRevoke = async (agreed?: readonly string[]): Promise<void> => {
     setRekeying(true)
     setStatus({ text: 'Finishing re-encryption…', kind: 'info' })
     try {
-      await Sharing.retryRevoke(file)
+      await Sharing.retryRevoke(file, { agreed })
       setPending(null)
       setStatus({ text: 'File re-encrypted with new key. All prior shares are invalid.', kind: 'success' })
       setShares([])
@@ -137,6 +139,7 @@ export function ManageSharesModal({
       if (err instanceof RevokeIncompleteError) {
         setStatus(null)
         setPending(err.pending)
+        await offerRemoveAnyway(err.reason, retryRevoke)
         return
       }
       const msg = err instanceof Error ? err.message : String(err)
@@ -164,7 +167,7 @@ export function ManageSharesModal({
         </div>
       ) : shares.length === 0 ? (
         <div className="manage-shares-list">
-          <div className="stash-muted">No active shares for this file.</div>
+          <div className="stash-muted">Not shared with anyone by name.</div>
         </div>
       ) : (
         <ul className="manage-shares-list">
@@ -189,6 +192,11 @@ export function ManageSharesModal({
           })}
         </ul>
       )}
+
+      {/* A link holds the key itself: Stash never learns who has one. */}
+      <p className="stash-muted">
+        Public links are not listed: Stash keeps no record of them. Any link you made for this file works until you re-encrypt it.
+      </p>
 
       <div className="manage-shares-rekey">
         <h4>Revoke All Access</h4>

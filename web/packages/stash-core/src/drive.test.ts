@@ -105,6 +105,51 @@ describe('buildOwnDrive', () => {
     expect(new Set(drive.files.map((f) => f.pubkey))).toEqual(new Set([OWNER]))
   })
 
+  it('hides an old record its author deleted by id, and only that version of it', async () => {
+    const old = legacyFile('legacy1', 'before.png')
+    const newer = signed({ ...legacyFile('legacy1', 'after.png') }, 1_760_000_500)
+    const folder = signed({ kind: 30079, created_at: 0, tags: [['d', 'oldfolder']], content: JSON.stringify({ name: 'Old' }) })
+    const del = signed({ kind: 5, created_at: 0, tags: [['e', old.id], ['e', folder.id]], content: '' })
+    const names = async (events: SignedEvent[]) => {
+      const drive = await buildOwnDrive(events, OWNER, ROOT)
+      return [...drive.files, ...drive.folders].map((x) => x.name)
+    }
+    expect(await names([old, folder, del])).toEqual([])
+    // Another device wrote a newer version before the deletion arrived: it stands.
+    expect(await names([old, newer, del])).toEqual(['after.png'])
+    // Somebody else's deletion counts for nothing.
+    expect(await names([old, { ...del, pubkey: 'b'.repeat(64) }])).toEqual(['before.png'])
+  })
+
+  describe('a file or folder that has both an old and a sealed record (specs/seal-drive T9)', () => {
+    async function both() {
+      const s = await sampleDrive()
+      const oldFile = legacyFile(s.r1.id, 'root.txt')
+      const oldFolder = signed({ kind: 30079, created_at: 0, tags: [['d', s.A.id]], content: JSON.stringify({ name: 'Alpha' }) })
+      return { s, oldFile, oldFolder, events: [...s.events, oldFile, oldFolder] }
+    }
+
+    it('is listed once, sealed, when the root ring exists', async () => {
+      const { events, oldFile } = await both()
+      const drive = await buildOwnDrive(events, OWNER, ROOT)
+      expect(drive.files.map((f) => [f.name, f.sealed]).sort()).toEqual([['alpha.txt', true], ['beta.txt', true], ['root.txt', true]])
+      expect(drive.folders.map((f) => [f.name, f.sealed]).sort()).toEqual([['Alpha', true], ['Beta', true]])
+      // The other record is still there and names its data: whoever deletes data must see it.
+      expect(drive.shadowed.map((f) => [f.name, f.sealed, f.sha256])).toEqual([['root.txt', false, oldFile.tags[1][1]]])
+    })
+
+    it('is listed once, in the old form, until then', async () => {
+      const { s, oldFile, oldFolder } = await both()
+      const r1 = await sealFileEvent({ d: s.r1.d, q: 'q', fileKey: s.r1.key, meta: fileMeta(s.r1.id, 'root.txt', null), ownerEnvelope: 'env' })
+      const drive = await buildOwnDrive([signed(r1), oldFile, oldFolder], OWNER, ROOT, { unwrapOwner: async () => s.r1.key })
+      expect(drive.files.map((f) => [f.name, f.sealed])).toEqual([['root.txt', false]])
+      expect(drive.shadowed.map((f) => f.sealed)).toEqual([true])
+      expect(drive.shape).toBe('unknown')
+      // Its key must not be offered for the old record's id.
+      expect(drive.fileKeys.has(s.r1.id)).toBe(false)
+    })
+  })
+
   it('does not mistake the root-key event or other apps\' kind 30078 events for lost sealed files', async () => {
     const s = await sampleDrive()
     const rootKeyEvent = signed({ kind: 30078, created_at: 0, tags: [['d', 'root-key'], ['key', 'nip44ciphertext']], content: '' })

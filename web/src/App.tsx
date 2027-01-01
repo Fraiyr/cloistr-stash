@@ -6,7 +6,9 @@ import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
 import { SignerRecovery } from '@cloistr/ui/components'
 import { signInScreen } from './state/signInScreen'
+import { linkedSha } from './state/fileLink'
 import { useStash } from './state/useStash'
+import { useDropToUpload } from './useDropToUpload'
 import { FileBrowser } from './components/FileBrowser'
 import { Sidebar } from './components/Sidebar'
 import { StashHeader } from './components/StashHeader'
@@ -152,7 +154,7 @@ export default function App() {
     const e = authState.error as { message?: string } | string
     toast.error(`Could not sign in: ${typeof e === 'string' ? e : (e.message ?? 'your signer did not connect')}`)
   }, [connectFailed, screen, authState?.error, toast])
-  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, uploadFiles, uploadDirectory, view, currentFolderId } = useStash()
+  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, openLinkedFile, uploadFiles, uploadDirectory, view, currentFolderId } = useStash()
   // openAddress changes whenever the folder tree loads; read it through a ref so
   // the sign-in effect below does not re-run (and reload) each time.
   const openAddressRef = useRef(openAddress)
@@ -166,13 +168,17 @@ export default function App() {
       return false
     }
   })
+  useDropToUpload(screen === 'app', {
+    refusal: view === 'my-files' ? null : 'Files can be dropped in My Files. Open it and drop them there.',
+    uploadFiles,
+    uploadDirectory,
+    say: toast.error,
+  })
   const [newFolderOpen, setNewFolderOpen] = useState(false)
   const [backupOpen, setBackupOpen] = useState(false)
   const [encryptOldOpen, setEncryptOldOpen] = useState(false)
   const [activityOpen, setActivityOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
-  // Folder-upload error notice (e.g. auth not ready when a folder is dropped).
-  const [folderUploadError, setFolderUploadError] = useState<string | null>(null)
 
   // Dialogs opened by one account do not stay open for the next.
   useEffect(() => {
@@ -181,7 +187,6 @@ export default function App() {
     setEncryptOldOpen(false)
     setActivityOpen(false)
     setNotificationsOpen(false)
-    setFolderUploadError(null)
   }, [pubkey])
 
   const toggleCollapsed = () =>
@@ -244,6 +249,7 @@ export default function App() {
         // on another device, or before this browser was used) so search finds them.
         // Open the section or folder the address names (spec R45).
         if (!cancelled && window.location.pathname !== '/') await openAddressRef.current(window.location.pathname)
+        if (!cancelled) await openLinkedFile()
         if (!cancelled) void syncSearchIndex()
       } else if (!isConnected) {
         Search.clearKey()
@@ -252,14 +258,16 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex])
+  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex, openLinkedFile])
 
   // Back and Forward move between sections and folders (spec R45).
   useEffect(() => {
-    const onPop = () => void openAddressRef.current(window.location.pathname)
+    // A link to one file, opened in this tab, comes here too. It first: opening
+    // the section would replace the address and lose it.
+    const onPop = () => void (linkedSha(window.location.hash) ? openLinkedFile() : openAddressRef.current(window.location.pathname))
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [openLinkedFile])
 
   // Menu sections built from live state so both the desktop menu bar and the
   // mobile drawer sections reflect the same callbacks and disabled states.
@@ -306,46 +314,7 @@ export default function App() {
             menu={menu}
           >
             <AppShellToggle />
-            <div
-              className="stash-content"
-              onDragOver={(e) => {
-                if (view === 'my-files') e.preventDefault()
-              }}
-              onDrop={(e) => {
-                if (view !== 'my-files') return
-                e.preventDefault()
-                // Use the FileSystem API (webkitGetAsEntry) to distinguish files
-                // from directories. A plain File API drop produces an empty FileList
-                // for folders, so the items API is mandatory here.
-                const items = Array.from(e.dataTransfer.items)
-                const entries = items
-                  .map((item) => item.webkitGetAsEntry?.())
-                  .filter((entry): entry is FileSystemEntry => entry !== null && entry !== undefined)
-
-                if (entries.length === 0) {
-                  // Fallback: no FileSystem API support (very old browsers).
-                  const dropped = Array.from(e.dataTransfer.files)
-                  if (dropped.length > 0) void uploadFiles(dropped)
-                  return
-                }
-
-                const hasDirectory = entries.some((e) => e.isDirectory)
-                if (hasDirectory) {
-                  // Hand the entire entry list to uploadDirectory, which will
-                  // recursively create sub-folders and upload files.
-                  void uploadDirectory(entries)
-                  return
-                }
-
-                // All entries are files — unwrap them via getFile() for consistency.
-                const filePromises = entries
-                  .filter((entry) => entry.isFile)
-                  .map((entry) => new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej)))
-                void Promise.all(filePromises).then((files) => {
-                  if (files.length > 0) void uploadFiles(files)
-                })
-              }}
-            >
+            <div className="stash-content">
               <div className="content-header">
                 <Breadcrumbs />
                 <span className="content-header-spacer" />
@@ -367,26 +336,6 @@ export default function App() {
                 </button>
               </div>
               <RootKeyWarning onOpenBackup={() => setBackupOpen(true)} />
-              {folderUploadError && (
-                <div
-                  role="alert"
-                  className="folder-drop-notice"
-                  onClick={() => setFolderUploadError(null)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setFolderUploadError(null) }}
-                  tabIndex={0}
-                  aria-label="Dismiss notice"
-                >
-                  {folderUploadError}
-                  <button
-                    type="button"
-                    className="folder-drop-notice-close"
-                    aria-label="Dismiss"
-                    onClick={(e) => { e.stopPropagation(); setFolderUploadError(null) }}
-                  >
-                    &times;
-                  </button>
-                </div>
-              )}
               <FileBrowser account={pubkey ?? null} />
             </div>
             <UploadProgress />

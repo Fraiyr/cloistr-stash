@@ -4,6 +4,7 @@
 // Unpublish ask here before they delete stored bytes (cloistr-audit,
 // 2026-12-29: unpublishing such a copy deleted the original's bytes).
 
+import { API } from './api'
 import { authPort, getSigner } from './authBridge'
 import { loadOwnDrive, type DriveSnapshot } from './drive'
 import { Keys, type AccountFence } from './keys'
@@ -20,6 +21,55 @@ export class BlobUseUnknownError extends Error {
   }
 }
 
+/**
+ * Data stored unencrypted was kept: a file that cannot be opened may use it
+ * too. The person may agree to lose those files (`agreed`, spec R48).
+ */
+export class MayBeUsedError extends Error {
+  readonly unread: number
+  /** @param ids The record ids of the files that cannot be opened. */
+  constructor(readonly ids: readonly string[]) {
+    const unread = ids.length
+    super(
+      `Nothing was removed. ${unread === 1 ? '1 of your files cannot be opened, and it' : `${unread} of your files cannot be opened, and one of them`} may use the same stored data. Check that your signer is connected, reload and try again.`,
+    )
+    this.name = 'MayBeUsedError'
+    this.unread = unread
+  }
+}
+
+/** What the person agreed to: the record ids of the unreadable files they were told about. Never "whatever cannot be read". */
+export interface Agreed {
+  agreed?: readonly string[]
+}
+
+/** The unreadable files that the person has not agreed to lose. */
+export const notAgreed = (ids: readonly string[], agreed: readonly string[] = []): string[] => ids.filter((d) => !agreed.includes(d))
+
+const SIGNER_WAIT_MS = 15_000
+
+/**
+ * Whether the signer works now: the root key is there and it encrypts and
+ * decrypts. If not, files may be unreadable only for the moment, and nothing
+ * is offered that would lose them for good.
+ */
+export async function signerAnswers(): Promise<boolean> {
+  const me = authPort.pubkey
+  if (!me) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const works = async () => {
+    await Keys.getRootKey()
+    return (await Keys.selfDecrypt(me, await Keys.selfEncrypt(me, 'stash'))) === 'stash'
+  }
+  try {
+    return await Promise.race([works(), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), SIGNER_WAIT_MS)))])
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export interface BlobUse {
   hashes: Set<string>
   /** Ids of the old-shape files whose record is still there. */
@@ -33,6 +83,8 @@ export interface BlobUse {
    * so no other file can have the same bytes.
    */
   unread: number
+  /** Their record ids. */
+  unreadIds: string[]
 }
 
 /**
@@ -59,10 +111,13 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
   }
   Keys.assertAccount(fence)
   // Files under a folder or ring that cannot be opened are listed here too.
-  const unread = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).length
+  const unreadIds = drive.unreadable.filter((u) => u.kind === SEALED_FILE_KIND).map((u) => u.d)
+  const unread = unreadIds.length
 
   const used = new Set<string>()
-  const files = drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId)
+  // A file's second record (being sealed) counts even when the file is left
+  // out: its data must outlive it.
+  const files = [...drive.files.filter((f) => !exceptFileId || f.id !== exceptFileId), ...drive.shadowed]
   for (const file of files) {
     used.add(file.sha256)
     for (const v of (file.versions ?? []) as Array<{ sha256?: string }>) if (v.sha256) used.add(v.sha256)
@@ -79,7 +134,37 @@ export async function hashesInUse(fence?: AccountFence, exceptFileId?: string): 
     }
   }
   const plainIds = new Set(files.filter((f) => f.sealed !== true && f.id).map((f) => f.id!))
-  return { hashes: used, plainIds, sealed: unread > 0 || drive.files.some((f) => f.sealed === true), unread }
+  return { hashes: used, plainIds, sealed: unread > 0 || [...drive.files, ...drive.shadowed].some((f) => f.sealed === true), unread, unreadIds }
+}
+
+/**
+ * Delete bytes that `used` says no record names. When the server cannot tell,
+ * because it cannot read sealed records, everything is read again here first:
+ * a record may have come since. False when one now names the bytes.
+ */
+export async function deleteUnused(
+  sha256: string,
+  used: BlobUse,
+  opts: Agreed & { fence?: AccountFence; unencrypted: boolean },
+): Promise<boolean> {
+  Keys.assertAccount(opts.fence)
+  const authHeader = await authPort.createDeleteAuth(sha256)
+  Keys.assertAccount(opts.fence)
+  try {
+    // In a drive with sealed files the server would always refuse, so there it
+    // is told that the records were read; elsewhere it checks as well.
+    await API.deleteFile(sha256, authHeader, { recordHandled: used.sealed })
+  } catch (err) {
+    if (used.sealed || (err as { code?: unknown } | null)?.code !== 'cannot_tell') throw err
+    const now = await hashesInUse(opts.fence)
+    if (now.hashes.has(sha256)) return false
+    // The server saw a sealed record. A read that shows none is behind.
+    if (!now.sealed) throw new BlobUseUnknownError('the records read are not up to date. Nothing was removed; try again in a moment.')
+    if (opts.unencrypted && notAgreed(now.unreadIds, opts.agreed).length > 0) throw new MayBeUsedError(now.unreadIds)
+    Keys.assertAccount(opts.fence)
+    await API.deleteFile(sha256, authHeader, { recordHandled: true })
+  }
+  return true
 }
 
 /** Whether the file's bytes are encrypted, as its record says. */

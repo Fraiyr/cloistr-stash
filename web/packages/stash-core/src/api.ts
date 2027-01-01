@@ -47,10 +47,26 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The server's own name for the refusal, e.g. 'cannot_tell'. */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+/** The server's words, which some routes wrap in JSON with a code. */
+function refusal(body: string, status: number, fallback: string): ApiError {
+  try {
+    const { error, message } = JSON.parse(body) as { error?: unknown; message?: unknown }
+    if (typeof message === 'string' && message) return new ApiError(message, status, typeof error === 'string' ? error : undefined)
+    return new ApiError(fallback, status, typeof error === 'string' ? error : undefined)
+  } catch {
+    // plain text
+  }
+  // A page from a proxy on the way is not a sentence for the person.
+  const said = body.trim()
+  return new ApiError(said && said.length <= 200 && !said.startsWith('<') ? said : fallback, status)
 }
 
 const UPLOAD_ATTEMPTS = 5
@@ -167,7 +183,10 @@ export const API = {
           throw new Error('Upload failed: the server sent an unreadable answer')
         }
       }
-      if (answer.status !== 503) throw new ApiError(answer.text || `Upload failed: ${answer.status}`, answer.status)
+      if (answer.status !== 503) {
+        const why = answer.status === 413 ? 'The server does not take a file this large.' : `The server did not take this file (${answer.status}). Try again in a minute.`
+        throw refusal(answer.text, answer.status, why)
+      }
       if (attempt === UPLOAD_ATTEMPTS) throw new ApiError('The file server is busy. Try again in a minute.', 503)
       const asked = Number(answer.retryAfter)
       const seconds = Math.min(UPLOAD_WAIT_MAX_S, asked > 0 ? asked : 2 ** (attempt - 1))
@@ -218,8 +237,7 @@ export const API = {
 
     const response = await fetch(`${this.baseURL}/api/files/${sha256}`, { method: 'DELETE', headers })
     if (!response.ok) {
-      const error = await response.text()
-      throw new ApiError(error || `Failed to delete file: ${response.status}`, response.status)
+      throw refusal(await response.text(), response.status, `Failed to delete file: ${response.status}`)
     }
     return response.json()
   },

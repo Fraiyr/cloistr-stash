@@ -1,19 +1,18 @@
 // Verbatim port of legacy/js/sharing.js to typed TypeScript ESM.
 // Nostr event kinds used:
 //   30080 — file/folder share (encrypted content, recipient addressed via NIP-04/44)
-//   30081 — public share tracking (unencrypted content, SHA-256 indexed)
 //
 // Changes from legacy (all forced by the no-globals, no-DOM rule):
 //   - Auth global   → authPort  (from ./authBridge)
 //   - Keys/Crypto/API globals → imported singletons
-//   - window.location.origin  → baseUrl parameter on generatePublicLink /
-//                               createExpiringLink (callers supply it)
+//   - window.location.origin  → baseUrl parameter on generatePublicLink
+//                               (callers supply it)
 //   - Auth.generateShareId()          → local helper (crypto.getRandomValues)
 //   - Auth.createEncryptedFileMetadataEvent() → local helper (kind 30078)
 //   - Auth.createDeleteAuth()         → local helper (Blossom kind 24242 t=delete)
 //   - UI.toast()                      → dropped (pure UI; callers handle feedback)
 
-import { hashesInUse, isAlreadyGone, isEncryptedFile } from './blobUse'
+import { hashesInUse, MayBeUsedError, notAgreed, type Agreed, isAlreadyGone, isEncryptedFile } from './blobUse'
 import { allBlobsOf } from './operations'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, FolderKeyUnverifiedError, type AccountFence } from './keys'
@@ -63,16 +62,10 @@ export interface ShareResult {
   expiresAt: number | null
 }
 
-export interface PublicLinkOptions {
-  expiresAt?: number | null
-  maxDownloads?: number | null
-}
-
 export interface PublicLinkResult {
   url: string
   key: string
   sha256: string
-  expiresAt: number | null
 }
 
 export interface ParsedPublicLink {
@@ -115,6 +108,8 @@ export interface PendingRevoke {
   oldVersions?: string[]
   /** The old copy was stored encrypted, so no other file can have its bytes. */
   oldEncrypted?: boolean
+  /** Unreadable files the person agreed may lose their contents with the old data. */
+  agreed?: readonly string[]
   /** Started by encryptOldFile: the original is stored unencrypted. */
   encryptOnly?: boolean
   /** The old file's sealed record (its d and container), when it was sealed. */
@@ -241,16 +236,7 @@ interface ShareFolderContent {
   message: string
 }
 
-// Readable by anyone: never the file's name, nor a sealed file's id.
-interface SharePublicContent {
-  type: 'public'
-  fileId?: string
-  fileSHA256: string
-  expiresAt: number | null
-  maxDownloads: number | null
-}
-
-type ShareContent = ShareFileContent | ShareFolderContent | SharePublicContent
+type ShareContent = ShareFileContent | ShareFolderContent
 
 interface ShareEventInfo {
   id: string
@@ -414,7 +400,6 @@ export const Sharing = {
   // Share types
   SHARE_TYPE_FILE: 'file' as const,
   SHARE_TYPE_FOLDER: 'folder' as const,
-  SHARE_TYPE_PUBLIC: 'public' as const,
 
   // Permission levels
   PERMISSION_VIEW: 'view' as const,
@@ -667,14 +652,12 @@ export const Sharing = {
   // Generate a public link for a file.
   // The decryption key is embedded in the URL fragment (never sent to server).
   // baseUrl: caller supplies window.location.origin — this module has no DOM access.
-  // Optionally publishes a kind-30081 tracking event when expiresAt or maxDownloads is set.
+  // It works until the file is re-encrypted or its data deleted: no date and no
+  // number of downloads can end it, since nothing checks them.
   async generatePublicLink(
     file: StashFile,
     baseUrl: string,
-    options: PublicLinkOptions = {},
   ): Promise<PublicLinkResult> {
-    const { expiresAt = null, maxDownloads = null } = options
-
     const fileId = (file.file_id ?? file.fileId ?? file.id ?? file.d) as string | undefined
     const folderId = (file.folder_id ?? file.folderId ?? file.folder ?? null) as string | null
 
@@ -705,53 +688,12 @@ export const Sharing = {
     // Format: {origin}/public/{sha256}#{key}.{name}
     const publicUrl = `${baseUrl}/public/${file.sha256}#${keyBase64url}.${sealedName}`
 
-    // Optionally create a share record for tracking/expiration
-    if (expiresAt || maxDownloads) {
-      const shareId = generateShareId()
-
-      const shareContent: SharePublicContent = {
-        type: this.SHARE_TYPE_PUBLIC,
-        ...(file.sealed === true ? {} : { fileId }),
-        fileSHA256: file.sha256,
-        expiresAt: expiresAt ?? null,
-        maxDownloads: maxDownloads ?? null,
-      }
-
-      // Create a public share event (no recipient, no encrypted key)
-      const tags: string[][] = [
-        ['d', shareId],
-        ...(file.sealed === true ? [] : [['file', `30078:${authPort.pubkey}:${fileId}`]]),
-        ['x', file.sha256],
-      ]
-
-      if (expiresAt) {
-        tags.push(['expiration', expiresAt.toString()])
-      }
-
-      if (maxDownloads) {
-        tags.push(['max_downloads', maxDownloads.toString()])
-      }
-
-      const event: UnsignedEvent = {
-        kind: 30081, // Public share kind
-        created_at: Math.floor(Date.now() / 1000),
-        tags,
-        content: JSON.stringify(shareContent),
-      }
-
-      Keys.assertAccount(fence)
-      const signedEvent = await authPort.signEvent(event)
-      Keys.assertAccount(fence)
-      await authPort.publishEvent(signedEvent)
-    }
-
     console.log('Sharing: Generated public link for', file.name)
 
     return {
       url: publicUrl,
       key: keyBase64url,
       sha256: file.sha256,
-      expiresAt: expiresAt ?? null,
     }
   },
 
@@ -811,14 +753,12 @@ export const Sharing = {
    * back from the relay, and one that stopped is finished by retryRevoke.
    * Changes nothing unless the stored bytes are the ones the record names.
    */
-  async encryptOldFile(file: StashFile): Promise<ReencryptResult> {
+  async encryptOldFile(file: StashFile, { agreed }: Agreed = {}): Promise<ReencryptResult> {
     if (isEncryptedFile(file)) throw new Error('This file is already encrypted')
     // Known before anything changes, not after the new copy is there.
     const used = await hashesInUse(Keys.accountFence() ?? undefined, file.id)
-    if (used.unread > 0) {
-      throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
-    }
-    return this.replaceWithNewCopy(file, true)
+    if (notAgreed(used.unreadIds, agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
+    return this.replaceWithNewCopy(file, true, agreed)
   },
 
   /**
@@ -855,7 +795,7 @@ export const Sharing = {
     }
   },
 
-  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean): Promise<ReencryptResult> {
+  async replaceWithNewCopy(file: StashFile, encryptOnly: boolean, agreed?: readonly string[]): Promise<ReencryptResult> {
     if (!authPort.isConnected) {
       throw new Error('Not connected')
     }
@@ -892,6 +832,7 @@ export const Sharing = {
       oldSealed,
       ...old,
       ...(encryptOnly ? { encryptOnly } : {}),
+      ...(agreed ? { agreed } : {}),
     })
     // Kept before the step it guards, not only after a failure: a closed tab
     // throws nothing, and Retry must still be offered.
@@ -1089,12 +1030,14 @@ export const Sharing = {
         if (used.hashes.has(p.oldSha256) && !originalKept) {
           throw new Error('another file in your Stash uses the same stored data, so the old copy was kept')
         }
-        if (used.unread > 0 && !p.oldEncrypted && !p.oldSealed) {
-          throw new Error(`${used.unread} of your files could not be opened, and one of them may use the same stored data`)
-        }
+        if (!p.oldEncrypted && !p.oldSealed && notAgreed(used.unreadIds, p.agreed).length > 0) throw new MayBeUsedError(used.unreadIds)
         // Whoever deleted the new copy since must not lose the old one as well.
         if (p.newHash) {
-          if (!used.hashes.has(p.newHash) && used.unread === 0) throw new NewCopyGoneError()
+          if (!used.hashes.has(p.newHash)) {
+            if (used.unread === 0) throw new NewCopyGoneError()
+            // It may be the one that cannot be read, whatever was agreed about others.
+            throw new Error('the new copy cannot be read yet, so the old one was kept')
+          }
           const copy = await fetch(API.getDownloadURL(p.newHash))
           void copy.body?.cancel().catch(() => {}) // only the status matters
           if (copy.status === 404 || copy.status === 410) throw new NewCopyGoneError()
@@ -1190,7 +1133,7 @@ export const Sharing = {
    * account that started it may finish it: another account holds neither the
    * file's key nor the right to remove its blob.
    */
-  async retryRevoke(file: StashFile): Promise<ReencryptResult> {
+  async retryRevoke(file: StashFile, { agreed }: Agreed = {}): Promise<ReencryptResult> {
     const fileId = (file.file_id ?? file.fileId ?? file.id ?? file.d) as string | undefined
     const pending = fileId ? this.pendingRevoke(fileId) : null
     if (!pending) throw new Error('No unfinished re-encryption for this file')
@@ -1198,8 +1141,8 @@ export const Sharing = {
     if (!fence || fence.pubkey !== pending.pubkey) {
       throw new Error('Sign in with the account that started this re-encryption to finish it')
     }
-    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file) : this.revokeAndReencryptFile(file)
-    return this.completeRevoke(pending, fence)
+    if (pending.stage === 'not-started') return pending.encryptOnly ? this.encryptOldFile(file, { agreed }) : this.revokeAndReencryptFile(file)
+    return this.completeRevoke(agreed ? { ...pending, agreed } : pending, fence)
   },
 
   // Accept a shared file/folder.
@@ -1436,22 +1379,6 @@ export const Sharing = {
       }
     }
     return false
-  },
-
-  // Create expiring share link with server-side validation.
-  // baseUrl: caller supplies window.location.origin.
-  async createExpiringLink(
-    file: StashFile,
-    baseUrl: string,
-    expiresInSeconds: number,
-    maxDownloads: number | null = null,
-  ): Promise<PublicLinkResult> {
-    const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds
-
-    return this.generatePublicLink(file, baseUrl, {
-      expiresAt: expiresAt,
-      maxDownloads: maxDownloads,
-    })
   },
 
   // Create time-limited share (allowance) — NIP-04/44 share with an expiry tag.

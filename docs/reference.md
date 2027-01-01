@@ -116,7 +116,7 @@ For quick start and essential info, see [CLAUDE.md](../CLAUDE.md).
 | 30078 | File metadata (file contents encrypted; name, size, type, folder and plaintext hash readable until sealed metadata ships) |
 | 30079 | Folder metadata (folder key encrypted; name and description readable until sealed metadata ships) |
 | 30080 | File/folder share (NIP-04 encrypted) |
-| 30081 | Public share (expiration tracking) |
+| 30081 | No longer published (was a public link's expiry date, which nothing ever checked) |
 
 ---
 

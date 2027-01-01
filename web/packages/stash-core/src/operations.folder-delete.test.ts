@@ -97,6 +97,19 @@ describe('deleting a folder sends its files to Trash', () => {
 
   // Review: a sealed file that cannot be read now is not in `files`, so it
   // would stay behind, pointing at a folder that is gone.
+  it('anyway: the readable files go to Trash, then the folder goes (spec R48)', async () => {
+    sealed.ids.add('dir')
+    const files = [file('ok', 'dir', { sealed: true })]
+    const d = { folders: [folder('dir', null, true)], files, unreadable: [{ d: 'x' }] }
+    const err = (await deleteFolders(['dir'], d).catch((e: unknown) => e)) as { ids: string[] }
+    expect([err.ids, calls]).toEqual([['x'], []])
+    // Agreed for one, two unreadable now: refused anew, nothing gone.
+    await expect(deleteFolders(['dir'], { ...d, unreadable: [{ d: 'x' }, { d: 'y' }] }, { agreed: ['x'] })).rejects.toMatchObject({ ids: ['x', 'y'] })
+    expect(calls).toEqual([])
+    await deleteFolders(['dir'], d, { agreed: ['x'] })
+    expect(calls.map((c) => c.split(':').slice(0, 2).join(':'))).toEqual(['sealed-file:ok', 'sealed-folder:dir'])
+  })
+
   it('sealed: refuses before touching anything while part of the drive cannot be read', async () => {
     sealed.ids.add('dir')
     const partial = {

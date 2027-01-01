@@ -18,6 +18,7 @@ import { formatDate, formatFileSize, getFileIcon } from './format'
 import { FileInfoModal } from './FileInfoModal'
 import { EditorModal } from './EditorModal'
 import { KeptTextList } from './KeptTextList'
+import { RemoveAnywayDialog } from './RemoveAnywayDialog'
 import { StrandedNote } from './StrandedNote'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
 import { PreviewModal } from './PreviewModal'
@@ -101,6 +102,8 @@ export function FileBrowser({ account }: { account: string | null }) {
     setSortPrefs,
     currentFolderId,
     unverifiedFolders,
+    linked,
+    linkedDone,
   } = useStash()
   const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode)
   const setViewMode = (mode: ViewMode) => {
@@ -171,6 +174,15 @@ export function FileBrowser({ account }: { account: string | null }) {
     recordFileAccess(file.sha256)
     setPreviewFile(file)
   }
+
+  // Another app's link to one file (spec: docs/embed.md, "Opening one file").
+  useEffect(() => {
+    if (!linked) return
+    linkedDone()
+    if (linked.file) openPreview(linked.file)
+    else toast.error('That file is not in your Stash, or it is in Trash.')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linked])
 
   /**
    * Open the context menu at the mouse coordinates from a contextmenu event.
@@ -254,6 +266,7 @@ export function FileBrowser({ account }: { account: string | null }) {
         onRestored={() => void loadFiles()}
       />
       <CommentsModal file={commentsTarget} onClose={() => setCommentsTarget(null)} />
+      <RemoveAnywayDialog />
       <PublishModal file={publishTarget} onClose={() => setPublishTarget(null)} />
       <RenameModal
         open={!!renameTarget}

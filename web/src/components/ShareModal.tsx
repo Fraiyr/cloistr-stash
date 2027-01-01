@@ -1,5 +1,5 @@
-// Share dialog: NIP-44 share to a recipient pubkey, or generate a public link
-// (key-in-URL) with optional expiry. Calls the ported sharing.ts directly.
+// Share dialog: NIP-44 share to a recipient pubkey, with optional expiry, or
+// generate a public link (key-in-URL). Calls the ported sharing.ts directly.
 
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
@@ -59,7 +59,7 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
     setBusy(true)
     setStatus(null)
     try {
-      const result = await Sharing.generatePublicLink(file, window.location.origin, { expiresAt })
+      const result = await Sharing.generatePublicLink(file, window.location.origin)
       setLink(result.url)
     } catch (err) {
       setStatus(`Failed: ${(err as Error).message}`)
@@ -70,23 +70,6 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
 
   return (
     <Modal isOpen={!!file} onClose={close} title={`Share "${file.name}"`} size="sm">
-      {/* Expiry selector — shared across both share methods */}
-      <div className="share-section">
-        <label className="share-label" htmlFor="share-expiry">
-          Expires
-        </label>
-        <select
-          id="share-expiry"
-          className="modal-input"
-          value={expirySeconds}
-          onChange={(e) => setExpirySeconds(Number(e.target.value))}
-        >
-          {EXPIRY_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
-      </div>
-
       <div className="share-section">
         <label className="share-label" htmlFor="share-recipient">
           Share with a Nostr pubkey
@@ -105,12 +88,36 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
         </div>
       </div>
 
+      {/* For a share with a person only: nothing could stop a link at a date. */}
+      <div className="share-section">
+        <label className="share-label" htmlFor="share-expiry">
+          Share expires
+        </label>
+        <select
+          id="share-expiry"
+          className="modal-input"
+          value={expirySeconds}
+          onChange={(e) => setExpirySeconds(Number(e.target.value))}
+        >
+          {EXPIRY_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+        {expirySeconds > 0 && (
+          <p className="stash-muted">
+            After this date the share is gone from their list. If they accepted it before, they can still open the file until you re-encrypt it.
+          </p>
+        )}
+      </div>
+
       <div className="share-section">
         <label className="share-label">Public link (anyone with the link can decrypt)</label>
         <button type="button" className="selection-btn" disabled={busy} onClick={doPublicLink}>
           Generate public link
         </button>
-        <p className="stash-muted">Whoever has the link can see the file’s name.</p>
+        <p className="stash-muted">
+          Whoever has the link can see the file’s name and open the file. The link works until you re-encrypt the file (Manage access…) or delete it for good.
+        </p>
         {link && (
           <input className="modal-input share-link" readOnly value={link} onFocus={(e) => e.target.select()} />
         )}

@@ -134,7 +134,7 @@ vi.mock('./blobUse', async (real) => ({
   hashesInUse: async (_fence: unknown, except: string) => {
     if (others.unreadable) throw new Error('could not check')
     expect(except).toBe('file-1')
-    return { hashes: new Set([...others.inUse, ...others.stored, ...(others.newGone ? [] : [server.last])]), plainIds: new Set(), sealed: false, unread: others.unread }
+    return { hashes: new Set([...others.inUse, ...others.stored, ...(others.newGone ? [] : [server.last])]), plainIds: new Set(), sealed: false, unread: others.unread, unreadIds: ['u1', 'u2', 'u3'].slice(0, others.unread) }
   },
 }))
 vi.mock('./sealedDrive', () => ({
@@ -710,7 +710,7 @@ describe('encrypting a file stored unencrypted', () => {
     ['an empty answer', () => { served = new Uint8Array() }, /not the ones/],
     ['other bytes', () => { served = new Uint8Array([1]) }, /not the ones/],
     ['an error page', () => vi.stubGlobal('fetch', async () => new Response(PLAIN, { status: 502 })), /502/],
-    ['files that cannot be read', () => { others.unread = 2 }, /2 of your files could not be opened/],
+    ['files that cannot be read', () => { others.unread = 2 }, /2 of your files cannot be opened/],
     ['records that cannot be read', () => { others.unreadable = true }, /could not check/],
   ])('%s: stops and changes nothing', async (_n, arrange, why) => {
     arrange()
@@ -738,6 +738,40 @@ describe('encrypting a file stored unencrypted', () => {
     answer.back = (b) => b.slice(0, -1)
     gone.on = true
     expect((await run()).message).toMatch(/came back different/)
+  })
+
+  it('files that cannot be read stop it, unless the person says to go on', async () => {
+    others.unread = 2
+    expect(await run()).toMatchObject({ name: 'MayBeUsedError', unread: 2 })
+    // Told of one, two are unreadable now: refused anew, nothing gone.
+    await expect(Sharing.encryptOldFile(old, { agreed: ['u1'] })).rejects.toMatchObject({ ids: ['u1', 'u2'] })
+    expect([calls.deleted, published]).toEqual([[], []])
+    await Sharing.encryptOldFile(old, { agreed: ['u1', 'u2'] })
+    expect(calls.deleted).toEqual([(old as { sha256: string }).sha256])
+  })
+
+  it('one more file unreadable after the new copy is there: the original stays, and what was agreed does not cover it', async () => {
+    others.unread = 1
+    const publish = relay.events.set.bind(relay.events)
+    const more = vi.spyOn(relay.events, 'set').mockImplementation((k, v) => { others.unread = 2; return publish(k, v) })
+    const out = await Sharing.encryptOldFile(old, { agreed: ['u1'] }).catch((e: unknown) => e)
+    expect(out).toBeInstanceOf(RevokeIncompleteError)
+    expect((out as RevokeIncompleteError).reason).toMatchObject({ ids: ['u1', 'u2'] })
+    expect(calls.deleted).toEqual([])
+    more.mockRestore()
+    await Sharing.retryRevoke(old, { agreed: ['u1', 'u2'] })
+    expect(calls.deleted).toEqual([(old as { sha256: string }).sha256])
+  })
+
+  it('the new record is the one that cannot be read: the original stays, whatever was agreed', async () => {
+    others.unread = 1
+    others.newGone = true
+    const keep = server.keep
+    server.keep = async (b) => { const r = await keep(b); others.stored = []; return r }
+    const out = await Sharing.encryptOldFile(old, { agreed: ['u1'] }).catch((e: unknown) => e)
+    expect((out as Error).message).toMatch(/new copy cannot be read yet/)
+    expect(calls.deleted).toEqual([])
+    expect(Sharing.pendingRevoke('file-1')).toMatchObject({ stage: 'old-copy-remains' })
   })
 
   it('a file that is encrypted after all, without saying so, is left alone', async () => {

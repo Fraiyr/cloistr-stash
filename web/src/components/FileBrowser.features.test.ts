@@ -106,15 +106,15 @@ describe('Folder upload with directory traversal', () => {
     expect(PROVIDER, 'uploadDirectory not in interface').toContain('uploadDirectory:')
   })
 
-  it('uploadDirectory uses FileSystem API recursion', () => {
+  // The walk itself: state/folderUpload.test.ts.
+  it('uploadDirectory shows each file in the uploads panel, where it can be cancelled', () => {
     const fnBlock = PROVIDER.slice(PROVIDER.indexOf('const uploadDirectory'))
-    expect(fnBlock, 'isDirectory not checked').toContain('isDirectory')
-    expect(fnBlock, 'isFile not checked').toContain('isFile')
-    expect(fnBlock, 'createFolderIn not called').toContain('createFolderIn')
+    expect(fnBlock).toContain('onItem: upsertUpload(pubkey)')
+    expect(fnBlock).toContain('cancelledUploadsRef.current.has(id)')
   })
 
   it('App.tsx calls uploadDirectory on directory drop', () => {
-    expect(APP, 'uploadDirectory not called on drop').toContain('void uploadDirectory(entries)')
+    expect(APP).toMatch(/useDropToUpload\(screen === 'app'/)
   })
 
   it('App.tsx no longer shows the "not supported" notice', () => {
@@ -133,14 +133,29 @@ describe('Sharing links with expiry', () => {
     expect(SHARE_MODAL, 'expiresAt not passed to shareFile').toContain('expiresAt')
   })
 
-  it('ShareModal says that a link shows the file name', () => {
-    expect(SHARE_MODAL).toContain('Whoever has the link can see the file’s name.')
+  // The date removes the share record from the relay and nothing else (spec
+  // folder-sharing F17).
+  it('ShareModal says what the date of a share does not do', () => {
+    expect(SHARE_MODAL).toMatch(/expirySeconds > 0 && \(/)
+    expect(SHARE_MODAL).toContain('they can still open the file until you re-encrypt it')
+  })
+  // It was offered for links too, and nothing ever checked it: an expired link
+  // went on opening the file (measured 2026-12-31).
+  it('ShareModal offers no date for a public link, and says what ends one', () => {
+    expect(SHARE_MODAL).toContain('Sharing.generatePublicLink(file, window.location.origin)')
+    expect(SHARE_MODAL.indexOf('share-expiry')).toBeLessThan(SHARE_MODAL.indexOf('Public link (anyone'))
+    expect(SHARE_MODAL).toMatch(/The link works until you re-encrypt the file/)
   })
 
-  it('ShareModal passes expiresAt to generatePublicLink', () => {
-    expect(SHARE_MODAL, 'expiresAt not passed to generatePublicLink').toContain(
-      'Sharing.generatePublicLink(file, window.location.origin, { expiresAt })',
-    )
+  it('ShareModal says that a link shows the file name', () => {
+    expect(SHARE_MODAL).toContain('Whoever has the link can see the file’s name')
+  })
+
+  // Without this, a file with a link reads as "not shared".
+  it('Manage access says that links are not listed, and what ends them', () => {
+    const src = readFileSync(join(__dirname, 'ManageSharesModal.tsx'), 'utf8')
+    expect(src).toContain('Public links are not listed')
+    expect(src).toContain('works until you re-encrypt it')
   })
 
   it('expiry presets include 7 days and 30 days', () => {
