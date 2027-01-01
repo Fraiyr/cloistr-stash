@@ -38,6 +38,7 @@ const event = { id: 'e'.repeat(64), pubkey: 'p', kind: 1, created_at: 1, tags: [
 
 beforeEach(async () => {
   vi.useFakeTimers()
+  vi.spyOn(Math, 'random').mockReturnValue(0)
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   made.length = 0
@@ -100,6 +101,15 @@ describe('when the relay closes the connection', () => {
     for (const m of [...made[1].sent]) made[1].onmessage!({ data: JSON.stringify(['EOSE', m[1]]) })
     await expect(Promise.all([before, now])).resolves.toEqual([[], []])
     await vi.advanceTimersByTimeAsync(10_000)
+    expect(made.length).toBe(2)
+  })
+
+  it('not all tabs at the same moment: up to 3 s later, by chance', async () => {
+    vi.mocked(Math.random).mockReturnValue(0.9)
+    made[0].close()
+    await vi.advanceTimersByTimeAsync(3699)
+    expect(made.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(made.length).toBe(2)
   })
 
