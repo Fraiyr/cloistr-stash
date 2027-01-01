@@ -40,3 +40,27 @@ func TestOnlyAHashReachesTheFileServer(t *testing.T) {
 		t.Errorf("a real hash: %d after %q, want 200 after one request", w.Code, asked)
 	}
 }
+
+// An answer of the file server that points elsewhere is not followed: it could
+// lead to any address inside. It reads as storage that does not answer.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	s := setupTestServer(t)
+	followed := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed = true
+		_, _ = w.Write([]byte("internal"))
+	}))
+	t.Cleanup(other.Close)
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/metrics", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(b.Close)
+	s.blossom = blossom.NewClient(b.URL)
+	for _, p := range []string{"/api/files/" + realHash + "/download", "/public/" + realHash} {
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		if w.Code != http.StatusBadGateway || followed {
+			t.Errorf("GET %s = %d, followed: %v; want 502 and not followed", p, w.Code, followed)
+		}
+	}
+}

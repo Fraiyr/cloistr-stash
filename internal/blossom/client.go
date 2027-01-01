@@ -78,6 +78,9 @@ func NewClient(baseURL string) *Client {
 			// No global timeout - rely on context cancellation for large uploads
 			// Individual operations can set their own timeouts via context
 			Timeout: 0,
+			// No answer of the file server may send this client to another address.
+			// (Its own cdn.redirect setting, off, would need another way for Stash.)
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
