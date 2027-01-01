@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 )
 
@@ -23,6 +24,18 @@ func (e *BusyError) Error() string {
 }
 
 const defaultRetryAfter = 2
+
+// A blob is named by its SHA-256. Anything else is not a blob, and must never
+// become a path: this client talks to Blossom from inside, where pages answer
+// that are closed to the outside (its /metrics was readable through a download).
+var blobHash = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+func (c *Client) blobURL(sha256 string) (string, error) {
+	if !blobHash.MatchString(sha256) {
+		return "", fmt.Errorf("%w: not a SHA-256", ErrNotFound)
+	}
+	return c.baseURL + "/" + sha256, nil
+}
 
 func isGone(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusGone
@@ -114,7 +127,11 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 
 // Download retrieves a file from the Blossom server by its SHA256 hash
 func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *FileInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+sha256, nil)
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -147,7 +164,11 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 // Exists reports whether the Blossom server has a file. An answer other than
 // "yes" or "gone" is an error, never "no".
 func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.baseURL+"/"+sha256, nil)
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return false, nil // no blob has such a name
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return false, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -169,7 +190,11 @@ func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
 
 // Delete removes a file from the Blossom server
 func (c *Client) Delete(ctx context.Context, sha256 string, authHeader string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/"+sha256, nil)
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}

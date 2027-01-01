@@ -341,7 +341,7 @@ func (s *Server) WatchBlossom(ctx context.Context, every time.Duration) {
 
 // handleStatic serves the web UI files
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
-	s.setFrameHeaders(w, r.URL.Path)
+	s.setFrameHeaders(w, r.URL)
 
 	// Clean the path
 	path := r.URL.Path
@@ -1221,7 +1221,6 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	s.logger.Info("share created",
 		"event_id", event.ID[:16],
 		"owner", event.PubKey[:16],
-		"recipient", share.RecipientPubkey[:16],
 	)
 }
 
@@ -1286,6 +1285,7 @@ func (s *Server) handlePublicLink(w http.ResponseWriter, r *http.Request) {
 	// with the key from the URL fragment, which never reaches this server.
 	// Nothing from the request is written into the page.
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeFile(w, r, filepath.Join(s.webDir, "index.html"))
 }

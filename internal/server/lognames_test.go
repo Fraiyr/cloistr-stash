@@ -37,7 +37,7 @@ func TestNoLogCallCarriesAName(t *testing.T) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || !logMethods[sel.Sel.Name] {
+			if !ok || !logMethods[sel.Sel.Name] || len(call.Args) == 0 { // err.Error() is no log call
 				return true
 			}
 			for _, arg := range call.Args[1:] {

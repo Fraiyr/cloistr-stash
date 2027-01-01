@@ -266,6 +266,38 @@ func TestOnlyEmbedPagesMayBeFramed(t *testing.T) {
 	}
 }
 
+// The page decides by the address as the browser shows it, still encoded. An
+// address that only decodes to /embed/ starts the whole app, so it must not be
+// framed; nor may one that only looks like the embed until it is decoded.
+func TestAnEncodedEmbedAddressMayNotBeFramed(t *testing.T) {
+	s := setupTestServer(t)
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": "https://space.cloistr.xyz"}))
+	for _, p := range []string{"/%65mbed/files", "/embed%2Ffiles", "/%65mbed", "/embed/..%2Findex.html", "/embed/%2e%2e/index.html"} {
+		h := staticHeaders(t, s, p)
+		if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'; "+scriptPolicy {
+			t.Errorf("%s CSP = %q", p, got)
+		}
+		if got := h.Get("X-Frame-Options"); got != "DENY" {
+			t.Errorf("%s X-Frame-Options = %q", p, got)
+		}
+	}
+}
+
+// A page that opened Stash in a window must not be able to look at that window:
+// its number of frames tells whether a file is there (a PDF preview is one).
+func TestOnlyTheEmbedLeavesItsOpenerConnected(t *testing.T) {
+	s := setupTestServer(t)
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": "https://space.cloistr.xyz"}))
+	for _, p := range []string{"/", "/files", "/%65mbed/files"} {
+		if got := staticHeaders(t, s, p).Get("Cross-Origin-Opener-Policy"); got != "same-origin" {
+			t.Errorf("%s Cross-Origin-Opener-Policy = %q", p, got)
+		}
+	}
+	if got := staticHeaders(t, s, "/embed/files").Get("Cross-Origin-Opener-Policy"); got != "" {
+		t.Errorf("embed Cross-Origin-Opener-Policy = %q, want none", got)
+	}
+}
+
 func TestEmbedRefusesFramingWithAnEmptyParentList(t *testing.T) {
 	s := setupTestServer(t)
 	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": ","}))
