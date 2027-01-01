@@ -341,6 +341,20 @@ describe('stop sharing', () => {
     })
   })
 
+  it('standing still before the switch: what is added goes into the old ring, and those who stay see it', async () => {
+    const { s, A } = await scene()
+    const other = await s.device()
+    s.w.after = async () => {
+      if ((await s.drive()).stopJobs.get(A.id)?.step === 3) throw new Stopped()
+    }
+    await expect(stopSharing(s.ports, A.id, [ALICE])).rejects.toThrow(Stopped)
+    s.w.after = null
+    await addFile(other, { key: Crypto.generateKey(), meta: metaOf(idOf(40), 'weeks later', A.id) })
+    expect(await s.canOpen(BOB)).toContain('weeks later')
+    await continueStop(s.ports, A.id)
+    expect(await s.canOpen(BOB)).toContain('weeks later')
+  })
+
   it('a file that cannot be given a new key does not stop the others; it is not done, and says so', async () => {
     const { s, A } = await scene()
     const alice = reader(s, A)
