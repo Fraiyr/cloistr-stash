@@ -106,3 +106,12 @@ describe('Keys: HKDF derivation', () => {
     expect(folder).not.toEqual(otherInfo)
   })
 })
+
+describe('base64 of many bytes', () => {
+  it('a megabyte there and back, the same as in one piece', () => {
+    const bytes = new Uint8Array(1_000_003).map((_, i) => (i * 31) % 256)
+    const text = Crypto.bytesToBase64(bytes)
+    expect(text).toBe(Buffer.from(bytes).toString('base64'))
+    expect(Buffer.compare(Crypto.base64ToBytes(text), bytes)).toBe(0)
+  })
+})

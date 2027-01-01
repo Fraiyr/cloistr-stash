@@ -367,7 +367,10 @@ export const Crypto = {
   },
 
   bytesToBase64(bytes: Bytes): string {
-    const binary = String.fromCharCode.apply(null, Array.from(bytes))
+    // In pieces: an engine passes only so many arguments at once, and a key
+    // ring of some hundred files is past that.
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     return btoa(binary)
   },
 
