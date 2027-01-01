@@ -3,7 +3,7 @@ module git.aegis-hq.xyz/coldforge/cloistr-stash
 go 1.26.6
 
 require (
-	git.aegis-hq.xyz/coldforge/cloistr-common v0.6.3
+	git.aegis-hq.xyz/coldforge/cloistr-common v0.9.0
 	github.com/coder/websocket v1.8.15
 	github.com/joho/godotenv v1.5.1
 	github.com/lib/pq v1.12.3

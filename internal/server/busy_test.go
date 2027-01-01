@@ -38,6 +38,15 @@ func uploadThrough(t *testing.T, status int, header map[string]string) *httptest
 	return w
 }
 
+// Too many in a minute is the same to a person as too many at once: wait, and
+// try again. It read as "Upload failed".
+func TestTooManyRequestsIsBusy(t *testing.T) {
+	w := uploadThrough(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "9"})
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "9" {
+		t.Errorf("status %d, Retry-After %q; want 503 and 9", w.Code, w.Header().Get("Retry-After"))
+	}
+}
+
 // The file server saves two files at a time and answers the next one 503 with
 // Retry-After. That used to reach the browser as 500 "Upload failed", which it
 // cannot tell from a real failure.

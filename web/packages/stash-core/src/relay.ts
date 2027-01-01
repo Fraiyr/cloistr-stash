@@ -27,6 +27,11 @@ import {
 import type { SignedEvent } from './api'
 import { RELAY_URL } from './serviceConfig'
 
+/** When to connect again after the relay closed the connection (it does when it is updated). */
+export const RECONNECT_AFTER_MS = [1000, 2000, 5000]
+/** Up to this much later, by chance: every open tab was closed at the same moment. */
+export const RECONNECT_SPREAD_MS = 3000
+
 /** How long a timed-out publish waits for the relay to say whether it holds the event. */
 export const PUBLISH_VERIFY_TIMEOUT_MS = 5000
 
@@ -56,6 +61,7 @@ interface PendingPublish {
 }
 
 interface PendingSubscription {
+  filters: NostrFilter[]
   events: SignedEvent[]
   resolve: (events: SignedEvent[]) => void
   reject: (err: Error) => void
@@ -69,6 +75,9 @@ export const Relay = {
   // than opening a second socket that replaces the first under its caller.
   connecting: null as Promise<boolean> | null,
   url: null as string | null,
+  /** Reads and records that were out when the relay closed the connection. */
+  unanswered: [] as string[],
+  reconnectTimer: undefined as ReturnType<typeof setTimeout> | undefined,
 
   connected: false,
   authenticated: false,
@@ -103,28 +112,37 @@ export const Relay = {
       }, 10000)
 
       try {
-        this.socket = new WebSocket(this.url!)
+        const socket = new WebSocket(this.url!)
+        this.socket = socket
 
-        this.socket.onopen = () => {
+        socket.onopen = () => {
           clearTimeout(timeout)
+          clearTimeout(this.reconnectTimer)
           this.connected = true
           console.log('Relay: Connected to', this.url)
+          this.resendUnanswered()
           resolve(true)
         }
 
-        this.socket.onerror = (err) => {
+        socket.onerror = (err) => {
           clearTimeout(timeout)
           console.error('Relay: Connection error:', err)
           reject(new Error('Failed to connect to relay'))
         }
 
-        this.socket.onclose = () => {
+        socket.onclose = () => {
+          // One we gave up ourselves (disconnect, timeout), or have replaced.
+          if (this.socket !== socket) return
+          const wasOpen = this.connected
           this.connected = false
           this.authenticated = false
           console.log('Relay: Disconnected')
+          if (!wasOpen) return
+          this.unanswered = [...this.pendingSubscriptions.keys(), ...this.pendingPublishes.keys()]
+          this.reconnect()
         }
 
-        this.socket.onmessage = (msg) => {
+        socket.onmessage = (msg) => {
           this.handleMessage(msg.data)
         }
       } catch (err) {
@@ -137,6 +155,33 @@ export const Relay = {
     })
     this.connecting = shared
     return shared
+  },
+
+  /**
+   * The relay closed an open connection: open another soon, not at the next use,
+   * which would have to wait for it. After the last try, the next use connects.
+   */
+  reconnect(attempt = 0): void {
+    clearTimeout(this.reconnectTimer)
+    if (attempt >= RECONNECT_AFTER_MS.length) return
+    this.reconnectTimer = setTimeout(() => {
+      this.connect(this.url).catch(() => this.reconnect(attempt + 1))
+    }, RECONNECT_AFTER_MS[attempt] + Math.random() * RECONNECT_SPREAD_MS)
+  },
+
+  /** Ask again what the last connection took and did not answer. A record sent twice is stored once. */
+  resendUnanswered(): void {
+    const lost = this.unanswered
+    this.unanswered = []
+    for (const id of lost) {
+      const sub = this.pendingSubscriptions.get(id)
+      if (sub) {
+        sub.events.length = 0
+        this.send(['REQ', id, ...sub.filters])
+      }
+      const publish = this.pendingPublishes.get(id)
+      if (publish) this.send(['EVENT', publish.event])
+    }
   },
 
   handleMessage(data: string): void {
@@ -403,6 +448,7 @@ export const Relay = {
       }, timeout)
 
       this.pendingSubscriptions.set(subId, {
+        filters,
         events: [],
         resolve: (events) => {
           clearTimeout(timeoutId)
@@ -420,10 +466,12 @@ export const Relay = {
 
   disconnect(): void {
     this.connecting = null
-    if (this.socket) {
-      this.socket.close()
-      this.socket = null
-    }
+    clearTimeout(this.reconnectTimer)
+    this.unanswered = []
+    // Let go of first: its close is ours, not one to connect again after.
+    const ours = this.socket
+    this.socket = null
+    ours?.close()
     this.connected = false
     this.authenticated = false
     // Settle now (reject also clears each publish timer) rather than letting

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 )
 
@@ -14,8 +15,8 @@ import (
 // (404 or 410). Any other failure says nothing about whether the blob exists.
 var ErrNotFound = errors.New("blob not found")
 
-// BusyError is a 503: Blossom stores a few files at a time and asks to be
-// tried again. RetryAfter is in seconds.
+// BusyError is a 503 or 429: Blossom stores a few files at a time, and so many a
+// minute, and asks to be tried again. RetryAfter is in seconds.
 type BusyError struct{ RetryAfter int }
 
 func (e *BusyError) Error() string {
@@ -23,6 +24,18 @@ func (e *BusyError) Error() string {
 }
 
 const defaultRetryAfter = 2
+
+// A blob is named by its SHA-256. Anything else is not a blob, and must never
+// become a path: this client talks to Blossom from inside, where pages answer
+// that are closed to the outside (its /metrics was readable through a download).
+var blobHash = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+func (c *Client) blobURL(sha256 string) (string, error) {
+	if !blobHash.MatchString(sha256) {
+		return "", fmt.Errorf("%w: not a SHA-256", ErrNotFound)
+	}
+	return c.baseURL + "/" + sha256, nil
+}
 
 func isGone(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusGone
@@ -47,7 +60,15 @@ type FileInfo struct {
 	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
 	MimeType string `json:"mime_type,omitempty"`
+	// Status is 200 for the whole file, 206 for the part asked for, or 416 when
+	// the file has no such part. Header holds what belongs to that answer.
+	Status int         `json:"-"`
+	Header http.Header `json:"-"`
 }
+
+// rangeAnswer are the headers of an answer to a Range request, and those a
+// client needs to make one.
+var rangeAnswer = []string{"Accept-Ranges", "Content-Range", "ETag", "Last-Modified"}
 
 // NewClient creates a new Blossom client
 func NewClient(baseURL string) *Client {
@@ -57,6 +78,9 @@ func NewClient(baseURL string) *Client {
 			// No global timeout - rely on context cancellation for large uploads
 			// Individual operations can set their own timeouts via context
 			Timeout: 0,
+			// No answer of the file server may send this client to another address.
+			// (Its own cdn.redirect setting, off, would need another way for Stash.)
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
@@ -91,7 +115,7 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusServiceUnavailable {
+	if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests {
 		after, err := strconv.Atoi(resp.Header.Get("Retry-After"))
 		if err != nil || after <= 0 {
 			after = defaultRetryAfter
@@ -112,11 +136,23 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 	return &result, nil
 }
 
-// Download retrieves a file from the Blossom server by its SHA256 hash
-func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *FileInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/"+sha256, nil)
+// Download retrieves a file from the Blossom server by its SHA256 hash, or the
+// part of it that the Range and If-Range headers in `part` ask for.
+func (c *Client) Download(ctx context.Context, sha256 string, part http.Header) (io.ReadCloser, *FileInfo, error) {
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	asked := part.Get("Range") != ""
+	if asked {
+		req.Header.Set("Range", part.Get("Range"))
+		if v := part.Get("If-Range"); v != "" {
+			req.Header.Set("If-Range", v)
+		}
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -129,7 +165,8 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 		return nil, nil, fmt.Errorf("%w: %s", ErrNotFound, sha256)
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	partial := asked && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable)
+	if resp.StatusCode != http.StatusOK && !partial {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		return nil, nil, fmt.Errorf("download failed with status %d: %s", resp.StatusCode, string(body))
@@ -139,6 +176,13 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 		SHA256:   sha256,
 		Size:     resp.ContentLength,
 		MimeType: resp.Header.Get("Content-Type"),
+		Status:   resp.StatusCode,
+		Header:   http.Header{},
+	}
+	for _, name := range rangeAnswer {
+		if v := resp.Header.Get(name); v != "" {
+			info.Header.Set(name, v)
+		}
 	}
 
 	return resp.Body, info, nil
@@ -147,7 +191,11 @@ func (c *Client) Download(ctx context.Context, sha256 string) (io.ReadCloser, *F
 // Exists reports whether the Blossom server has a file. An answer other than
 // "yes" or "gone" is an error, never "no".
 func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.baseURL+"/"+sha256, nil)
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return false, nil // no blob has such a name
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return false, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -169,7 +217,11 @@ func (c *Client) Exists(ctx context.Context, sha256 string) (bool, error) {
 
 // Delete removes a file from the Blossom server
 func (c *Client) Delete(ctx context.Context, sha256 string, authHeader string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+"/"+sha256, nil)
+	url, err := c.blobURL(sha256)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
