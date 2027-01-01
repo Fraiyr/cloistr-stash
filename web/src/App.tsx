@@ -6,6 +6,7 @@ import type { MenuSection } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
 import { SignerRecovery } from '@cloistr/ui/components'
 import { signInScreen } from './state/signInScreen'
+import { linkedSha } from './state/fileLink'
 import { useStash } from './state/useStash'
 import { useDropToUpload } from './useDropToUpload'
 import { FileBrowser } from './components/FileBrowser'
@@ -153,7 +154,7 @@ export default function App() {
     const e = authState.error as { message?: string } | string
     toast.error(`Could not sign in: ${typeof e === 'string' ? e : (e.message ?? 'your signer did not connect')}`)
   }, [connectFailed, screen, authState?.error, toast])
-  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, uploadFiles, uploadDirectory, view, currentFolderId } = useStash()
+  const { loadFiles, loadFolderTree, syncSearchIndex, openAddress, openLinkedFile, uploadFiles, uploadDirectory, view, currentFolderId } = useStash()
   // openAddress changes whenever the folder tree loads; read it through a ref so
   // the sign-in effect below does not re-run (and reload) each time.
   const openAddressRef = useRef(openAddress)
@@ -248,6 +249,7 @@ export default function App() {
         // on another device, or before this browser was used) so search finds them.
         // Open the section or folder the address names (spec R45).
         if (!cancelled && window.location.pathname !== '/') await openAddressRef.current(window.location.pathname)
+        if (!cancelled) await openLinkedFile()
         if (!cancelled) void syncSearchIndex()
       } else if (!isConnected) {
         Search.clearKey()
@@ -256,14 +258,16 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex])
+  }, [signer, isConnected, pubkey, loadFiles, loadFolderTree, syncSearchIndex, openLinkedFile])
 
   // Back and Forward move between sections and folders (spec R45).
   useEffect(() => {
-    const onPop = () => void openAddressRef.current(window.location.pathname)
+    // A link to one file, opened in this tab, comes here too. It first: opening
+    // the section would replace the address and lose it.
+    const onPop = () => void (linkedSha(window.location.hash) ? openLinkedFile() : openAddressRef.current(window.location.pathname))
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  }, [openLinkedFile])
 
   // Menu sections built from live state so both the desktop menu bar and the
   // mobile drawer sections reflect the same callbacks and disabled states.

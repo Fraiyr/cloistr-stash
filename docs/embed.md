@@ -44,6 +44,24 @@ The list is enforced twice:
 |-----------|--------|---------|
 | `parent` | your exact origin | Required. Must be on the allow-list. |
 | `mode` | `browse` (default), `pick` | `pick` adds checkboxes, Choose and Cancel. |
+| `view` | `files` (default), `recent` | `recent` lists only the files changed last, newest first, from every folder: no folders, path or "Open Stash". Messages are the same. |
+| `limit` | 1 to 50, default 5 | How many files `recent` shows. |
+
+In `browse` mode each file is a link that opens it in Stash, in a new tab.
+
+**Light and dark.** The embed uses the theme shared by all Cloistr apps (the
+`cloistr-theme` cookie; "system" follows the device). It reads it when it loads. If
+the person changes it in your app, load the frame again, for example with the theme
+as the frame's `key`.
+
+## Opening one file
+
+`https://stash.cloistr.xyz/#file=<sha256>`, with the `sha256` of a picked item, opens
+the file's preview in Stash. The hash stands in the fragment, which browsers do not
+send, so no server log says who opened which file. Keep it there: no `?file=`.
+It gives nobody access. Stash looks the hash up in the drive of the person signed in,
+and says so if the file is not there or in Trash. Saving a new version changes the
+hash; an old one still finds the file, as the earlier version names it.
 
 The embed accepts **no** messages from the parent. Everything it needs is in
 its URL.
@@ -86,6 +104,11 @@ The embed uses the user's Stash session (same site, so the signer session is
 shared). If the user is signed out it says so and offers "Sign in to Stash" in
 a new tab, then "I have signed in" to reload the list. It never runs a sign-in
 flow inside the frame.
+
+A person who signs in with a browser extension is asked every time the frame loads:
+the embed shows "Use my browser extension", and nothing happens before the click. That
+is the rule in every Cloistr app (an extension is never called by a page load).
+`ready` comes with `signedIn: false` first and again with `true` after it.
 
 ## What the embed does not do (yet)
 

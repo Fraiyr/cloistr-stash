@@ -88,6 +88,15 @@ export function foldersIn(drive: DriveSnapshot, parentId: string): StashFolder[]
   return parentId ? here : [...here, ...strandedFolders(drive)]
 }
 
+/** The files changed last, newest first, from every folder; trashed ones left out. */
+export function recentFiles(drive: DriveSnapshot, limit: number): StashFile[] {
+  const at = (f: StashFile) => (typeof f.created_at === 'number' ? f.created_at : 0)
+  return drive.files
+    .filter((f) => !f.deleted_at)
+    .sort((a, b) => at(b) - at(a))
+    .slice(0, limit)
+}
+
 /**
  * The drive's own entries for search hits, in hit order. A hit is an index
  * record with no folder, key or author, so acting on it would pick the wrong

@@ -1,7 +1,7 @@
 .stash-embed {
   font-family: inherit;
-  color: var(--color-text, inherit);
-  background: var(--color-surface, transparent);
+  color: var(--cloistr-text);
+  background: var(--cloistr-bg);
   padding: 12px;
   font-size: 14px;
 }
@@ -23,12 +23,12 @@
   background: none;
   border: none;
   padding: 0;
-  color: var(--color-accent, #4a90e2);
+  color: var(--cloistr-primary-text);
   cursor: pointer;
   font: inherit;
 }
 .stash-embed__open {
-  color: var(--color-accent, #4a90e2);
+  color: var(--cloistr-primary-text);
 }
 .stash-embed__list {
   list-style: none;
@@ -43,30 +43,33 @@
   padding: 6px 4px;
   background: none;
   border: none;
-  border-bottom: 1px solid var(--color-border, #e0e0e0);
+  border-bottom: 1px solid var(--cloistr-border);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: default;
   overflow-wrap: anywhere;
+  box-sizing: border-box;
+  text-decoration: none;
 }
+a.stash-embed__row,
 button.stash-embed__row,
 label.stash-embed__row {
   cursor: pointer;
 }
 .stash-embed__size {
   margin-left: auto;
-  color: var(--color-text-muted, #888);
+  color: var(--cloistr-text-muted);
   white-space: nowrap;
 }
 .stash-embed__warn {
-  background: var(--color-surface-raised, #fff3cd);
-  border: 1px solid var(--color-warning, #f5a623);
+  background: var(--cloistr-bg-elevated);
+  border: 1px solid var(--cloistr-warning);
   padding: 6px 8px;
   border-radius: 4px;
 }
 .stash-embed__empty {
-  color: var(--color-text-muted, #888);
+  color: var(--cloistr-text-muted);
 }
 .stash-embed__actions {
   display: flex;
@@ -77,16 +80,16 @@ label.stash-embed__row {
 .stash-embed__button {
   padding: 6px 12px;
   border-radius: 4px;
-  border: 1px solid var(--color-border, #ccc);
-  background: var(--color-surface-raised, #f4f4f4);
+  border: 1px solid var(--cloistr-border);
+  background: var(--cloistr-bg-elevated);
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 .stash-embed__button--primary {
-  background: var(--color-accent, #4a90e2);
-  border-color: var(--color-accent, #4a90e2);
-  color: #fff;
+  background: var(--cloistr-primary);
+  border-color: var(--cloistr-primary);
+  color: var(--cloistr-primary-fg);
 }
 .stash-embed__button:disabled {
   opacity: 0.5;
