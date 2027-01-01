@@ -935,6 +935,8 @@ export const Sharing = {
               encryptedSize: reencryptedData.length,
               mimeType: (file.mime_type ?? file.mimeType ?? 'application/octet-stream') as string,
               ...(userTags.length ? { userTags } : {}),
+              // A file in the Trash stays there.
+              ...(file.deleted_at ? { deletedAt: file.deleted_at } : {}),
             },
           },
         )

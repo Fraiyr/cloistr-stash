@@ -248,13 +248,14 @@ class Stop {
       6: async () => void (await this.look(true)),
       7: () => this.sendKeys(false),
     }
+    let waited = this.job.step <= 6 // this session does step 6, which waits
     while (this.job.step < 8) {
       onProgress?.({ step: this.job.step, open: this.open.size })
       await steps[this.job.step]()
       await this.setStep(this.job.step + 1)
     }
     // A session that goes on here waits again: another device may have written a moment ago.
-    for (let waited = false; ; waited = true) {
+    for (; ; waited = true) {
       await this.replaceFiles(onProgress)
       if (this.open.size) return { done: false, open: this.open.size, failed: this.failed }
       onProgress?.({ step: 9, open: 0 })
@@ -381,7 +382,10 @@ class Stop {
     const before = this.job.folders.length
     await this.copyAll()
     // People with a share of a subfolder that appeared since step 2 need its new key before the switch, too.
-    if (this.job.folders.length > before) await this.sendKeys(true)
+    if (this.job.folders.length > before) {
+      await this.reload()
+      await this.sendKeys(true)
+    }
     await this.nameNewKey(this.job.folders[0])
   }
 
