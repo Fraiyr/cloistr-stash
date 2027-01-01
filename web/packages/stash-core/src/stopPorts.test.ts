@@ -322,6 +322,8 @@ describe('stop sharing, with the real relay, file server and signer code', () =>
     store(sign({ kind: SHARE_KIND, created_at: 1, tags: [['d', 'odd'], ['p', BOB]], content: '44:x:y:z' }))
     await expect(stopSharing(await ports(), A, [ALICE])).rejects.toThrow(/1 of your shares could not be read/)
     expect((await load()).stopJobs.has(A)).toBe(true)
+    // The folder's own share is withdrawn all the same; what is left is the one of a1.
+    expect(relay.events.filter((e) => e.kind === SHARE_KIND && e.tags.some((t) => t[1] === ALICE))).toHaveLength(1)
     relay.events = relay.events.filter((e) => dOf(e) !== 'odd')
     await continueStop(await ports(), A)
     await assertStopped()

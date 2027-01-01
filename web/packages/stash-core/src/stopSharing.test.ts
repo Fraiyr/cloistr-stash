@@ -372,6 +372,68 @@ describe('stop sharing', () => {
     await assertDone(s, alice.keys)
   })
 
+  // cloistr-pr, 2027-01-01: the drive is read in pages, and a record replaced in between is in none.
+  describe('a record that is there, but that the listing missed', () => {
+    /** Listings without the records `missing` names, while it says so. */
+    const missing = (s: World, which: () => string | undefined) => {
+      s.ports.drive = () => {
+        const d = which()
+        return loadOwnDrive(async (f) => (await s.query(f)).filter((e) => !d || dOf(e) !== d), OWNER, ROOT, { unwrapOwner: async (e) => Crypto.hexToBytes(e.split('.')[1]) })
+      }
+    }
+
+    it('a file: looked for again, and not struck off', async () => {
+      const { s, A, a1 } = await scene()
+      const alice = reader(s, A)
+      s.w.after = alice.look
+      let listings = 0
+      // The first listing after the wait is the look's; the second is the one the files are taken from.
+      missing(s, () => (s.w.waited.length && ++listings === 2 ? a1.d : undefined))
+      expect(await stopSharing(s.ports, A.id, [ALICE])).toMatchObject({ done: true })
+      await assertDone(s, alice.keys)
+    })
+
+    it('a file that stays missing: never "done" while the removed person can open it', async () => {
+      const { s, A, a1 } = await scene()
+      const alice = reader(s, A)
+      s.w.after = alice.look
+      missing(s, () => (s.w.waited.length ? a1.d : undefined))
+      const r = await stopSharing(s.ports, A.id, [ALICE])
+      expect([r.done, r.open, [...r.failed.keys()]]).toEqual([false, 1, [a1.id]])
+      expect((await s.drive()).stopJobs.size).toBe(1)
+      missing(s, () => undefined)
+      expect(await continueStop(s.ports, A.id)).toMatchObject({ done: true })
+      await assertDone(s, alice.keys)
+    })
+
+    it('a file deleted for good meanwhile is no reason to stay unfinished', async () => {
+      const { s, A, a1 } = await scene()
+      s.w.failFile = 'a1'
+      await stopSharing(s.ports, A.id, [ALICE])
+      await deleteFile(await s.device(), a1, A.id)
+      expect(await continueStop(s.ports, A.id)).toMatchObject({ done: true })
+      expect(await names(s)).toEqual(ALL.filter((n) => n !== 'a1'))
+    })
+
+    it('the folder itself, in the last look, while an older ring stands above it: put right all the same', async () => {
+      const { s, A } = await scene()
+      const root = `30079:${await ringD(await rootContainerKey(ROOT), '')}`
+      const stale = s.events.get(root)!
+      let hit = false
+      missing(s, () => {
+        if (s.w.replaced.size < 4 || hit) return undefined // not the last look yet
+        hit = true
+        s.put(s.sign({ ...stale, created_at: s.events.get(root)!.created_at + 1 }))
+        return A.d // the record the older ring names
+      })
+      await stopSharing(s.ports, A.id, [ALICE])
+      expect(hit).toBe(true)
+      expect(await names(s)).toEqual(ALL)
+      expect((await s.drive()).unreadable).toEqual([])
+      expect(await s.canOpen(BOB)).toEqual(['a1', 'a2', 'b1'])
+    })
+  })
+
   it('files moved out while it was shared are given a new key too', async () => {
     const { s, A, a1 } = await scene()
     const alice = reader(s, A)

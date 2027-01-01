@@ -53,6 +53,8 @@ export interface DriveSnapshot {
   folderKeys: Map<string, Uint8Array>
   /** Sealed events that could not be read; never silently dropped. */
   unreadable: UnreadableItem[]
+  /** d of items the rings say are deleted for good. */
+  tombstones: Set<string>
   /**
    * The other record of a file listed above: while a drive is being sealed, a
    * file has an old and a sealed one. Never shown, but it still names its
@@ -325,7 +327,7 @@ function pushSealedFile(snap: DriveSnapshot, ev: SignedEvent, d: string, key: Ui
 }
 
 function emptySnapshot(): DriveSnapshot {
-  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shareLists: new Map(), stopJobs: new Map(), shape: 'unknown' }
+  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], tombstones: new Set(), shadowed: [], shareLists: new Map(), stopJobs: new Map(), shape: 'unknown' }
 }
 
 export interface OwnDriveOptions {
@@ -373,7 +375,7 @@ export async function buildOwnDrive(
   }
 
   const reached = new Set<string>()
-  const tombstoned = new Set<string>()
+  const tombstoned = snap.tombstones
   if (rootKey) {
     const rootCK = await rootContainerKey(rootKey)
     // Sealed drive items (they carry q) with no root ring: the relay has lost
@@ -467,6 +469,8 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
   let cap = 0
   let capProven = false
   let lastLength = 0
+  let pages = 0
+  let newest = 0
   for (;;) {
     const page = await query([{ ...filter, limit: pageSize, ...(until === undefined ? {} : { until }) }])
     let added = 0
@@ -488,6 +492,7 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
       }
       break
     }
+    if (pages++ === 0) newest = Math.max(...page.map((e) => e.created_at))
     // The previous page was followed by new events: its length is a real cap,
     // unless this page is longer. Then an event arrived in between (a first
     // sign-in writes its records while the drive loads), which proves nothing
@@ -499,6 +504,9 @@ export async function fetchAll(query: QueryFn, filter: NostrFilter, pageSize = D
     // the id map drops the repeats.
     until = Math.min(...page.map((e) => e.created_at))
   }
+  // A record replaced while this was paging is in no page: its new version is
+  // newer than the ones read by then, and the old one is gone from the relay.
+  if (pages > 1) for (const ev of await query([{ ...filter, limit: pageSize, since: newest }])) byId.set(ev.id, ev)
   return [...byId.values()]
 }
 

@@ -17,6 +17,7 @@ import { Crypto } from './crypto'
 import { AccountChangedError } from './keys'
 import {
   FolderClosedError,
+  SEALED_FILE_KIND,
   SEALED_FOLDER_KIND,
   folderQ,
   openFolderEvent,
@@ -85,6 +86,8 @@ export interface StopProgress {
 export const FILES_PER_PART = 500
 /** A write reads the ring first and is given up after 15 s: whatever began before the closing has landed by then. */
 export const LOOK_AFTER_MS = 60_000
+/** How often files that changed while the drive was being read are looked for again, before Retry is left to do it. */
+const MISSED_ATTEMPTS = 3
 
 interface OpenFile {
   d: string
@@ -469,6 +472,9 @@ class Stop {
   }
 
   private async withdraw(): Promise<void> {
+    // The ones on the lists first: a share that cannot be read, below, must not keep them standing.
+    const listed = this.job.folders.flatMap((f) => (this.ctx.shareLists.get(f.id)?.people ?? []).filter((p) => this.isRemovedFrom(f.id, p.pubkey)).map((p) => p.share))
+    if (listed.length) await this.ports.withdrawShares([...new Set(listed)])
     const folderOf = new Map(this.snap.files.map((f) => [f.id!, f.folder_id as string]))
     for (const f of this.open.values()) if (!folderOf.has(f.id)) folderOf.set(f.id, this.job.folderId)
     const openIds = new Set([...this.open.values()].map((f) => f.id))
@@ -477,8 +483,8 @@ class Stop {
         ? this.folder(s.target) && this.isRemovedFrom(s.target, s.pubkey)
         : openIds.has(s.target) && this.isRemovedFrom(folderOf.get(s.target)!, s.pubkey),
     )
-    const listed = this.job.folders.flatMap((f) => (this.ctx.shareLists.get(f.id)?.people ?? []).filter((p) => this.isRemovedFrom(f.id, p.pubkey)).map((p) => p.share))
-    await this.ports.withdrawShares([...new Set([...gone.map((s) => s.id), ...listed])])
+    const rest = gone.map((s) => s.id).filter((id) => !listed.includes(id))
+    if (rest.length) await this.ports.withdrawShares(rest)
     for (const f of this.job.folders) {
       if (!this.ctx.shareLists.get(f.id)?.people.some((p) => this.isRemovedFrom(f.id, p.pubkey))) continue
       await updateShareList(this.ctx, f.id, (l) => ({ ...l, people: l.people.filter((p) => !this.isRemovedFrom(f.id, p.pubkey)) }))
@@ -498,8 +504,9 @@ class Stop {
     await this.reload()
     for (const f of this.job.folders) {
       const named = this.snap.folderKeys.get(f.id)
-      // Not listed at all: deleted meanwhile.
-      if (named && !same(named, f.next.key)) await this.nameNewKey(f)
+      if (same(named, f.next.key)) continue
+      // Not listed is not deleted: it may have been renamed while the drive was being read.
+      if (named || !(await this.isGone(SEALED_FOLDER_KIND, f.next.d))) await this.nameNewKey(f)
     }
     // Recorded, but in no ring: its entry may have stood in an old ring until it was replaced.
     const lost = this.snap.files.filter((f) => f.in_no_ring && this.folder(f.folder_id as string))
@@ -513,8 +520,27 @@ class Stop {
 
   // ── Step 8: the files ────────────────────────────────────────────────────
 
-  private async replaceFiles(onProgress?: (p: StopProgress) => void): Promise<void> {
+  /**
+   * Deleted for good: somebody said so, in a deletion or a ring. That the
+   * listing does not have it proves nothing (fetchAll reads in pages, and a
+   * record can be replaced in between).
+   */
+  private async isGone(kind: number, d: string): Promise<boolean> {
+    if (this.snap.tombstones.has(d)) return true
+    const address = `${kind}:${this.ctx.pubkey}:${d}`
+    const deletions = await this.ctx.query([{ kinds: [5], authors: [this.ctx.pubkey], '#a': [address] }])
+    return deletions.some((e) => e.kind === 5 && e.pubkey === this.ctx.pubkey && e.tags.some((t) => t[0] === 'a' && t[1] === address))
+  }
+
+  /** The same for a file, or its new copy is there and the original is not. */
+  private async isFileGone(d: string, id: string): Promise<boolean> {
+    if (await this.isGone(SEALED_FILE_KIND, d)) return true
+    return this.snap.files.some((f) => f.replaces === id) && !(await latest(this.ctx, SEALED_FILE_KIND, d))
+  }
+
+  private async replaceFiles(onProgress?: (p: StopProgress) => void, attempt = 1): Promise<void> {
     if (!this.open.size) return
+    let missed = false
     await this.reload()
     this.failed.clear()
     const shares = await this.ports.ownShares()
@@ -532,7 +558,11 @@ class Stop {
           continue
         }
         try {
-          // Not there and not unreadable: deleted, or given its new key already.
+          if (!file && !(await this.isFileGone(d, id))) {
+            missed = true
+            this.failed.set(id, 'It changed while your files were being read.')
+            continue
+          }
           if (file && this.open.has(d)) {
             await this.ports.replaceFile(file, shares.filter((s) => s.type === 'file' && s.target === id && !this.isRemovedFrom(file.folder_id as string, s.pubkey)))
           }
@@ -545,6 +575,7 @@ class Stop {
       }
       if (over.size) await updateOwner<OpenFile[]>(this.ctx, partName(this.job.folderId, n), (now) => (now ?? []).filter((f) => !over.has(f.d)))
     }
+    if (missed && attempt < MISSED_ATTEMPTS) await this.replaceFiles(onProgress, attempt + 1)
   }
 
   /** The job itself last: as long as it is there, it is not done. */

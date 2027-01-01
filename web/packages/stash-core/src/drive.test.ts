@@ -271,6 +271,19 @@ describe('fetchAll', () => {
     expect(await read).toHaveLength(2)
   })
 
+  it('a record replaced between two pages is still in the listing (cloistr-pr, 2027-01-01)', async () => {
+    const events = many(8, (i) => 1_760_000_000 + i)
+    let asked = 0
+    const read = await fetchAll(async (f) => {
+      // e1 is not in the first page; before the second is asked for, a rename replaces it.
+      if (++asked === 2) events.splice(1, 1, { ...events[1], id: 'f'.repeat(64), created_at: 1_760_000_100 })
+      const since = (f[0] as { since?: number }).since ?? 0
+      return (await cappedRelay(events.filter((e) => e.created_at >= since), 3)(f))
+    }, {}, 500)
+    expect(read.filter((e) => e.tags[0][1] === 'e1')).toHaveLength(1)
+    expect(read).toHaveLength(8)
+  })
+
   it('a longer page later does not disprove a cap proven before', async () => {
     // 2 per answer, proven by the second page; then three in one answer; then a
     // second that holds more than the relay gives.
