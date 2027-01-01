@@ -742,6 +742,12 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SHA256 required", http.StatusBadRequest)
 		return
 	}
+	if !isBlobHash(sha256) {
+		// Said without the word itself: a caller can put anything there.
+		s.logger.Warn("download refused: not a file's hash")
+		blobError(w, "File not found", http.StatusNotFound)
+		return
+	}
 
 	// Check if this is a public link download with max downloads limit
 	// The client can pass a max_downloads query param to enforce the limit
