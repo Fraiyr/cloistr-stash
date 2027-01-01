@@ -4,11 +4,13 @@
 import type { StashFile, StashFolder } from '@cloistr/stash-core/types'
 import type { EmbedMode, ParentCheck } from './protocol'
 import { formatFileSize } from '../components/format'
+import { fileLink } from '../state/fileLink'
 
 export type EmbedState =
   | { kind: 'refused'; reason: Extract<ParentCheck, { ok: false }>['reason'] }
   | { kind: 'connecting' }
-  | { kind: 'signed-out' }
+  /** `extension`: this browser signed in with an extension, which is only asked on a click. */
+  | { kind: 'signed-out'; extension: boolean; failed?: string }
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | {
@@ -18,6 +20,7 @@ export type EmbedState =
       files: StashFile[]
       unreadable: number
     }
+  | { kind: 'recent'; files: StashFile[]; unreadable: number }
 
 export interface EmbedViewProps {
   state: EmbedState
@@ -29,6 +32,7 @@ export interface EmbedViewProps {
   onChoose: () => void
   onCancel: () => void
   onRetry: () => void
+  onExtension: () => void
 }
 
 const REFUSALS: Record<Extract<EmbedState, { kind: 'refused' }>['reason'], string> = {
@@ -65,6 +69,12 @@ export function EmbedView(props: EmbedViewProps) {
     return (
       <div className="stash-embed stash-embed--notice" role="status">
         <p>Sign in to Stash to see your files here.</p>
+        {state.extension && (
+          <button type="button" className="stash-embed__button stash-embed__button--primary" onClick={props.onExtension}>
+            Use my browser extension
+          </button>
+        )}
+        {state.failed && <p role="alert">Your extension did not sign you in: {state.failed}</p>}
         <a className="stash-embed__open" href={appUrl} target="_blank" rel="noopener noreferrer">
           Sign in to Stash
         </a>
@@ -86,9 +96,11 @@ export function EmbedView(props: EmbedViewProps) {
     )
   }
 
-  const empty = state.folders.length === 0 && state.files.length === 0
+  const folders = state.kind === 'list' ? state.folders : []
+  const empty = folders.length === 0 && state.files.length === 0
   return (
     <div className="stash-embed">
+      {state.kind === 'list' && (
       <div className="stash-embed__bar">
         <nav className="stash-embed__path" aria-label="Folder path">
           <button type="button" onClick={() => props.onOpenFolder('')}>
@@ -105,6 +117,7 @@ export function EmbedView(props: EmbedViewProps) {
         </nav>
         {openStash}
       </div>
+      )}
 
       {state.unreadable > 0 && (
         <p className="stash-embed__warn" role="status">
@@ -114,10 +127,10 @@ export function EmbedView(props: EmbedViewProps) {
       )}
 
       {empty ? (
-        <p className="stash-embed__empty">This folder is empty.</p>
+        <p className="stash-embed__empty">{state.kind === 'recent' ? 'No files yet.' : 'This folder is empty.'}</p>
       ) : (
         <ul className="stash-embed__list">
-          {state.folders.map((f) => (
+          {folders.map((f) => (
             <li key={`d:${f.id}`}>
               <button type="button" className="stash-embed__row" onClick={() => props.onOpenFolder(f.id)}>
                 <span aria-hidden="true">📁</span> {f.name}
@@ -138,9 +151,11 @@ export function EmbedView(props: EmbedViewProps) {
                 </label>
               </li>
             ) : (
-              <li key={`f:${f.sha256}`} className="stash-embed__row">
-                <span aria-hidden="true">📄</span> {f.name}
-                {typeof f.size === 'number' && <span className="stash-embed__size">{formatFileSize(f.size)}</span>}
+              <li key={`f:${f.sha256}`}>
+                <a className="stash-embed__row" href={fileLink(appUrl, f.sha256)} target="_blank" rel="noopener noreferrer">
+                  <span aria-hidden="true">📄</span> {f.name}
+                  {typeof f.size === 'number' && <span className="stash-embed__size">{formatFileSize(f.size)}</span>}
+                </a>
               </li>
             ),
           )}

@@ -31,6 +31,7 @@ export default function EmbedRoot() {
           onChoose={noop}
           onCancel={noop}
           onRetry={noop}
+          onExtension={noop}
         />
       </ThemeProvider>
     )
@@ -38,7 +39,7 @@ export default function EmbedRoot() {
   return (
     <ThemeProvider>
       <SharedAuthProvider signerUrl={SIGNER_URL}>
-        <EmbedApp parent={check.parent} mode={check.mode} />
+        <EmbedApp parent={check.parent} mode={check.mode} what={check.what} />
       </SharedAuthProvider>
     </ThemeProvider>
   )

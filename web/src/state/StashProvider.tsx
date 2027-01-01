@@ -47,6 +47,7 @@ import { busyWhileRunning } from '../pwaUpdate'
 import { fetchDrive, filesIn, foldersIn, searchDrive, strandedFiles, strandedFolders } from './driveSource'
 import { readDropped, uploadDropped } from './folderUpload'
 import { pathFor, parsePath } from './sectionUrl'
+import { findLinked, linkedSha } from './fileLink'
 import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { BlobUseUnknownError, hashesInUse, MayBeUsedError, signerAnswers } from '@cloistr/stash-core/blobUse'
@@ -171,6 +172,11 @@ export interface StashContextValue {
   reloadCurrentView: () => Promise<void>
   /** Show the section or folder a page address names (spec R45). */
   openAddress: (pathname: string) => Promise<void>
+  /** Look up the file the page address names (#file=), into `linked`; does nothing without one. */
+  openLinkedFile: () => Promise<void>
+  /** The looked-up file to open now; null inside when it is not in this drive. */
+  linked: { file: StashFile | null } | null
+  linkedDone: () => void
   sharedItems: DecryptedIncomingShare[]
   acceptShare: (share: DecryptedIncomingShare) => Promise<boolean>
   /** Create a new encrypted folder in the current directory. */
@@ -578,6 +584,23 @@ export function StashProvider({ children }: { children: ReactNode }) {
     },
     [navigateToFolderAbsolute, setView],
   )
+
+  // A file another app's link names (fileLink.ts). The address is used once:
+  // a reload must not open it again.
+  const [linked, setLinked] = useState<{ file: StashFile | null } | null>(null)
+  const openLinkedFile = useCallback(async () => {
+    const sha256 = linkedSha(window.location.hash)
+    const account = authPort.pubkey
+    if (!sha256 || !account) return
+    window.history.replaceState(null, '', window.location.pathname)
+    try {
+      const file = findLinked(await fetchDrive(account), sha256) ?? null
+      if (authPort.pubkey === account) setLinked({ file })
+    } catch (err) {
+      setError(`Could not open the file: ${(err as Error).message}`)
+    }
+  }, [])
+  const linkedDone = useCallback(() => setLinked(null), [])
 
   const toggleStar = useCallback((sha256: string) => {
     setStarredFiles((prev) => {
@@ -1438,6 +1461,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       clearSearch,
       reloadCurrentView,
       openAddress,
+      openLinkedFile,
+      linked,
+      linkedDone,
       sharedItems,
       acceptShare,
       createFolder,
@@ -1512,6 +1538,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       clearSearch,
       reloadCurrentView,
       openAddress,
+      openLinkedFile,
+      linked,
+      linkedDone,
       sharedItems,
       acceptShare,
       createFolder,

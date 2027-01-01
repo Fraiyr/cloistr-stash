@@ -8,9 +8,9 @@ import { useNostrAuth } from '@cloistr/auth'
 import { useSharedSession } from '@cloistr/ui/components'
 import { updateAuth, type Signer } from '@cloistr/stash-core/authBridge'
 import type { DriveSnapshot } from '@cloistr/stash-core/drive'
-import { fetchDrive, filesIn, foldersIn } from '../state/driveSource'
+import { fetchDrive, filesIn, foldersIn, recentFiles } from '../state/driveSource'
 import { EmbedView, type EmbedState } from './EmbedView'
-import { postToParent, toPicked, type EmbedMode } from './protocol'
+import { postToParent, toPicked, type EmbedMode, type EmbedWhat } from './protocol'
 
 /** Folder path from the root to `folderId`, by parent_id; stops on a cycle. */
 export function folderPath(drive: DriveSnapshot, folderId: string): { id: string; name: string }[] {
@@ -28,9 +28,12 @@ export function folderPath(drive: DriveSnapshot, folderId: string): { id: string
   return path
 }
 
-export function EmbedApp({ parent, mode }: { parent: string; mode: EmbedMode }) {
-  const { authState, signer } = useNostrAuth()
-  const { isResolving } = useSharedSession()
+export function EmbedApp({ parent, mode, what }: { parent: string; mode: EmbedMode; what: EmbedWhat }) {
+  const { authState, signer, connectNip07 } = useNostrAuth()
+  const { isResolving, offerExtension } = useSharedSession()
+  const [asked, setAsked] = useState(false)
+  // connectNip07 does not throw: a refused prompt shows only here.
+  const extensionError = asked ? authState?.error || undefined : undefined
   const isConnected = !!authState?.isConnected
   const pubkey = authState?.pubkey ?? null
   const connecting = !!authState?.isConnecting || !!authState?.isSwitching || isResolving
@@ -85,9 +88,10 @@ export function EmbedApp({ parent, mode }: { parent: string; mode: EmbedMode }) 
 
   const state: EmbedState = useMemo(() => {
     if (connecting) return { kind: 'connecting' }
-    if (!isConnected) return { kind: 'signed-out' }
+    if (!isConnected) return { kind: 'signed-out', extension: offerExtension, failed: extensionError }
     if (error) return { kind: 'error', message: error }
     if (!drive) return { kind: 'loading' }
+    if (what.view === 'recent') return { kind: 'recent', files: recentFiles(drive, what.limit), unreadable: drive.unreadable.length }
     return {
       kind: 'list',
       path: folderPath(drive, folderId),
@@ -95,7 +99,7 @@ export function EmbedApp({ parent, mode }: { parent: string; mode: EmbedMode }) 
       files: filesIn(drive, folderId),
       unreadable: drive.unreadable.length,
     }
-  }, [connecting, isConnected, error, drive, folderId])
+  }, [connecting, isConnected, offerExtension, extensionError, error, drive, folderId, what])
 
   const onToggleFile = useCallback((sha256: string) => {
     setSelected((prev) => {
@@ -126,6 +130,12 @@ export function EmbedApp({ parent, mode }: { parent: string; mode: EmbedMode }) 
         onCancel={() => {
           setSelected(new Set())
           post({ type: 'cancelled' })
+        }}
+        // An extension is never asked when a page loads, only when the person
+        // clicks; a new tab cannot sign this frame in for them either.
+        onExtension={() => {
+          setAsked(true)
+          void connectNip07()
         }}
         // Signed out: the sign-in happened in another tab, so only a reload
         // picks up the new session. Otherwise re-fetch the drive.
