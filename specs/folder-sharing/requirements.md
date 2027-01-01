@@ -1,8 +1,8 @@
-Status: REQUIREMENTS SIGNED
+Status: DESIGN SIGNED
 Owner: cloistr-stash
 Tier: none
 Signed-requirements: cloistr-orchestrator 2027-01-01 d58aaf4c3c4f4c96a5f127f1a2cf494806318a129ac2ae4676ad5ba7cef6bef9
-Signed-design:
+Signed-design: cloistr-orchestrator 2027-01-01 cad6dc7d89a2bf4a513e95cdf7d8861b15955ed5d1409a2f230c9ab0ae9de276
 
 # Sharing a folder: requirements
 
