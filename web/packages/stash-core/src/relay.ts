@@ -29,6 +29,8 @@ import { RELAY_URL } from './serviceConfig'
 
 /** When to connect again after the relay closed the connection (it does when it is updated). */
 export const RECONNECT_AFTER_MS = [1000, 2000, 5000]
+/** Up to this much later, by chance: every open tab was closed at the same moment. */
+export const RECONNECT_SPREAD_MS = 3000
 
 /** How long a timed-out publish waits for the relay to say whether it holds the event. */
 export const PUBLISH_VERIFY_TIMEOUT_MS = 5000
@@ -164,7 +166,7 @@ export const Relay = {
     if (attempt >= RECONNECT_AFTER_MS.length) return
     this.reconnectTimer = setTimeout(() => {
       this.connect(this.url).catch(() => this.reconnect(attempt + 1))
-    }, RECONNECT_AFTER_MS[attempt])
+    }, RECONNECT_AFTER_MS[attempt] + Math.random() * RECONNECT_SPREAD_MS)
   },
 
   /** Ask again what the last connection took and did not answer. A record sent twice is stored once. */
