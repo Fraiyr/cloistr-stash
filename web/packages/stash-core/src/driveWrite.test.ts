@@ -507,7 +507,7 @@ describe('a folder that got a new key', () => {
       const s = await shared()
       const B = await createFolder(s.ctx, { id: id(2), name: 'B', parentId: s.A.id })
       const inB = await addFile(s.ctx, { key: k(5), meta: meta(id(11), 'deep.txt', B.id) })
-      await updateShareList(s.ctx, s.A.id, (l) => ({ ...l, people: [{ pubkey: PERSON, since: 7 }] }))
+      await updateShareList(s.ctx, s.A.id, (l) => ({ ...l, people: [{ pubkey: PERSON, since: 7, share: 's1' }] }))
       return { ...s, B, inB }
     }
 
@@ -517,7 +517,7 @@ describe('a folder that got a new key', () => {
       expect((await readShareList(ctx, A.id)).left).toEqual([])
       const from = relay.published.length
       await updateFile(ctx, inB, (m) => ({ ...m, folderId: null }))
-      expect(await readShareList(ctx, A.id)).toEqual({ people: [{ pubkey: PERSON, since: 7 }], left: [{ d: inB.d, id: inB.id, people: [PERSON] }] })
+      expect(await readShareList(ctx, A.id)).toEqual({ people: [{ pubkey: PERSON, since: 7, share: 's1' }], left: [{ d: inB.d, id: inB.id, people: [PERSON] }] })
       const [first, second] = relay.published.slice(from)
       expect([first.kind, second.kind]).toEqual([30079, 30078])
     })
@@ -538,7 +538,7 @@ describe('a folder that got a new key', () => {
       expect(drive.unreadable).toEqual([])
       await deleteFile(ctx, inB, null)
       drive = await buildOwnDrive(relay.events, OWNER, ROOT)
-      expect(drive.shareLists.get(A.id)).toEqual({ people: [{ pubkey: PERSON, since: 7 }], left: [] })
+      expect(drive.shareLists.get(A.id)).toEqual({ people: [{ pubkey: PERSON, since: 7, share: 's1' }], left: [] })
     })
 
     it('nothing is moved when it cannot be noted', async () => {

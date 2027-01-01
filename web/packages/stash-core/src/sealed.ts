@@ -34,7 +34,7 @@ const SEAL_VERSION = 1
 const LABEL_FILE = 'cloistr-stash-meta-v1'
 const LABEL_FOLDER = 'cloistr-stash-folder-meta-v1'
 const LABEL_RING = 'cloistr-stash-ring-v1'
-const LABEL_SHARES = 'cloistr-stash-shares-v1'
+const LABEL_OWNER = 'cloistr-stash-owner-v1'
 
 export interface SealedVersion {
   sha256: string
@@ -320,29 +320,52 @@ export async function sealClosedRing(args: { folderKey: Uint8Array; folderId: st
 
 /** Who a folder is shared with, and what left it while it was. For the owner only. */
 export interface ShareList {
-  people: { pubkey: string; since: number }[]
+  /** `share` is the d of the share record they were sent. */
+  people: { pubkey: string; since: number; share: string }[]
   /** Files moved out that these people can still open, until they are re-encrypted or deleted. */
   left: { d: string; id: string; people: string[] }[]
 }
 
-// One record per shared folder, its address and key made from the root key: every
-// device of the owner finds it, nobody else can tell it from a key ring.
-// Sealed here and not by the signer, whose limit (65,535 bytes) is about a
-// thousand files.
-export async function shareListD(rootKey: Uint8Array, folderId: string): Promise<string> {
-  return hmacHex(await subkey(rootKey, LABEL_SHARES), 'stash-shares' + folderId, 32)
+// Records only the owner reads (who a folder is shared with, a stop in
+// progress): address and key made from the root key, so every device of the
+// owner finds them and nobody else can tell them from a key ring. Sealed here
+// and not by the signer, whose limit (65,535 bytes) is about a thousand files.
+export async function ownerRecordD(rootKey: Uint8Array, name: string): Promise<string> {
+  return hmacHex(await subkey(rootKey, LABEL_OWNER), 'stash-owner' + name, 32)
 }
 
-export async function sealShareList(rootKey: Uint8Array, folderId: string, list: ShareList): Promise<UnsignedEvent> {
-  const d = await shareListD(rootKey, folderId)
-  return {
-    kind: SEALED_FOLDER_KIND,
-    created_at: now(),
-    tags: [['d', d]],
-    content: await seal(rootKey, LABEL_SHARES, SEALED_FOLDER_KIND, d, list),
-  }
+export async function sealOwnerRecord(rootKey: Uint8Array, name: string, value: unknown): Promise<UnsignedEvent> {
+  const d = await ownerRecordD(rootKey, name)
+  return { kind: SEALED_FOLDER_KIND, created_at: now(), tags: [['d', d]], content: await seal(rootKey, LABEL_OWNER, SEALED_FOLDER_KIND, d, value) }
 }
 
-export function openShareList(ev: UnsignedEvent, rootKey: Uint8Array): Promise<ShareList> {
-  return open<ShareList>(rootKey, LABEL_SHARES, ev)
+export function openOwnerRecord<T>(ev: UnsignedEvent, rootKey: Uint8Array): Promise<T> {
+  return open<T>(rootKey, LABEL_OWNER, ev)
+}
+
+export const shareListName = (folderId: string) => `shares:${folderId}`
+export const stopJobName = (folderId: string) => `stop:${folderId}`
+
+/** A folder in a stop: its record and key before, and those that replace them. Keys in hex. */
+export interface StopFolder {
+  id: string
+  parentId: string | null
+  old: { d: string; key: string }
+  next: { d: string; key: string }
+}
+
+/** Stop sharing in progress (specs/folder-sharing, "Stop sharing"). */
+export interface StopJob {
+  folderId: string
+  removed: string[]
+  /** The step to do next, as numbered in the design. */
+  step: number
+  /** The folder and all below it, from the top down. */
+  folders: StopFolder[]
+  /** Subfolders a removed person keeps a share of their own of: who, by folder id. */
+  keep: Record<string, string[]>
+  /** Subfolders left as they are: every removed person keeps a share of their own. */
+  kept: string[]
+  /** How many records hold the files that are still open to a removed person. */
+  parts: number
 }

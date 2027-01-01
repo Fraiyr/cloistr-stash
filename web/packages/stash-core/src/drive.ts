@@ -19,16 +19,19 @@ import {
   openFileEvent,
   openFolderEvent,
   openRing,
-  openShareList,
+  openOwnerRecord,
+  ownerRecordD,
   ringD,
   rootContainerKey,
-  shareListD,
+  shareListName,
+  stopJobName,
   type Ring,
   type RingEntry,
   type SealedFileMeta,
   type SealedFolderMeta,
   type SealedVersion,
   type ShareList,
+  type StopJob,
 } from './sealed'
 import type { StashFile, StashFolder } from './types'
 import { Keys } from './keys'
@@ -58,6 +61,8 @@ export interface DriveSnapshot {
   shadowed: StashFile[]
   /** Who each shared folder is shared with, by folder id (the owner's own drive only). */
   shareLists: Map<string, ShareList>
+  /** Stop sharing in progress, by folder id: not done until it is gone from here. */
+  stopJobs: Map<string, StopJob>
   /** A folder someone shared with us whose key was replaced: no longer shared with us. */
   closed?: true
   /**
@@ -307,7 +312,7 @@ function pushSealedFile(snap: DriveSnapshot, ev: SignedEvent, d: string, key: Ui
 }
 
 function emptySnapshot(): DriveSnapshot {
-  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shareLists: new Map(), shape: 'unknown' }
+  return { files: [], folders: [], fileKeys: new Map(), folderKeys: new Map(), unreadable: [], shadowed: [], shareLists: new Map(), stopJobs: new Map(), shape: 'unknown' }
 }
 
 export interface OwnDriveOptions {
@@ -367,7 +372,7 @@ export async function buildOwnDrive(
         ? 'unknown'
         : 'legacy'
     await walkRings([{ id: '', key: rootCK }], sealed, deleted, snap, reached, tombstoned, opts.opener)
-    await readShareLists(snap, rootKey, sealed, deleted)
+    await readOwnerRecords(snap, rootKey, sealed, deleted)
   }
   const reason = rootKey ? 'not in any key ring' : 'root key unavailable'
   for (const [addr, ev] of sealed) {
@@ -385,6 +390,7 @@ export async function buildOwnDrive(
       try {
         const key = await opts.unwrapOwner(envelope, d)
         pushSealedFile(snap, ev, d, key, await (opts.opener ?? directOpener).file(ev, key))
+        snap.files.at(-1)!.in_no_ring = true
         continue
       } catch (err) {
         snap.unreadable.push({ kind: ev.kind, d, reason: `${reason}; owner_key: ${(err as Error).message}` })
@@ -396,17 +402,21 @@ export async function buildOwnDrive(
   return listOnce(snap)
 }
 
-async function readShareLists(snap: DriveSnapshot, rootKey: Uint8Array, sealed: Map<string, SignedEvent>, deleted: Set<string>): Promise<void> {
-  for (const folderId of snap.folderKeys.keys()) {
-    const d = await shareListD(rootKey, folderId)
+async function readOwnerRecords(snap: DriveSnapshot, rootKey: Uint8Array, sealed: Map<string, SignedEvent>, deleted: Set<string>): Promise<void> {
+  const read = async <T>(name: string, into: (v: T) => void) => {
+    const d = await ownerRecordD(rootKey, name)
     const addr = `${SEALED_FOLDER_KIND}:${d}`
     const ev = sealed.get(addr)
-    if (!ev || deleted.has(addr)) continue
+    if (!ev || deleted.has(addr)) return
     try {
-      snap.shareLists.set(folderId, await openShareList(ev, rootKey))
+      into(await openOwnerRecord<T>(ev, rootKey))
     } catch (err) {
-      snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d, reason: `share list: ${(err as Error).message}` })
+      snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d, reason: `${name.split(':')[0]}: ${(err as Error).message}` })
     }
+  }
+  for (const id of snap.folderKeys.keys()) {
+    await read<ShareList>(shareListName(id), (v) => snap.shareLists.set(id, v))
+    await read<StopJob>(stopJobName(id), (v) => snap.stopJobs.set(id, v))
   }
 }
 

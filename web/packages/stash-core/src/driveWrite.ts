@@ -36,15 +36,16 @@ import {
   openFileEvent,
   openFolderEvent,
   openRing,
-  openShareList,
+  openOwnerRecord,
+  ownerRecordD,
   randomD,
   ringD,
   rootContainerKey,
   sealFileEvent,
   sealFolderEvent,
   sealRing,
-  sealShareList,
-  shareListD,
+  sealOwnerRecord,
+  shareListName,
   type Ring,
   type RingEntry,
   type SealedFileMeta,
@@ -101,7 +102,7 @@ async function containerKey(ctx: WriteContext, folderId: string | null): Promise
 }
 
 /** The newest of the owner's events for (kind, d), or null when the relay has none. */
-async function latest(ctx: WritePorts, kind: number, d: string): Promise<SignedEvent | null> {
+export async function latest(ctx: WritePorts, kind: number, d: string): Promise<SignedEvent | null> {
   const events = await ctx.query([{ kinds: [kind], authors: [ctx.pubkey], '#d': [d] }])
   let best: SignedEvent | null = null
   for (const ev of events) {
@@ -112,7 +113,7 @@ async function latest(ctx: WritePorts, kind: number, d: string): Promise<SignedE
 }
 
 /** Publish `ev` strictly newer than `prev`, so it replaces it even with clock skew. */
-function after(ev: UnsignedEvent, prev: { created_at: number } | null): UnsignedEvent {
+export function after(ev: UnsignedEvent, prev: { created_at: number } | null): UnsignedEvent {
   return { ...ev, created_at: Math.max(now(), (prev?.created_at ?? 0) + 1) }
 }
 
@@ -125,7 +126,7 @@ const sameKey = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.eve
  * Read-merge-write one record that is replaced whole. `next` must be idempotent:
  * it is applied again on top of any version another device published in between.
  */
-async function rewrite(ctx: WriteContext, d: string, next: (current: SignedEvent | null) => Promise<UnsignedEvent>): Promise<void> {
+export async function rewrite(ctx: WriteContext, d: string, next: (current: SignedEvent | null) => Promise<UnsignedEvent>): Promise<void> {
   for (let attempt = 1; attempt <= RING_ATTEMPTS; attempt++) {
     const current = await latest(ctx, SEALED_FOLDER_KIND, d)
     const mine = await ctx.publish(after(await next(current), current))
@@ -199,7 +200,7 @@ async function namedKey(ctx: WriteContext, folderId: string): Promise<Uint8Array
  * the new ring as well. True when it was also written to the old one, where
  * somebody who lost access can have read the keys in it.
  */
-async function updateRing(ctx: WriteContext, folderId: string | null, change: (ring: Ring) => Ring): Promise<boolean> {
+export async function updateRing(ctx: WriteContext, folderId: string | null, change: (ring: Ring) => Ring): Promise<boolean> {
   const id = folderId ?? ''
   let key = await containerKey(ctx, folderId)
   let wroteOld = false
@@ -248,20 +249,27 @@ async function assertFolderOpen(ctx: WriteContext, folderId: string | null): Pro
 
 const noShares = (): ShareList => ({ people: [], left: [] })
 
-/** A folder's share list as the relay has it now. */
-export async function readShareList(ctx: WriteContext, folderId: string): Promise<ShareList> {
-  const ev = await latest(ctx, SEALED_FOLDER_KIND, await shareListD(ctx.rootKey, folderId))
-  return ev ? openShareList(ev, ctx.rootKey) : noShares()
+/** One of the owner's own records as the relay has it now, or null. */
+export async function readOwner<T>(ctx: WriteContext, name: string): Promise<T | null> {
+  const ev = await latest(ctx, SEALED_FOLDER_KIND, await ownerRecordD(ctx.rootKey, name))
+  return ev ? openOwnerRecord<T>(ev, ctx.rootKey) : null
 }
 
-/** Change a folder's share list. `change` must be idempotent (see rewrite). */
-export async function updateShareList(ctx: WriteContext, folderId: string, change: (list: ShareList) => ShareList): Promise<void> {
-  let next = noShares()
-  await rewrite(ctx, await shareListD(ctx.rootKey, folderId), async (current) => {
-    next = change(current ? await openShareList(current, ctx.rootKey) : noShares())
-    return sealShareList(ctx.rootKey, folderId, next)
+/** Change one of the owner's own records; null when there is none yet. `change` must be idempotent (see rewrite). */
+export async function updateOwner<T>(ctx: WriteContext, name: string, change: (now: T | null) => T): Promise<T> {
+  let next!: T
+  await rewrite(ctx, await ownerRecordD(ctx.rootKey, name), async (current) => {
+    next = change(current ? await openOwnerRecord<T>(current, ctx.rootKey) : null)
+    return sealOwnerRecord(ctx.rootKey, name, next)
   })
-  ctx.shareLists.set(folderId, next)
+  return next
+}
+
+export const readShareList = async (ctx: WriteContext, folderId: string): Promise<ShareList> =>
+  (await readOwner<ShareList>(ctx, shareListName(folderId))) ?? noShares()
+
+export async function updateShareList(ctx: WriteContext, folderId: string, change: (list: ShareList) => ShareList): Promise<void> {
+  ctx.shareLists.set(folderId, await updateOwner<ShareList>(ctx, shareListName(folderId), (l) => change(l ?? noShares())))
 }
 
 /**
@@ -276,8 +284,8 @@ async function noteLeaving(ctx: WriteContext, ref: ItemRef, from: string | null,
   if (!leaves.length) return
   const changed = await changedSince(ctx)
   for (const folderId of leaves) {
-    const ev = changed.get(await shareListD(ctx.rootKey, folderId))
-    const list = ev ? await openShareList(ev, ctx.rootKey) : ctx.shareLists.get(folderId)
+    const ev = changed.get(await ownerRecordD(ctx.rootKey, shareListName(folderId)))
+    const list = ev ? await openOwnerRecord<ShareList>(ev, ctx.rootKey) : ctx.shareLists.get(folderId)
     if (!list?.people.length) continue
     await updateShareList(ctx, folderId, (l) => {
       const before = l.left.find((x) => x.d === ref.d)?.people ?? []
@@ -467,7 +475,7 @@ export async function deleteFolder(
   for (const f of [ref, ...subtree.folders]) ctx.folderKeys.delete(f.id)
 }
 
-function deletion(pubkey: string, addrs: string[]): UnsignedEvent {
+export function deletion(pubkey: string, addrs: string[]): UnsignedEvent {
   return {
     kind: DELETE_KIND,
     created_at: now(),
