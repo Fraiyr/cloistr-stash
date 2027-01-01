@@ -100,6 +100,10 @@ since step 0.
 A file that fails here (its data gone, or a changed record that does not open) stops the
 run with its name, and with "Put back" or "Remove it from my list and go on".
 
+The journal that takes the lock away is dated later than the one that set it: now, or one
+second after it, whichever is later. Else a device whose clock runs fast leaves the lock
+on for good. The same for every later journal (audit, 2027-01-01).
+
 **4. `removing`.** From here there is no "Put back", only the way back, and changes work again,
 written sealed: the drive IS sealed, and T10 handles old records that turn up. A run
 that cannot finish leaves names readable, never a locked Stash. Old records go
@@ -166,6 +170,10 @@ to it is acted on:
   losing one.
 - **A file that does not open**: stays as it is, shown with its reason, and is tried
   again. It is never removed.
+
+Before it takes in an old record, Stash asks the relay for that record by its id. A
+device's own index can hold an older version than the one that was deleted, and show it
+for up to a day; without the question a deleted file could come back (audit, 2027-01-01).
 
 Stash says how many it found: "2 files were added by an older Stash tab. They are
 sealed now; until then their names were readable."
