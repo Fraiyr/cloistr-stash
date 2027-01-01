@@ -1221,7 +1221,6 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	s.logger.Info("share created",
 		"event_id", event.ID[:16],
 		"owner", event.PubKey[:16],
-		"recipient", share.RecipientPubkey[:16],
 	)
 }
 

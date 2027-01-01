@@ -911,8 +911,8 @@ func (s *Store) ListSharedWithMe(ctx context.Context, recipientPubkey string) ([
 		shares = append(shares, share)
 	}
 
-	s.logger.Info("listed shares with recipient",
-		"recipient", recipientPubkey[:16],
+	s.logger.Info("listed shares received",
+		"pubkey", truncateForLog(recipientPubkey, 16),
 		"count", len(shares),
 	)
 
