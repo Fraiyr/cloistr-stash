@@ -110,11 +110,9 @@ R18. Files over 10 MB SHALL upload and download in encrypted chunks, and the
      chunked path"; keys.blossom-e2e. Live: PASS (row appears after 73 s);
      PASS (downloaded file has the same SHA-256 as the upload)
 R19. Dropping a folder SHALL upload it with its structure (STASH-05).
-     Test: FileBrowser.features.test.ts (source check). Live: FAIL 2026-12-31 (nothing
-     happened in the blank space under a short list; no progress; a file that
-     failed vanished without a word). Fixed on fix/walk-gaps: PASS there against
-     staging (4 files in 3 folders; one refused stays named; dropped again adds
-     only that one). Test: state/folderUpload.test.ts; useDropToUpload.test.ts
+     Test: FileBrowser.features.test.ts (source check). Every file SHALL be listed with its state, and one that
+     failed SHALL stay listed with the reason. Live: PASS 2027-01-01 (4 files in 3
+     folders; one refused stays named; dropped again adds only that one). Test: state/folderUpload.test.ts; useDropToUpload.test.ts
 
 R20. THE file menu SHALL offer Download. Test: GAP (download exists only in
      Info and the d shortcut). Live: PASS 2026-12-31 on staging, the build that is live
@@ -158,8 +156,8 @@ R26. Preview SHALL show images, text and code, markdown (rendered, with any
      embedded script stripped), PDF, video and audio, and say in plain words
      when a type cannot be previewed (STASH-09). Test: PreviewModal.sanitize.test.ts
      (markdown only); GAP for the other types. Live: PASS (text, markdown, image, unknown type);
-     PASS 2026-12-31 on staging (PDF, video, audio); FAIL (.py, .yaml and .ts: no
-     preview; fixed on fix/walk-gaps, PASS there)
+     PASS 2026-12-31 on staging (PDF, video, audio);
+     PASS 2027-01-01 (.py, .ts, PDF)
 
 R27. Edit on a text file SHALL save a new version, and a download straight
      after SHALL have the edit (STASH-10). Test: operations.account-fence.test.ts
@@ -213,7 +211,8 @@ R35. A public link SHALL open and decrypt for anyone signed out (STASH-22). It
      Test: publicLink.test.ts; internal/server/publiclink_test.go.
      Live: PASS (public page loads and shows the file); PASS 2026-12-31 (name in
      the link, key-only links, a sealed file's name nowhere on the relay);
-     NOT CHECKED (no date offered)
+     PASS 2027-01-01 (no date offered; a date chosen for
+     a person has no part in the link)
 
 ### Other views
 
@@ -240,8 +239,8 @@ R40. At 1400 px the page SHALL not scroll sideways. Test: GAP.
 
 R41. Errors SHALL be in plain words that name what failed, never a raw
      exception string. Test: GAP. Live: FAIL 2026-12-31 ("Preview failed: Failed to
-     fetch", "Download failed: 500": worded in !302; a refused upload showed the
-     server's JSON: fixed on fix/walk-gaps)
+     fetch", "Download failed: 500": worded in !302; still open, held for the file server). A refused
+     upload: PASS 2027-01-01 ("The server does not take a file this large.")
 
 R42. Anything the UI can do with files, a key-holding script SHALL be able to
      do through `@cloistr/stash-core` without a browser (operator directive,
@@ -290,7 +289,8 @@ R48. IF part of a sealed drive cannot be read THEN deleting a folder SHALL be
      sharing.revoke-incomplete.test.ts (the refusals); components/RemoveAnywayDialog.test.ts. What
      the person agrees to SHALL be the unreadable files they were told about,
      never whatever cannot be read later.
-     Live: NOT CHECKED
+     Live: PASS 2027-01-01 (not offered while the signer refuses; the
+     folder, and data stored unencrypted, each after a second yes)
 R49. WHEN the file server answers 404 or 410 for a file's bytes, twice some
      seconds apart, THE app SHALL say, in Preview, Edit, Download and File Info,
      "The contents of this file are no longer stored", and SHALL offer "Remove
@@ -360,6 +360,25 @@ R57. WHEN a file with earlier versions is re-encrypted THE app SHALL say how man
      their bytes with the old copy. Tags SHALL be carried over. (Before !291 the
      versions vanished unsaid and their bytes stayed under the old key.)
      Test: sharing.revoke-incomplete.test.ts. Live: PASS
+
+### Added 2027-01-01
+
+R58. `/#file=<sha256>` SHALL open the preview of that file of the signed-in
+     person, also when an earlier version has the hash, and SHALL say so when the
+     file is not in their Stash or is in Trash. The hash SHALL stand behind the
+     '#', where no server sees it. Test: state/fileLink.test.ts. Live: PASS
+R59. `/embed/files` SHALL show the signed-in person's files inside the apps on the
+     server's list and nowhere else: folders and files, or with `view=recent` only
+     the newest, each opening in Stash, in the person's light or dark theme. It
+     SHALL hand over only what the person picks. An extension SHALL be asked only
+     on a click. Contract: docs/embed.md. Test: embed/protocol.test.ts;
+     embed/EmbedView.test.ts; internal/server/runtimeconfig_test.go. Live: PASS
+     (password and extension; Space itself does not use it yet)
+R60. THE server's log lines SHALL hold no file or folder name, no whole hash, key
+     or id, no recipient, token, password or e-mail address, and no whole internet
+     address, error texts of others included. Test: internal/logsafe;
+     internal/server/log_ids_test.go; lognames_test.go. Live: NOT CHECKED (next
+     release)
 
 ### Asked for, not built (no requirement yet; each needs its own signed spec)
 
