@@ -492,7 +492,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     return withModals(
       <div className="file-browser">
         {sharedItems.length === 0 ? (
-          <div className="fb-status fb-empty">No shares received.</div>
+          <div className="fb-status fb-empty">Nobody has shared a file with you yet.</div>
         ) : (
           <ul className="shared-list">
             {sharedItems.map((share) => {
@@ -559,12 +559,12 @@ export function FileBrowser({ account }: { account: string | null }) {
     view === 'trash'
       ? 'Trash is empty.'
       : view === 'starred'
-        ? 'No starred files.'
+        ? 'No starred files. Press the star beside a file to find it here.'
         : view === 'recent'
           ? 'No recent files.'
           : activeTagFilter
             ? `No files tagged "${activeTagFilter}".`
-            : 'This folder is empty.'
+            : 'This folder is empty. Press Upload, or drop files here.'
 
   return withModals(
     <div className="file-browser">
