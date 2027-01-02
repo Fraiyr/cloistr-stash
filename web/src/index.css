@@ -28,6 +28,18 @@
   --cloistr-accent: var(--cloistr-primary);
   --cloistr-danger: var(--cloistr-error);
   --cloistr-text-secondary: var(--cloistr-text-muted);
+
+  /* Purple for words. The light one is for dark pages; on a light page it was
+     hardly readable (2.2:1). */
+  --stash-accent-text: var(--cloistr-primary);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --stash-accent-text: var(--cloistr-primary-light);
+  }
+}
+:root[data-theme="dark"] {
+  --stash-accent-text: var(--cloistr-primary-light);
 }
 
 /* ---- Utility ---- */
@@ -126,7 +138,7 @@
 }
 
 .auth-help a {
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
   text-decoration: none;
 }
 
@@ -268,7 +280,7 @@
 }
 
 .modal-help a {
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
   text-decoration: none;
 }
 
@@ -735,7 +747,7 @@ body {
 
 .sidebar-view.active {
   background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
 }
 
 .folder-tree-list {
@@ -751,7 +763,7 @@ body {
 }
 
 .folder-tree-row.active .folder-tree-name {
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
 }
 
 .folder-tree-toggle,
@@ -781,7 +793,7 @@ body {
 .breadcrumb-item {
   background: none;
   border: none;
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
   cursor: pointer;
   font: inherit;
   padding: 0.1rem 0.2rem;
@@ -940,8 +952,11 @@ body {
   color: var(--cloistr-error);
 }
 
-/* Batch selection toolbar */
+/* Batch selection toolbar: it stays in sight while a long list is scrolled. */
 .selection-toolbar {
+  position: sticky;
+  top: var(--cloistr-header-height, 76px);
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -1008,7 +1023,7 @@ body {
 .selection-btn.primary {
   background: var(--cloistr-bg-hover);
   border-color: var(--cloistr-primary-dark);
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
 }
 
 .move-list {
@@ -1503,7 +1518,7 @@ body {
 .btn-primary {
   background: var(--cloistr-bg-hover);
   border-color: var(--cloistr-primary-dark);
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
 }
 
 .btn-primary:hover {
@@ -2080,6 +2095,10 @@ body {
 }
 
 .backup-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
   background: none;
   border: none;
   font-size: 1.1rem;
@@ -2163,7 +2182,8 @@ body {
   /* wrapper required by spec */
 }
 
-.btn-accent {
+.btn-accent,
+.btn-accent:hover:not(:disabled) {
   background: var(--cloistr-primary);
   border-color: var(--cloistr-primary-dark);
   color: #fff;
@@ -2229,7 +2249,7 @@ body {
 
 .folder-tree-item.root.active {
   background: var(--cloistr-bg-hover);
-  color: var(--cloistr-primary-light);
+  color: var(--stash-accent-text);
 }
 
 .folder-tree-item.root:hover {
@@ -2239,7 +2259,6 @@ body {
 .new-dropdown {
   position: relative;
   display: inline-block;
-  margin: 0.5rem 0 0;
 }
 
 .new-dropdown-content {
@@ -2641,10 +2660,10 @@ body {
    ordinary "Share link" beside it in the same menu. */
 .publish-warning p { margin: 0 0 0.75rem; line-height: 1.5; }
 .publish-warning strong { color: var(--cloistr-text); }
-.publish-danger {
-  background: var(--cloistr-error, #dc2626);
+.selection-btn.publish-danger {
+  background: #b91c1c;
   color: #fff;
-  border: 1px solid var(--cloistr-error, #dc2626);
+  border-color: #b91c1c;
 }
 .publish-error { color: var(--cloistr-error, #dc2626); margin-top: 0.5rem; }
 .publish-notice { color: var(--cloistr-text-muted); margin-top: 0.5rem; }

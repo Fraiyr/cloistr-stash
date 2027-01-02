@@ -96,14 +96,14 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
         onClose={close}
         title="Publish publicly?"
         footer={
-          <>
-            <button type="button" onClick={close} disabled={busy}>
+          <div className="modal-actions">
+            <button type="button" className="selection-btn" onClick={close} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="publish-danger" onClick={doPublish} disabled={busy}>
+            <button type="button" className="selection-btn publish-danger" onClick={doPublish} disabled={busy}>
               {busy ? 'Publishing…' : 'Publish publicly'}
             </button>
-          </>
+          </div>
         }
       >
         <div className="publish-warning">
