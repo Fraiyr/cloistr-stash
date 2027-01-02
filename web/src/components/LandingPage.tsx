@@ -21,8 +21,8 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
       <div className="landing-hero landing-container">
         {/* Brand */}
         <div className="landing-brand">
-          <img src="/favicon.svg" alt="Stash" className="landing-logo" />
-          <span className="landing-title">Cloistr Stash</span>
+          <img src="/favicon.svg" alt="" className="landing-logo" />
+          <h1 className="landing-title">Cloistr Stash</h1>
         </div>
 
         <p className="landing-tagline">Nostr-native file storage. Own your data.</p>
@@ -30,18 +30,18 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
         {/* Feature cards */}
         <div className="landing-features">
           <div className="feature">
-            <div className="feature-icon">🔐</div>
-            <h3>Self-Sovereign</h3>
+            <div className="feature-icon" aria-hidden="true">🔐</div>
+            <h2>Self-Sovereign</h2>
             <p>Files signed with your Nostr identity. No accounts, no passwords.</p>
           </div>
           <div className="feature">
-            <div className="feature-icon">📁</div>
-            <h3>Organized</h3>
+            <div className="feature-icon" aria-hidden="true">📁</div>
+            <h2>Organized</h2>
             <p>Folders, drag-and-drop, and familiar file management.</p>
           </div>
           <div className="feature">
-            <div className="feature-icon">🔗</div>
-            <h3>Decentralized</h3>
+            <div className="feature-icon" aria-hidden="true">🔗</div>
+            <h2>Decentralized</h2>
             <p>Your files, stored on Blossom servers you choose.</p>
           </div>
         </div>

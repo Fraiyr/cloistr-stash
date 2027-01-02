@@ -926,7 +926,7 @@ function FileRow({
           type="button"
           className={`fb-star ${starred ? 'on' : ''}`}
           aria-pressed={starred}
-          aria-label={starred ? 'Remove from starred' : 'Add to starred'}
+          aria-label={`Star ${name}`}
           onClick={onToggleStar}
         >
           {starred ? '★' : '☆'}

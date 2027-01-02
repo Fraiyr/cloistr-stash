@@ -18,10 +18,8 @@ export function Breadcrumbs() {
             ? 'Trash'
             : 'Shared'
     return (
-      <div id="breadcrumb-bar">
-        <nav id="breadcrumb" className="breadcrumbs" aria-label="Location">
-          <span className="breadcrumb-current">{label}</span>
-        </nav>
+      <div id="breadcrumb-bar" className="breadcrumbs">
+        <h1 className="breadcrumb-current">{label}</h1>
       </div>
     )
   }
@@ -30,11 +28,13 @@ export function Breadcrumbs() {
 
   return (
     <div id="breadcrumb-bar">
-      <nav id="breadcrumb" className="breadcrumbs" aria-label="Breadcrumb">
+      <h1 className="sr-only">{folderPath.at(-1)?.name ?? 'My Stash'}</h1>
+      <nav id="breadcrumb" className="breadcrumbs" aria-label="Folder path">
         {/* Root item — always present; active when no sub-folder selected */}
         <button
           type="button"
           className={`breadcrumb-item${atRoot ? ' active' : ''}`}
+          aria-current={atRoot ? 'page' : undefined}
           data-id=""
           onClick={() => void navigateToRoot()}
         >
@@ -49,6 +49,7 @@ export function Breadcrumbs() {
               <button
                 type="button"
                 className={`breadcrumb-item${isLast ? ' active' : ''}`}
+                aria-current={isLast ? 'page' : undefined}
                 data-id={item.id}
                 onClick={() => void navigateToFolderAbsolute(item.id)}
               >

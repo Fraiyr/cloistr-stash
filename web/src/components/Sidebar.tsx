@@ -67,19 +67,19 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
   }, [folderTreeData, strandedFolderIds])
 
   return (
-    <div id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="File navigation">
+    <div id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       {/* Title only. The collapse control is the shared header's. */}
       <div className="sidebar-header">
         <span id="sidebar-title" className="sidebar-title">Folders</span>
       </div>
 
-      <nav className="sidebar-views">
+      <nav className="sidebar-views" aria-label="Sections">
         {VIEWS.map((v) => (
           <button
             key={v.id}
             type="button"
             className={`sidebar-view ${view === v.id ? 'active' : ''}`}
-            aria-current={view === v.id}
+            aria-current={view === v.id ? 'page' : undefined}
             onClick={() => void (v.id === 'my-files' ? navigateToRoot() : setView(v.id))}
           >
             <span aria-hidden="true">{v.icon}</span> {v.label}
@@ -146,23 +146,20 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
       {/* Tree container is unconditional: the "My Stash" root row must be
           reachable even before any folder exists, so a new user can navigate
           back to the root after creating their first folder. */}
-      <div id="folder-tree" className="sidebar-tree" role="tree" aria-label="Folders">
-        <div
+      {/* Plain lists of buttons: a real tree has keys of its own, which these never had. */}
+      <nav id="folder-tree" className="sidebar-tree" aria-label="Folders">
+        <button
+          type="button"
           className={`folder-tree-item root${isAtRoot ? ' active' : ''}`}
-          role="treeitem"
-          tabIndex={0}
-          aria-selected={isAtRoot}
+          aria-current={isAtRoot ? 'page' : undefined}
           onClick={() => void navigateToRoot()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') void navigateToRoot()
-          }}
         >
           <span className="folder-tree-icon" aria-hidden="true">🏠</span>
           <span className="folder-tree-name">My Stash</span>
-        </div>
+        </button>
 
         {folderTreeData.length > 0 && (
-          <div id="folder-tree-root" role="group">
+          <div id="folder-tree-root">
             <FolderTree
               parentId=""
               childrenByParent={childrenByParent}
@@ -171,7 +168,7 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
             />
           </div>
         )}
-      </div>
+      </nav>
 
       {/* Storage quota bar — mirrors legacy #storage-value / #storage-bar-fill / #storage-details.
           Only rendered when the server returns an enabled quota. */}
@@ -244,13 +241,14 @@ function FolderTreeNode({
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <li className="folder-tree-node" role="treeitem" aria-expanded={hasChildren ? expanded : undefined}>
+    <li className="folder-tree-node">
       <div className={`folder-tree-row ${currentFolderId === folder.id ? 'active' : ''}`}>
         {hasChildren ? (
           <button
             type="button"
             className="folder-tree-toggle"
-            aria-label={expanded ? 'Collapse' : 'Expand'}
+            aria-label={`Subfolders of ${folder.name}`}
+            aria-expanded={expanded}
             onClick={() => setExpanded((e) => !e)}
           >
             {expanded ? '▾' : '▸'}
@@ -258,8 +256,8 @@ function FolderTreeNode({
         ) : (
           <span className="folder-tree-toggle-spacer" />
         )}
-        <button type="button" className="folder-tree-name" onClick={() => onNavigate(folder.id)}>
-          📁 {folder.name}
+        <button type="button" className="folder-tree-name" aria-current={currentFolderId === folder.id ? 'page' : undefined} onClick={() => onNavigate(folder.id)}>
+          <span aria-hidden="true">📁</span> {folder.name}
         </button>
       </div>
       {hasChildren && expanded && (

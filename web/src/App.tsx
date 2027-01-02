@@ -282,10 +282,12 @@ export default function App() {
       })
     : undefined
 
+  // One main per page: signed in, the shell brings its own.
+  const Main = screen === 'app' ? 'div' : 'main'
   return (
     <div className="stash-app">
       <StashHeader onOpenNotifications={() => setNotificationsOpen(true)} />
-      <main className="stash-main">
+      <Main className="stash-main">
         {screen === 'app' ? (
           <AppShell
             // One screen per account: a switch in the header keeps isConnected
@@ -416,7 +418,7 @@ export default function App() {
         ) : (
           <LandingPage onSignIn={() => setSignInOpen(true)} />
         )}
-      </main>
+      </Main>
       <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />
       <Footer />
     </div>

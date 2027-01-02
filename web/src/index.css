@@ -75,6 +75,7 @@
 }
 
 .landing-title {
+  margin: 0;
   font-size: 2rem;
   font-weight: 700;
   color: var(--cloistr-text);
@@ -112,7 +113,7 @@
   margin-bottom: 0.75rem;
 }
 
-.feature h3 {
+.feature h2 {
   font-size: 1rem;
   font-weight: 600;
   margin-bottom: 0.4rem;
@@ -805,6 +806,8 @@ body {
 }
 
 .breadcrumb-current {
+  margin: 0;
+  font-size: 1rem;
   opacity: 0.8;
   font-weight: 600;
 }
@@ -2232,6 +2235,11 @@ body {
 }
 
 .folder-tree-item.root {
+  width: 100%;
+  background: none;
+  border: none;
+  font: inherit;
+  text-align: left;
   display: flex;
   align-items: center;
   gap: 0.35rem;
