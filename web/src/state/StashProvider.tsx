@@ -841,26 +841,34 @@ export function StashProvider({ children }: { children: ReactNode }) {
   // throttling pattern to respect relay rate limits.
   const moveSelected = useCallback(
     async (targetFolderId: string) => {
-      const shas = [...selectedFiles]
-      if (shas.length === 0) return
+      if (selectedFiles.size === 0) return
+      const pool = [...files, ...specialFiles]
+      const list = [...selectedFiles].flatMap((sha) => pool.find((f) => f.sha256 === sha) ?? [])
+      // Taken away meanwhile, on another device.
+      const missing = selectedFiles.size - list.length
+      const account = authPort.pubkey
 
       setLoading(true)
       setError(null)
+      let done = 0
       try {
-        const pool = [...files, ...specialFiles]
-        for (const sha of shas) {
-          const file = pool.find((f) => f.sha256 === sha)
-          if (file) {
-            await opMoveFile(file, targetFolderId)
-            await delay(RELAY_THROTTLE_MS)
-          }
+        for (const file of list) {
+          if (authPort.pubkey !== account) return
+          if (done > 0) await delay(RELAY_THROTTLE_MS)
+          await opMoveFile(file, targetFolderId)
+          done++
         }
+        if (authPort.pubkey !== account) return
         clearSelection()
-        toastRef.current.success(`Moved ${countFiles(shas.length)} to “${folderName(targetFolderId)}”.`)
+        const gone = missing > 0 ? ` ${countFiles(missing)} ${missing === 1 ? 'was' : 'were'} no longer there.` : ''
+        if (done > 0) toastRef.current.success(`Moved ${countFiles(done)} to “${folderName(targetFolderId)}”.${gone}`)
+        else failAction(`Nothing was moved.${gone}`)
         await reloadCurrentView()
       } catch (err) {
         console.error('moveSelected failed', err)
-        failAction(editFailure(err, 'Failed to move selection'))
+        if (authPort.pubkey !== account) return
+        failAction(`${editFailure(err, 'Failed to move selection')}${list.length > 1 ? ` (${done} of ${list.length} files were moved.)` : ''}`)
+        if (done > 0) await reloadCurrentView()
       } finally {
         setLoading(false)
       }
