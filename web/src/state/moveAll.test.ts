@@ -49,6 +49,13 @@ it('"Only move", files of no shared folder, and another account signed in: nothi
   expect(sent).toEqual([])
 })
 
+it('another account signs in halfway: the moving ends there, and not as an error', async () => {
+  const tried: string[] = []
+  const out = await moveAll(files, steps({ move: async (f) => void tried.push(f.id as string), goOn: () => tried.length < 1 }))
+  expect(tried).toEqual(['a'])
+  expect(out).toEqual({ moved: 1, open: [] })
+})
+
 it('every folder is named', () => {
   expect([[], ['A'], ['A', 'B'], ['A', 'B', 'C']].map((n) => namesText(n))).toEqual(['', '“A”', '“A” and “B”', '“A”, “B” and “C”'])
 })

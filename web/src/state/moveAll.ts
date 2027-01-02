@@ -30,6 +30,7 @@ export async function moveAll(files: StashFile[], steps: MoveSteps): Promise<Mov
   let unsure = 0
   const out: Moved = { moved: 0, open: [] }
   for (const file of files) {
+    if (!steps.goOn()) break
     try {
       await steps.move(file)
       moved.push(file)
