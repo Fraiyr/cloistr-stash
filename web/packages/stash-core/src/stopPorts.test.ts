@@ -533,6 +533,7 @@ describe('two devices make the new copy of one file', () => {
   it.each(['after the upload', 'after the last look'])('renamed by the other one %s, by a clock two minutes behind: the newer name stays', async (when) => {
     const a2 = named(await load(), 'a2')
     const then = async () => {
+      otherDevice() // it knows nothing of what this one noted down
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 120_000 })
       hook.refuseDelete = true
       await replace('a2').catch(() => {})
