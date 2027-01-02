@@ -73,14 +73,15 @@ F12. IF it stops partway THEN the app SHALL say so until it is finished, also
      after a reload and on another device: how many files the removed person can
      still open, with Retry. It SHALL NOT read as done, and Retry SHALL go on
      where it stopped.
-F12b. WHILE one of the owner's devices is finishing a stop, another one SHALL say so
-     and SHALL wait instead of starting beside it; once the first is gone it SHALL
-     offer Retry. However many devices go on with a stop, each file SHALL be there
-     once at the end. (Added 2027-01-02.)
 F12a. IF one of the owner's shares can never be read (damaged, or another app's
      under the same kind) THEN stopping SHALL name it and SHALL offer to withdraw
      it. Without that, every stop would stay unfinished for good. It SHALL NOT
      offer this while the signer does not answer. (Added 2027-01-01, cloistr-audit.)
+F12b. WHILE one of the owner's devices is finishing a stop, another one SHALL say so
+     and SHALL wait instead of starting beside it; once the first is gone it SHALL
+     offer Retry. However many devices go on with a stop, each file SHALL be there
+     once at the end, unless its contents were changed meanwhile: then both stay, and
+     the app SHALL say so. (Added 2027-01-02.)
 F13. IF a file in the folder cannot be read THEN stopping SHALL go on for the
      others and SHALL count that file as one the person may still open.
 F14. IF the folder is also open to the person through a folder above it THEN the
