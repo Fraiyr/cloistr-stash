@@ -571,6 +571,29 @@ describe('two devices make the new copy of one file', () => {
     expect(await text('a2')).toBe('contents of a2')
   })
 
+  // cloistr-audit: this device uploads, its lid is closed for an hour, and it goes on.
+  it.each(['renamed', 'put in the Trash', 'deleted for good'])('asleep after its upload; the other one finished and the copy was %s: it stays so', async (what) => {
+    const a2 = named(await load(), 'a2')
+    meanwhile(async () => {
+      await replace('a2')
+      const copy = (await copies())[0]
+      if (what === 'renamed') await renameFile(copy, 'renamed')
+      if (what === 'put in the Trash') await updateFile(await writeContext(), fileRef(copy), (m) => ({ ...m, deletedAt: 1234 }))
+      if (what === 'deleted for good') {
+        hook.refuseDelete = true // its data is still stored: only the deletion itself says so
+        await permanentDeleteFile(copy).catch(() => {})
+        hook.refuseDelete = false
+      }
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3_600_000 })
+    })
+    const said = await (await ports()).replaceFile(a2, [], SEED).then(() => 'done', (e: Error) => e.message)
+    vi.useRealTimers()
+    const left = (await copies()).map((f) => [f.name, f.deleted_at])
+    if (what === 'renamed') expect([said, left]).toEqual(['done', [['renamed', undefined]]])
+    if (what === 'put in the Trash') expect([said, left]).toEqual(['done', [['a2', 1234]]])
+    if (what === 'deleted for good') expect([said, left]).toEqual([expect.stringContaining('You deleted the new copy'), []])
+  })
+
   it('the seed is in the job only, and gone from it before the job is', async () => {
     const at = await ownerRecordD(ROOT, stopJobName(A))
     const jobs: StopJob[] = []

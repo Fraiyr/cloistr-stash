@@ -161,10 +161,14 @@ class CopyDeletedError extends Error {
   }
 }
 
+/** Another device put the seeded copy there while this one was at it. */
+class CopyIsThereError extends Error {}
+
 /**
- * How much older than now a seeded copy's record is dated: if another device has
- * the copy there and renamed it meanwhile, that is newer, also by a clock that
- * is some minutes behind.
+ * How much older than the look at its address a seeded copy's record is dated:
+ * if another device has the copy there and renamed it meanwhile, that is newer,
+ * also by a clock that is some minutes behind. From the look, not from the
+ * publishing: a device can fall asleep in between.
  */
 const SEEDED_COPY_AGE_S = 300
 
@@ -888,7 +892,14 @@ export const Sharing = {
     // key anyone holding the folder or root key can recompute. Both keys are
     // wiped on every exit, a failure included.
     let newFileKey: Uint8Array = Keys.generateFileKey()
-    let seeded: SeededCopy | undefined
+    let seeded: (SeededCopy & { createdAt: number }) | undefined
+    const takeOver = async (ctx: Sealed.WriteContext) => {
+      const there = await Sealed.takeOverFile(ctx, seeded!.d, seeded!.key)
+      if (!there) return false
+      stage = 'old-copy-remains'
+      uploadedHash = there.sha256
+      return true
+    }
     try {
       // A sealed file, or any file in a sealed drive, gets its new copy sealed
       // as upload does: never an old-shape record with the name in the clear.
@@ -897,7 +908,7 @@ export const Sharing = {
         ? await plainBytes(new Uint8Array(encryptedData), oldFileKey)
         : await Crypto.decryptFile(encryptedData, oldFileKey)
       if (seed && oldSealed) {
-        seeded = await seededCopy(seed, oldSealed.d, decryptedData)
+        seeded = { ...(await seededCopy(seed, oldSealed.d, decryptedData)), createdAt: Math.floor(Date.now() / 1000) - SEEDED_COPY_AGE_S }
         Crypto.wipeKey(newFileKey)
         newFileKey = seeded.key
         newFileId = seeded.id
@@ -906,12 +917,7 @@ export const Sharing = {
         Keys.assertAccount(fence)
         const ctx = await writeContext()
         if (await Sealed.isDeletedForGood(ctx, SEALED_FILE_KIND, seeded.d)) throw new CopyDeletedError(file.name)
-        const there = await Sealed.takeOverFile(ctx, seeded.d, seeded.key)
-        if (there) {
-          stage = 'old-copy-remains'
-          uploadedHash = there.sha256
-          return await this.completeRevoke(pendingNow(), fence)
-        }
+        if (await takeOver(ctx)) return await this.completeRevoke(pendingNow(), fence)
       }
       Keys.assertAccount(fence)
       const ownerEnvelope = sealedWrite ? undefined : await Keys.wrapFileKeyForOwner(newFileKey, newFileId, getSigner())
@@ -962,6 +968,11 @@ export const Sharing = {
               const signed = await authPort.signEvent(ev)
               Keys.assertAccount(fence)
               const fileRecord = signed.kind === SEALED_FILE_KIND
+              // Once more: the upload can have taken long, or the device slept.
+              if (fileRecord && seeded) {
+                if (await Sealed.isDeletedForGood(ctx, SEALED_FILE_KIND, seeded.d)) throw new CopyDeletedError(file.name)
+                if (await Sealed.latest(ctx, SEALED_FILE_KIND, seeded.d)) throw new CopyIsThereError()
+              }
               if (fileRecord) {
                 stage = 'old-copy-remains'
                 unconfirmed = signed
@@ -978,7 +989,7 @@ export const Sharing = {
           },
           {
             key: newFileKey,
-            ...(seeded ? { at: { d: seeded.d, createdAt: Math.floor(Date.now() / 1000) - SEEDED_COPY_AGE_S } } : {}),
+            ...(seeded ? { at: { d: seeded.d, createdAt: seeded.createdAt } } : {}),
             meta: {
               id: newFileId,
               name: file.name,
@@ -994,7 +1005,9 @@ export const Sharing = {
               ...(reissue ? { replaces: fileId } : {}),
             },
           },
-        )
+        ).catch(async (err) => {
+          if (!(err instanceof CopyIsThereError) || !(await takeOver(ctx))) throw err
+        })
         return await this.completeRevoke(pendingNow(), fence)
       }
 
