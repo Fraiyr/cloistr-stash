@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
-  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example' } })
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example', discoveryUrl: 'https://discover.test.invalid', signerUrl: 'https://signer.test.invalid', environment: 'test' } })
   return {
     stored: new Set<string>(),
     uploads: 0,

@@ -52,7 +52,7 @@ export interface ConnectOptions {
   storage?: KeyStorage
   /** Stash server origin (your deployment's https origin). Browser default is same-origin (''). */
   apiBaseUrl?: string
-  /** Relay URL. Default is serviceConfig's RELAY_URL. */
+  /** Relay URL. Default is serviceConfig's RELAY_URL; outside a page there is none, so give it. */
   relayUrl?: string
 }
 

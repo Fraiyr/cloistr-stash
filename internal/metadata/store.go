@@ -212,14 +212,32 @@ func (s *Store) Close() {
 	}
 }
 
+// publish sends a signed event and returns nil only once the relay said OK.
+// Without an answer the relay may have it or not: the very same event goes out
+// once more, which cannot store it twice, and then the error is the caller's.
+func (s *Store) publish(ctx context.Context, event *nostr.Event) error {
+	var err error
+	for range 2 {
+		if err = s.ensureConnected(); err != nil {
+			return err
+		}
+		s.connMu.Lock()
+		relay := s.relay
+		s.connMu.Unlock()
+		if relay == nil {
+			return ErrNotConnected
+		}
+		if err = relay.Publish(ctx, *event); !errors.Is(err, nostr.ErrNoOK) || ctx.Err() != nil {
+			return err
+		}
+	}
+	return err
+}
+
 // PublishFile publishes file metadata to the relay
 // The event must be signed by the caller before passing to this function
 func (s *Store) PublishFile(ctx context.Context, event *nostr.Event) error {
-	if err := s.ensureConnected(); err != nil {
-		return err
-	}
-
-	if err := s.relay.Publish(ctx, *event); err != nil {
+	if err := s.publish(ctx, event); err != nil {
 		return fmt.Errorf("failed to publish event: %w", err)
 	}
 
@@ -450,11 +468,7 @@ func (s *Store) GetFileBySHA256(ctx context.Context, sha256 string) (*FileMetada
 // DeleteFile publishes a deletion event for a file
 // In Nostr, we publish a kind 5 deletion event referencing the file event
 func (s *Store) DeleteFile(ctx context.Context, event *nostr.Event) error {
-	if err := s.ensureConnected(); err != nil {
-		return err
-	}
-
-	if err := s.relay.Publish(ctx, *event); err != nil {
+	if err := s.publish(ctx, event); err != nil {
 		return fmt.Errorf("failed to publish deletion event: %w", err)
 	}
 
@@ -552,11 +566,7 @@ func ParseFolderEvent(event *nostr.Event) (*FolderMetadata, error) {
 // PublishFolder publishes folder metadata to the relay
 // The event must be signed by the caller before passing to this function
 func (s *Store) PublishFolder(ctx context.Context, event *nostr.Event) error {
-	if err := s.ensureConnected(); err != nil {
-		return err
-	}
-
-	if err := s.relay.Publish(ctx, *event); err != nil {
+	if err := s.publish(ctx, event); err != nil {
 		return fmt.Errorf("failed to publish folder event: %w", err)
 	}
 
@@ -844,11 +854,7 @@ func ParseShareEvent(event *nostr.Event) (*FileShare, error) {
 // PublishShare publishes a file share event to the relay
 // The event must be signed by the caller before passing to this function
 func (s *Store) PublishShare(ctx context.Context, event *nostr.Event) error {
-	if err := s.ensureConnected(); err != nil {
-		return err
-	}
-
-	if err := s.relay.Publish(ctx, *event); err != nil {
+	if err := s.publish(ctx, event); err != nil {
 		return fmt.Errorf("failed to publish share event: %w", err)
 	}
 

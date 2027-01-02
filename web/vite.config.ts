@@ -35,6 +35,13 @@ export const workboxOptions = {
   // /config.js is per-environment and served no-store by the Go server;
   // a precached copy would pin one environment's addresses forever.
   globIgnores: ['config.js'],
+  // Always asked of the server first. Its last answer serves only when there is
+  // no network: without any, the app says it is not configured and stays empty.
+  runtimeCaching: [{
+    urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) => sameOrigin && url.pathname === '/config.js',
+    handler: 'NetworkFirst' as const,
+    options: { cacheName: 'stash-config' },
+  }],
   maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
   navigateFallback: '/index.html',
   // Share links always go to the server: it checks the blob exists and

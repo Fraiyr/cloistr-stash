@@ -29,3 +29,23 @@ describe('service worker never answers share links', () => {
     expect(workerAnswers(url)).toBe(true)
   })
 })
+
+describe('/config.js and the service worker', () => {
+  const [rule] = workboxOptions.runtimeCaching
+  const matches = (url: string) => {
+    const u = new URL(url, 'https://stash.cloistr.xyz')
+    return rule.urlPattern({ url: u, sameOrigin: u.origin === 'https://stash.cloistr.xyz' })
+  }
+
+  it('comes from the server whenever there is one, and from its last answer offline', () => {
+    expect(workboxOptions.runtimeCaching).toHaveLength(1)
+    expect(rule.handler).toBe('NetworkFirst')
+    expect(matches('/config.js')).toBe(true)
+    // Precached, it would pin the addresses of the day the app was built.
+    expect(workboxOptions.globIgnores).toContain('config.js')
+  })
+
+  it('touches nothing else', () => {
+    for (const url of ['/api/files', '/', `/public/${HASH}`, '/assets/config.js', 'https://elsewhere.example/config.js']) expect(matches(url), url).toBe(false)
+  })
+})

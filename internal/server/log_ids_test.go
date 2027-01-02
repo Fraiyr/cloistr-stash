@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"git.aegis-hq.xyz/coldforge/cloistr-common/logsafe"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/auth"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/blossom"
-	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/logsafe"
 	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/metadata"
 	"github.com/nbd-wtf/go-nostr"
 )
@@ -85,7 +85,7 @@ func TestLogLinesNameNoFileHashOrPerson(t *testing.T) {
 				b.Close()
 			}
 			out := &lockedBuffer{}
-			logger := logsafe.New(out, slog.LevelDebug)
+			logger := slog.New(logsafe.New(out, slog.LevelDebug))
 			s := setupTestServer(t)
 			s.logger = logger
 			s.authMiddle = auth.NewAuthMiddleware(s.whitelist, "", logger)
@@ -139,8 +139,8 @@ func TestLogLinesNameNoFileHashOrPerson(t *testing.T) {
 			// The lines are there, or this proves nothing.
 			want := map[string][]string{
 				"works":     {"file uploaded", "public link download", "share created", "folder created", "file deleted"},
-				"refuses":   {"failed to upload to blossom", "failed to download file", "failed to delete file", "no room for " + hash[:8] + "…"},
-				"gone away": {"failed to upload to blossom", "failed to download file", "failed to delete file", "/" + hash[:8] + "…"},
+				"refuses":   {"failed to upload to blossom", "failed to download file", "failed to delete file", "no room for " + hash[:8] + "..."},
+				"gone away": {"failed to upload to blossom", "failed to download file", "failed to delete file", `"sha256":"` + hash[:8] + `..."`},
 			}[mode]
 			for _, w := range want {
 				if !strings.Contains(lines, w) {

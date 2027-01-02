@@ -36,6 +36,7 @@ beforeEach(() => {
   Relay.socket = null
   Relay.connected = false
   Relay.url = null
+  Relay.defaultUrl = 'wss://relay.test.invalid'
 })
 
 afterEach(() => {

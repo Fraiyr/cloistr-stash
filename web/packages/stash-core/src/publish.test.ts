@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 // one the way a deployment does, through the runtime config, before the module
 // is imported. The unconfigured case is in publish.unconfigured.test.ts.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example' } })
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://relay.test.invalid', discoveryUrl: 'https://discover.test.invalid', signerUrl: 'https://signer.test.invalid', environment: 'test' } })
 })
 import { mergeProfilePicture, publicBlobUrl, publicUrlForFile, checkPublished, PUBLIC_BLOB_HOST } from './publish'
 import type { ProfileRead } from './publish'
