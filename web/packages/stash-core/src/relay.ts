@@ -30,7 +30,9 @@ import { RELAY_URL } from './serviceConfig'
 /** When to connect again after the relay closed the connection (it does when it is updated). */
 export const RECONNECT_AFTER_MS = [1000, 2000, 5000]
 /** Up to this much later, by chance: every open tab was closed at the same moment. */
-export const RECONNECT_SPREAD_MS = 3000
+export /** When a read the relay refused as rate-limited is tried again. */
+const READ_AGAIN_AFTER_MS = [2_000, 4_000, 8_000, 16_000]
+const RECONNECT_SPREAD_MS = 3000
 
 /** How long a timed-out publish waits for the relay to say whether it holds the event. */
 export const PUBLISH_VERIFY_TIMEOUT_MS = 5000
@@ -433,6 +435,19 @@ export const Relay = {
   /** One REQ carrying every filter (NIP-01), resolved with the events up to EOSE. */
   async query(filters: NostrFilter[], timeout = 10000): Promise<SignedEvent[]> {
     if (filters.length === 0) throw new Error('Relay.query needs at least one filter')
+    for (const wait of READ_AGAIN_AFTER_MS) {
+      try {
+        return await this.readOnce(filters, timeout)
+      } catch (err) {
+        // Too many reads from this address for now: an answer comes later, not never.
+        if (!/^Relay closed the read: rate-limited/.test((err as Error).message)) throw err
+        await new Promise((resolve) => setTimeout(resolve, wait))
+      }
+    }
+    return this.readOnce(filters, timeout)
+  },
+
+  async readOnce(filters: NostrFilter[], timeout: number): Promise<SignedEvent[]> {
     if (!this.connected || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
       await this.connect()
     }
