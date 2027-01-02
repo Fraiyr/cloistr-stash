@@ -72,10 +72,17 @@ export function UploadProgress() {
 
   if (uploadItems.length === 0) return null
 
+  const failed = uploadItems.filter((i) => i.status === 'error' || i.status === 'duplicate').length
+  const finished = failed + uploadItems.filter((i) => i.status === 'success' || i.status === 'cancelled').length
+
   return (
-    <div className="upload-progress" role="status" aria-live="polite">
+    <div className="upload-progress" role="region" aria-label="Uploads">
       <div className="upload-progress-title">
-        Uploads
+        {/* Read out by itself: with the list in it, every file's every step was. */}
+        <span role="status">
+          Uploads{uploadItems.length > 1 && `: ${finished} of ${uploadItems.length}`}
+          {failed > 0 && `, ${failed} not uploaded`}
+        </span>
         <button type="button" className="upload-progress-close" aria-label="Close uploads" onClick={dismissUploads}>
           &times;
         </button>
