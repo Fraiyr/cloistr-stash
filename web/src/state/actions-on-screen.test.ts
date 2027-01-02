@@ -161,3 +161,26 @@ it('a move that breaks off says how many were moved', async () => {
   await act(async () => stash.moveSelected('f1'))
   expect(h.said).toEqual(['! Failed to move selection (1 of 3 files were moved.)'])
 })
+
+it('deleting that breaks off: says how many went, offers Undo for those, and keeps the rest ticked', async () => {
+  const back: string[] = []
+  h.restore = async (f) => void back.push(f.name)
+  h.trash = async (f) => {
+    if (f.name === 'b.txt') throw new Error('relay away')
+  }
+  await act(async () => stash.addToSelection([sha('a.txt'), sha('b.txt'), sha('d.txt')], []))
+  await act(async () => stash.deleteSelected())
+  expect(h.said).toEqual(['! Could not finish deleting. 1 of 3 files is in Trash.'])
+  expect(box.querySelector('.undo-notice')!.textContent).toContain('“a.txt” is in Trash.')
+  expect(ticked()).toEqual(['b.txt', 'd.txt'])
+  await click(button('Undo'))
+  expect(back).toEqual(['a.txt'])
+})
+
+it('deleting that breaks off at the first file offers no Undo', async () => {
+  h.trash = async () => Promise.reject(new Error('relay away'))
+  await act(async () => stash.addToSelection([sha('a.txt'), sha('b.txt')], []))
+  await act(async () => stash.deleteSelected())
+  expect(h.said).toEqual(['! Could not finish deleting. None of the 2 files is in Trash.'])
+  expect(box.querySelector('.undo-notice')!.textContent).toBe('')
+})

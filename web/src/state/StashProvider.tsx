@@ -803,13 +803,13 @@ export function StashProvider({ children }: { children: ReactNode }) {
     if (shas.length === 0 && folderIds.length === 0) return
 
     const account = authPort.pubkey
+    const gone: StashFile[] = []
     setLoading(true)
     setError(null)
     try {
       // Folders first: when one is refused, nothing at all has been deleted.
       if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''), { agreed: Array.isArray(agreed) ? agreed : [] })
       const pool = [...files, ...specialFiles]
-      const gone: StashFile[] = []
       for (const sha of shas) {
         // Switched account: the rest is not the next person's to delete, nor these names theirs to read.
         if (authPort.pubkey !== account) return
@@ -829,7 +829,19 @@ export function StashProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.error('deleteSelected failed', err)
       if (await offerDeleteAnyway(err, folderIds, (ok) => deleteSelected(ok)).catch(() => false)) return
-      failAction(editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.'))
+      if (authPort.pubkey !== account) return
+      // With folders it may have stopped at those, whose files nobody has counted.
+      const went = gone.length === 0 ? `None of the ${countFiles(shas.length)} is` : `${gone.length} of ${countFiles(shas.length)} ${gone.length === 1 ? 'is' : 'are'}`
+      failAction(
+        folderIds.length > 0
+          ? editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.')
+          : `${editFailure(err, 'Could not finish deleting.')}${shas.length > 1 ? ` ${went} in Trash.` : ''}`,
+      )
+      if (gone.length > 0) {
+        const done = new Set(gone.map((f) => f.sha256))
+        setSelectedFiles((prev) => new Set([...prev].filter((sha) => !done.has(sha))))
+        if (folderIds.length === 0) setTrashed(gone)
+      }
       await reloadCurrentView()
     } finally {
       setLoading(false)
