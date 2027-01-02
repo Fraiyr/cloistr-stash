@@ -10,7 +10,7 @@ import { loadOwnDrive, listSharedFolder, type QueryFn } from './drive'
 import { addFile, createFolder, deleteFile, deleteFolder, readShareList, updateFile, updateFolder, type WriteContext } from './driveWrite'
 import type { UnsignedEvent } from './relay'
 import { FolderClosedError, openRing, ringD, rootContainerKey, type RingEntry, type SealedFileMeta } from './sealed'
-import { FILES_PER_PART, continueStop, finishSwitch, shareFolderWith, stopSharing, type OwnShare, type StopPorts } from './stopSharing'
+import { CLAIM_SETTLES_MS, FILES_PER_PART, OtherDeviceError, WORKER_GONE_MS, isWorkedOnElsewhere, continueStop, finishSwitch, shareFolderWith, stopSharing, type OwnShare, type StopPorts } from './stopSharing'
 import type { StashFile } from './types'
 
 const OWNER = 'a'.repeat(64)
@@ -115,6 +115,7 @@ function world() {
       await deleteFile(ctx, { d: old }, (file.folder_id as string) || null)
     },
     wait: async (ms) => void w.waited.push(ms),
+    device: 'this',
   }
   /** File names somebody can open with the shares they hold now. */
   const canOpen = async (who: string): Promise<string[]> => {
@@ -570,6 +571,70 @@ describe('stop sharing', () => {
     await stopSharing(s.ports, B.id, [CAROL])
     await expect(deleteFolder(await s.device(), { ...B, key: (await s.drive()).folderKeys.get(B.id)! }, A.id, { folders: [], files: [] })).rejects.toThrow('finish that first')
     expect(await names(s)).toEqual(ALL)
+  })
+
+  describe('two devices that both want to finish it', () => {
+    const settled = [() => 'went on', (err: unknown) => err] as const
+    const unfinished = async () => {
+      const made = await scene()
+      made.s.w.failFile = 'a2'
+      await stopSharing(made.s.ports, made.A.id, [ALICE])
+      made.s.w.failFile = null
+      return made
+    }
+    it('the other one waits while this one is at work, and may go on once it is gone', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { s, A } = await unfinished()
+        const other: StopPorts = { ...s.ports, device: 'other' }
+        const before = (await names(s)).length
+        await expect(continueStop(other, A.id)).rejects.toThrow(OtherDeviceError)
+        expect(isWorkedOnElsewhere((await s.drive()).stopJobs.get(A.id)!, 'other')).toBe(true)
+        expect(await names(s)).toHaveLength(before)
+        vi.setSystemTime(Date.now() + WORKER_GONE_MS + 1000)
+        expect(await continueStop(other, A.id)).toMatchObject({ done: true })
+        expect(await names(s)).toEqual(ALL)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+    it('both at the same moment: one goes on, the other steps back, and no file is there twice', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { s, A } = await unfinished()
+        vi.setSystemTime(Date.now() + WORKER_GONE_MS + 1000)
+        const signal = () => {
+          let fire!: () => void
+          const on = new Promise<void>((r) => (fire = r))
+          return { on, fire }
+        }
+        const [earlyWaits, lateWaits] = [signal(), signal()]
+        const early: StopPorts = { ...s.ports, device: 'early', wait: async (ms) => void (ms === CLAIM_SETTLES_MS && (earlyWaits.fire(), await lateWaits.on)) }
+        let first: Promise<unknown> | null = null
+        const late: StopPorts = {
+          ...s.ports,
+          device: 'late',
+          wait: async (ms) => void (ms === CLAIM_SETTLES_MS && lateWaits.fire()),
+          // It has read the job as free; the other one takes it before this one's claim lands.
+          publish: async (ev) => {
+            if (!first) {
+              first = continueStop(early, A.id)
+              first.catch(() => {})
+              await earlyWaits.on
+              return s.ports.publish({ ...ev, created_at: ev.created_at + 1 })
+            }
+            return s.ports.publish(ev)
+          },
+        }
+        const second = continueStop(late, A.id).finally(lateWaits.fire) // or it stepped back before it came to wait
+        const results = [await second.then(...settled), await first!.then(...settled)]
+        expect(results.filter((r) => r === 'went on')).toHaveLength(1)
+        expect(results.filter((r) => r instanceof OtherDeviceError)).toHaveLength(1)
+        expect(await names(s)).toEqual(ALL)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('an old-shape drive shares nothing', async () => {

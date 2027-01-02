@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react'
 import { authPort } from '@cloistr/stash-core/authBridge'
 import { stopPorts, UnreadableSharesError } from '@cloistr/stash-core/stopPorts'
-import { continueStop, stopSharing, stopStatus, type StopProgress, type StopResult } from '@cloistr/stash-core/stopSharing'
+import { continueStop, isWorkedOnElsewhere, OtherDeviceError, stopSharing, stopStatus, type StopProgress, type StopResult } from '@cloistr/stash-core/stopSharing'
 import { busyWhileRunning } from '../pwaUpdate'
 
 export interface StopRun {
@@ -14,11 +14,17 @@ export interface StopRun {
   /** Files a removed person can still open; absent while not known. */
   open?: number
   error?: string
+  /** Another of the owner's devices is at it; this one looks again every minute. */
+  elsewhere?: boolean
+  /** That device finished it: the drive has to be read again. */
+  finished?: boolean
   /** Shares that keep it from going on until they are withdrawn. */
   unread?: UnreadableSharesError['shares']
   /** Why files could not be given a new key, by file id. */
   failed?: ReadonlyMap<string, string>
 }
+
+const LOOK_AGAIN_MS = 60_000
 
 let runs: ReadonlyMap<string, StopRun> = new Map()
 const listeners = new Set<() => void>()
@@ -68,6 +74,10 @@ async function run(folderId: string, onBegun: () => void, job: (onProgress: (p: 
     const result = await guarded(key, () => job(onProgress))
     set(key, result.done ? null : { running: false, open: result.open, failed: result.failed })
   } catch (err) {
+    if (err instanceof OtherDeviceError) {
+      set(key, { running: false, open: before, elsewhere: true })
+      return lookAgain(folderId, key)
+    }
     console.error('stop sharing failed', err)
     // Not known any more how many are left: checkStop asks the relay.
     set(key, { running: false, error: (err as Error).message, unread: err instanceof UnreadableSharesError ? err.shares : undefined })
@@ -80,14 +90,38 @@ export const startStop = (folderId: string, removed: string[], keep: Record<stri
 
 export const resumeStop = (folderId: string): Promise<void> => run(folderId, () => {}, async (on) => continueStop(await stopPorts(), folderId, on))
 
+/** While another device works: how far it is, and when it is done, as the relay has it. */
+function lookAgain(folderId: string, key: string): void {
+  setTimeout(async () => {
+    // Another account is signed in, or this tab goes on itself by now.
+    if (keyOf(authPort.pubkey, folderId) !== key || !runs.get(key)?.elsewhere) return
+    try {
+      const ports = await stopPorts()
+      const status = await stopStatus(ports, folderId)
+      if (!runs.get(key)?.elsewhere) return
+      if (!status) return set(key, { running: false, finished: true })
+      const elsewhere = isWorkedOnElsewhere(status.job, ports.device)
+      set(key, { running: false, open: status.open, elsewhere })
+      if (!elsewhere) return // it went away: Retry is offered here
+    } catch (err) {
+      console.warn('could not check how far the other device is', err)
+    }
+    lookAgain(folderId, key)
+  }, LOOK_AGAIN_MS)
+}
+
 /** How far a stop is, when this tab does not know: after a reload, a failure, or begun on another device. */
 export async function checkStop(folderId: string): Promise<void> {
   const key = keyOf(authPort.pubkey, folderId)
-  const known = () => runs.get(key)?.running || runs.get(key)?.open !== undefined
+  const known = () => runs.get(key)?.running || runs.get(key)?.elsewhere || runs.get(key)?.open !== undefined
   if (known()) return
   try {
-    const status = await stopStatus(await stopPorts(), folderId)
-    if (status && !known()) set(key, { ...runs.get(key), running: false, open: status.open })
+    const ports = await stopPorts()
+    const status = await stopStatus(ports, folderId)
+    if (!status || known()) return
+    const elsewhere = isWorkedOnElsewhere(status.job, ports.device)
+    set(key, { ...runs.get(key), running: false, open: status.open, elsewhere })
+    if (elsewhere) lookAgain(folderId, key)
   } catch (err) {
     console.warn('could not check how far stop sharing is', err)
   }

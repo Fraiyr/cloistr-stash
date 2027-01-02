@@ -32,11 +32,13 @@ vi.mock('@cloistr/stash-core/stopSharing', () => {
       super('1 item in this folder cannot be opened, so the person will not see it.')
     }
   }
+  class OtherDeviceError extends Error {}
+  const isWorkedOnElsewhere = (job?: { worker?: string }) => job?.worker === 'other'
   const call = (name: string) => (...args: unknown[]) => h.core[name](...args.slice(1))
-  return { CannotOpenAllError, ...Object.fromEntries(['shareFolderWith', 'stopSharing', 'continueStop', 'stopStatus', 'deleteLocked', 'reencryptMovedOut'].map((n) => [n, call(n)])) }
+  return { CannotOpenAllError, OtherDeviceError, isWorkedOnElsewhere, ...Object.fromEntries(['shareFolderWith', 'stopSharing', 'continueStop', 'stopStatus', 'deleteLocked', 'reencryptMovedOut'].map((n) => [n, call(n)])) }
 })
 
-import { CannotOpenAllError } from '@cloistr/stash-core/stopSharing'
+import { CannotOpenAllError, OtherDeviceError } from '@cloistr/stash-core/stopSharing'
 import { UnreadableSharesError } from '@cloistr/stash-core/stopPorts'
 import { shortNpub } from '@cloistr/stash-core/recipient'
 import { FolderAccessModal } from './FolderAccessModal'
@@ -257,6 +259,35 @@ describe('a stop that is not finished', () => {
     await click(/^Withdraw it$/)
     expect(h.core.withdrawShares).toHaveBeenCalledWith(['deadbeef99'])
     expect(h.core.continueStop).toHaveBeenCalledTimes(2)
+  })
+  describe('another device is at it', () => {
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+    const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
+
+    it('says so, offers no Retry, follows it, and reads the drive again once it is done', async () => {
+      h.ctx.drive = stopped()
+      h.core.continueStop.mockRejectedValueOnce(new OtherDeviceError())
+      await show(StopSharingNotice)
+      await click(/^Retry$/)
+      expect(text()).toContain('Another of your devices is finishing this.')
+      expect(button(/^Retry$/)).toBeUndefined()
+      h.core.stopStatus.mockResolvedValueOnce({ open: 4, job: { worker: 'other' } })
+      await minute()
+      expect(text()).toContain('can still open 4 files')
+      const read = (h.ctx.loadFolderTree = vi.fn(async () => {}))
+      h.core.stopStatus.mockResolvedValueOnce(null)
+      await minute()
+      expect(read).toHaveBeenCalledTimes(1)
+    })
+    it('it went away: Retry is offered here', async () => {
+      h.ctx.drive = stopped()
+      h.core.stopStatus.mockResolvedValueOnce({ open: 4, job: { worker: 'other' } })
+      await show(StopSharingNotice)
+      expect(button(/^Retry$/)).toBeUndefined()
+      await minute()
+      expect(button(/^Retry$/)).toBeTruthy()
+    })
   })
   it('a file nobody can read: Delete it is the way out', async () => {
     await manage(stopped({ unreadable: [{ kind: 30078, d: 'deadbeef99', reason: 'x', in: 'r' }] }))

@@ -136,6 +136,7 @@ function Manage({ folder: { id, notice, stop: stopNow }, onClose, onShare }: { f
             <strong>“Stop sharing” is not finished.</strong> {stop && stopText(stop.removed, run)}
           </p>
           {running && <p role="status">{stepText(run!)}</p>}
+          {run?.elsewhere && <p role="status">Another of your devices is finishing this. There is nothing to do here.</p>}
           {run?.error && <p>It stopped: {run.error}</p>}
           {run?.unread && <UnreadableShares shares={run.unread} onWithdrawn={() => void then(resumeStop(id))} />}
           {!!run?.failed?.size && (
@@ -148,12 +149,13 @@ function Manage({ folder: { id, notice, stop: stopNow }, onClose, onShare }: { f
               {run.failed.size > 5 && <li>and {run.failed.size - 5} more</li>}
             </ul>
           )}
-          {!running && (
+          {!running && !run?.elsewhere && (
             <button type="button" className="selection-btn danger" disabled={!!busy} onClick={() => void then(resumeStop(id))}>
               Retry
             </button>
           )}
           {!running &&
+            !run?.elsewhere &&
             locked.map((u) => (
               <p key={u.d}>
                 Stash cannot read one file, so it cannot re-encrypt it (record {u.d.slice(0, 8)}; its name is locked too).{' '}

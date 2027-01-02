@@ -370,16 +370,39 @@ export async function isSealedDrive(ports: WritePorts, rootKey: Uint8Array): Pro
  */
 export async function addFile(
   ctx: WriteContext,
-  args: { key: Uint8Array; meta: SealedFileMeta },
+  // `at`: a copy that another device may be writing as well (seededCopy.ts).
+  args: { key: Uint8Array; meta: SealedFileMeta; at?: { d: string; createdAt: number } },
 ): Promise<ItemRef & { exposed: boolean }> {
-  const ref: ItemRef = { d: randomD(), id: args.meta.id, key: args.key }
+  const ref: ItemRef = { d: args.at?.d ?? randomD(), id: args.meta.id, key: args.key }
   const folderId = args.meta.folderId || null
   await assertFolderOpen(ctx, folderId)
   const q = await folderQ(await containerKey(ctx, folderId), folderId ?? '')
   const ownerEnvelope = await ctx.wrapForOwner(ref.key, ref.d)
-  await ctx.publish(await sealFileEvent({ d: ref.d, q, fileKey: ref.key, meta: { ...args.meta, folderId }, ownerEnvelope }))
+  const ev = await sealFileEvent({ d: ref.d, q, fileKey: ref.key, meta: { ...args.meta, folderId }, ownerEnvelope })
+  await ctx.publish(args.at ? { ...ev, created_at: args.at.createdAt } : ev)
   const exposed = await updateRing(ctx, folderId, (r) => ({ ...r, files: upsert(r.files, ref) }))
   return { ...ref, exposed }
+}
+
+/** Whether the owner has said that what was at this address is deleted for good. */
+export async function isDeletedForGood(ctx: WritePorts, kind: number, d: string): Promise<boolean> {
+  const address = `${kind}:${ctx.pubkey}:${d}`
+  const deletions = await ctx.query([{ kinds: [DELETE_KIND], authors: [ctx.pubkey], '#a': [address] }])
+  return deletions.some((e) => e.kind === DELETE_KIND && e.pubkey === ctx.pubkey && e.tags.some((t) => t[0] === 'a' && t[1] === address))
+}
+
+/**
+ * The file at an address, if another device has put it there already. It is
+ * also put into its folder's ring, which that device may not have come to.
+ */
+export async function takeOverFile(ctx: WriteContext, d: string, key: Uint8Array): Promise<SealedFileMeta | null> {
+  const ev = await latest(ctx, SEALED_FILE_KIND, d)
+  if (!ev) return null
+  const meta = await openFileEvent(ev, key)
+  const folderId = meta.folderId || null
+  await assertFolderOpen(ctx, folderId)
+  await updateRing(ctx, folderId, (r) => ({ ...r, files: upsert(r.files, { d, id: meta.id, key: key.slice() }) }))
+  return meta
 }
 
 /**

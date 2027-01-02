@@ -374,4 +374,8 @@ export interface StopJob {
   kept: string[]
   /** How many records hold the files that are still open to a removed person. */
   parts: number
+  /** What the new copies are made from (seededCopy.ts), worth as much as the keys above. A job without one makes them at random. */
+  seed?: string
+  /** The device at work on it, and when it last said so (in ms, by its own clock). */
+  worker?: { device: string; at: number }
 }

@@ -29,6 +29,10 @@ function Unfinished({ id, removed }: { id: string; removed: string[] }) {
   const { drive, manageFolderAccess, loadFolderTree, reloadCurrentView } = useStash()
   const run = useStopRun(id)
   useEffect(() => void checkStop(id), [id])
+  useEffect(() => {
+    if (run?.finished) void Promise.all([loadFolderTree(), reloadCurrentView()])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run?.finished])
   const name = drive?.folders.find((f) => f.id === id)?.name ?? 'a folder'
   const retry = async () => {
     const account = authPort.pubkey
@@ -42,7 +46,8 @@ function Unfinished({ id, removed }: { id: string; removed: string[] }) {
       </p>
       {run?.running && <p role="status">{stepText(run)}</p>}
       {run?.error && <p>It stopped: {run.error}</p>}
-      {!run?.running && (
+      {run?.elsewhere && <p role="status">Another of your devices is finishing this. There is nothing to do here.</p>}
+      {!run?.running && !run?.elsewhere && (
         <button type="button" className="selection-btn danger" onClick={() => void retry()}>
           Retry
         </button>
