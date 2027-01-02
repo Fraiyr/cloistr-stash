@@ -39,7 +39,6 @@ export interface EncryptedFileMetadataInput {
   size?: number
   encryptedSize?: number
   mimeType?: string
-  plaintextHash?: string
   folderId?: string
   deletedAt?: number
   version?: number
@@ -81,6 +80,7 @@ export const Events = {
   },
 
   // Encrypted file metadata (kind 30078) — contains all info to decrypt/identify.
+  // No hash of the plaintext ('ox'): by it anybody could check who holds a file they know.
   async createEncryptedFileMetadataEvent(fileInfo: EncryptedFileMetadataInput): Promise<SignedEvent> {
     if (!fileInfo.fileId) {
       throw new Error('fileId is required for encrypted file metadata')
@@ -104,7 +104,6 @@ export const Events = {
       ['size', String(fileInfo.size || 0)],
       ['encrypted', 'xchacha20-poly1305'],
     ]
-    if (fileInfo.plaintextHash) tags.push(['ox', fileInfo.plaintextHash])
     if (fileInfo.folderId) tags.push(['folder', fileInfo.folderId])
     if (fileInfo.deletedAt) tags.push(['deleted_at', fileInfo.deletedAt.toString()])
     // User-defined tags ('t' in Nostr convention) for filtering.

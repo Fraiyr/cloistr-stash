@@ -2,7 +2,7 @@
 
 **Comprehensive reference documentation for the encrypted file manager.**
 
-> File contents and keys are end-to-end encrypted. File names, sizes, MIME types, folder names, folder placement and the plaintext hash (`ox` tag) are **not yet**: they are readable on the relay by anyone (see Security Considerations).
+> File contents and keys are end-to-end encrypted. File names, sizes, MIME types, folder names, folder placement and tags are **not yet**: they are readable on the relay by anyone (see Security Considerations). Records from before 2027 also carry a hash of the plaintext (`ox` tag); new ones do not, and an old one loses it the next time its file is changed.
 
 For quick start and essential info, see [CLAUDE.md](../CLAUDE.md).
 

@@ -504,18 +504,13 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * The public URL for a file that has been published, or null when the file
- * cannot have one.
+ * The public URL for a file that has been published, or null when its record
+ * does not tell.
  *
- * NOTHING NEW IS STORED. Publishing uploads an unencrypted copy keyed by the
- * hash of the PLAINTEXT bytes, and that hash is already persisted on the file's
- * kind-30078 metadata as the `ox` tag (NIP-94's "original file hash"), written
- * at upload time. So the link is derivable from the file record; it was simply
- * never surfaced, which is why the only way to see it again was to re-run the
- * whole "Share publicly" flow.
- *
- * Deriving beats storing a second copy of the URL: there is no way for it to
- * drift from the bytes it names.
+ * A published copy is keyed by the hash of the PLAINTEXT bytes. A sealed record
+ * holds that hash inside the seal, and one from before 2027 as its `ox` tag.
+ * Others do not: in the open it lets anybody check who holds a file they know.
+ * For those, findPublicUrl reads the file.
  */
 export function publicUrlForFile(file: StashFile): string | null {
   const f = file as unknown as Record<string, unknown>
@@ -525,6 +520,15 @@ export function publicUrlForFile(file: StashFile): string | null {
   // Publishing itself throws MissingConfigError, which the user sees.
   if (!PUBLIC_BLOB_HOST) return null
   return publicBlobUrl(plaintextHash)
+}
+
+/** The same from the file itself, which it reads for that. Null without a configured blob host. */
+export async function findPublicUrl(
+  file: StashFile,
+  getPlaintext: (file: StashFile) => Promise<Uint8Array> = getPlaintextBytes,
+): Promise<string | null> {
+  if (!PUBLIC_BLOB_HOST) return null
+  return publicUrlForFile(file) ?? publicBlobUrl(await sha256Hex(await getPlaintext(file)))
 }
 
 /**

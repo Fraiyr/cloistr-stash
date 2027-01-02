@@ -19,7 +19,7 @@ import { Search } from './search'
 import type { StashFile } from './types'
 import { addFile as addSealedFile } from './driveWrite'
 import { writeContext, writesSealed } from './sealedDrive'
-import { fileKeyFor } from './fileKey'
+import { fileKeyFor, readFileBytes } from './fileKey'
 
 export type UploadStatus =
   | 'pending'
@@ -103,6 +103,23 @@ function makeItem(file: File): UploadItem & { file: File } {
   }
 }
 
+/**
+ * Whether a stored file has exactly these contents. Its record tells only when
+ * it is sealed or old; else the file is read, if it has the same size. One
+ * that cannot be read counts as another: a second copy loses nothing.
+ */
+async function holds(f: StashFile, plaintextHash: string, size: number): Promise<boolean> {
+  const known = f.plaintext_hash || f.plaintextHash
+  if (known) return known === plaintextHash
+  if (Number(f.size) !== size) return false
+  try {
+    return (await Crypto.hash(await readFileBytes(f))) === plaintextHash
+  } catch (err) {
+    console.warn('Upload: could not compare with the file of the same name -', (err as Error).message)
+    return false
+  }
+}
+
 /** Encrypt + upload a queue of files. Returns the final item states. */
 export async function uploadFiles(fileList: File[], opts: UploadOptions): Promise<UploadItem[]> {
   await Crypto.init()
@@ -156,11 +173,8 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
       // Skip only the same name AND the same contents. The same contents under
       // a new name is a new file the user asked for (R43): it uploads with its
       // own key, like Copy to…, so the two entries never share a key.
-      const dup = existing.find(
-        (f) =>
-          (f.plaintext_hash === plaintextHash || f.plaintextHash === plaintextHash) &&
-          f.name === item.file.name,
-      )
+      let dup = false
+      for (const f of existing) if (!dup && f.name === item.file.name) dup = await holds(f, plaintextHash, fileData.length)
       if (dup) {
         item.status = 'duplicate'
         item.error = `Skipped: "${item.file.name}" is already in this folder`
@@ -232,7 +246,6 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
           const metadataEvent = await Events.createEncryptedFileMetadataEvent({
             fileId: item.fileId,
             sha256,
-            plaintextHash,
             name: item.file.name,
             size: item.file.size,
             encryptedSize: encryptedData.length,
@@ -356,7 +369,6 @@ export async function uploadEncryptedBytes(
       const metadataEvent = await Events.createEncryptedFileMetadataEvent({
         fileId,
         sha256,
-        plaintextHash,
         name,
         size: data.length,
         encryptedSize: encryptedData.length,

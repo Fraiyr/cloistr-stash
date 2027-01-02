@@ -9,6 +9,11 @@ describe('metadataNotice', () => {
     expect(n.body).toMatch(/readable/)
   })
 
+  it('names the fingerprint only where the record has one', () => {
+    expect(metadataNotice({ plaintext_hash: 'abc' }).body).toMatch(/fingerprint/)
+    expect(metadataNotice({}).body).not.toMatch(/fingerprint/)
+  })
+
   it('treats a file with no sealed flag as old shape', () => {
     expect(metadataNotice({}).heading).toBe('Not encrypted yet')
   })

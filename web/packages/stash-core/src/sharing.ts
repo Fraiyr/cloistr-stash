@@ -249,7 +249,6 @@ interface ShareEventInfo {
 interface EncryptedFileMetadataParams {
   fileId: string
   sha256: string
-  plaintextHash: string
   name: string
   size: number
   encryptedSize: number
@@ -335,7 +334,6 @@ async function createEncryptedFileMetadataEvent(
   const tags: string[][] = [
     ['d', params.fileId],
     ['x', params.sha256],
-    ['ox', params.plaintextHash],
     ['size', params.size.toString()],
     ['m', params.mimeType],
     ['name', params.name],
@@ -944,7 +942,6 @@ export const Sharing = {
       const metadataEvent = await createEncryptedFileMetadataEvent({
         fileId: newFileId,
         sha256: uploadResult.sha256,
-        plaintextHash: await Crypto.hash(decryptedData),
         name: file.name,
         size: decryptedData.length,
         encryptedSize: reencryptedData.length,

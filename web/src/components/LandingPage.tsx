@@ -32,7 +32,7 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
           <div className="feature">
             <div className="feature-icon" aria-hidden="true">🔐</div>
             <h2>Private</h2>
-            <p>Only you, and the people you share with, can open your files. Their names are not encrypted yet.</p>
+            <p>Only you, and the people you share with, can open your files. Their names, sizes and kinds are not hidden yet.</p>
           </div>
           <div className="feature">
             <div className="feature-icon" aria-hidden="true">📁</div>

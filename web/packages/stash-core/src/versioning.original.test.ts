@@ -99,4 +99,10 @@ describe('the first save on a device keeps the original', () => {
     expect(created.version).toBe(2)
     expect((await Versioning.getVersionHistory(FID)).map((v) => v.note)).toEqual(['', 'local'])
   })
+
+  it('the fingerprint of the earlier contents leaves the record, and no new one comes', async () => {
+    relay.events = [fileEvent()]
+    await Versioning.createVersion(file, new Uint8Array([1]))
+    expect(published[0].tags.filter((t) => t[0] === 'ox')).toEqual([])
+  })
 })

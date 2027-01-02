@@ -71,7 +71,9 @@ export async function editOwnEvent(
   } catch {
     throw new EventUnavailableError(kind, d, 'its record is not readable')
   }
-  const draft: EventDraft = { tags: current.tags.map((t) => [...t]), content }
+  // Records from before 2027 carry a hash of the plaintext ('ox'), by which anybody
+  // could check who holds a file they know. It leaves with the first change.
+  const draft: EventDraft = { tags: current.tags.filter((t) => t[0] !== 'ox').map((t) => [...t]), content }
   if ((await edit(draft, current)) === false) return false
   Keys.assertAccount(fence)
   const event = await authPort.signEvent({
