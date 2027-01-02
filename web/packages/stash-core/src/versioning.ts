@@ -272,7 +272,6 @@ export const Versioning = {
         )
       } else await editOwnEvent(30078, fileId, (draft) => {
         setTag(draft, 'x', uploadedSha256)
-        setTag(draft, 'ox', plaintextHash)
         setTag(draft, 'size', String(versionMeta.size))
         draft.content.size = versionMeta.size
         draft.content.encrypted_size = versionMeta.encryptedSize
@@ -433,7 +432,7 @@ export const Versioning = {
       versionB: b,
       sizeDiff: b.size - a.size,
       timeDiff: b.timestamp - a.timestamp,
-      sameContent: a.plaintextHash === b.plaintextHash,
+      sameContent: a.plaintextHash !== '' && a.plaintextHash === b.plaintextHash,
     }
   },
 

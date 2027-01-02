@@ -15,6 +15,7 @@
 //   #clear-activity   → clear history button
 //   #activity-list    → rendered entries
 
+import { useDialog } from './useDialog'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useCallback } from 'react'
 import {
@@ -35,6 +36,7 @@ interface Props {
 
 export function ActivityModal({ isOpen, onClose }: Props) {
   useEscapeToClose(isOpen, onClose)
+  const dialog = useDialog(isOpen, 'Activity log')
   const [filter, setFilter] = useState<FilterValue>('all')
   // Re-derive entries every render when open so the list reflects fresh state.
   const entries = isOpen ? getActivityEntries(filter) : []
@@ -54,7 +56,7 @@ export function ActivityModal({ isOpen, onClose }: Props) {
   // Always rendered so #activity-modal is always attached to the DOM.
   // Playwright spec: toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="activity-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="activity-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content">
         <div className="modal-header">
           <h2>Activity Log</h2>

@@ -1,7 +1,7 @@
-git.aegis-hq.xyz/coldforge/cloistr-common v0.9.0 h1:qFb0/ZnrLXKMDRKHDdFbJZ3pzzaNygQGnSsf0Zom+18=
-git.aegis-hq.xyz/coldforge/cloistr-common v0.9.0/go.mod h1:jV88tHDwpnXwlCGqbLiqDAZNttd7CfRCgEoiWZ2zq0g=
-git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5 h1:imSPPbSt1UbcdEw2LrRb86np49/z5dzYjQJNZVg9BaI=
-git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5/go.mod h1:4avYoc9mDGZ9wHsvCOhHH9vPzKucCfuYBtJUSpHTfNk=
+git.aegis-hq.xyz/coldforge/cloistr-common v0.9.2 h1:lwDGH36Aq6l1kYsatQ6XISdt+KdfMhW+/5LB7NU03JM=
+git.aegis-hq.xyz/coldforge/cloistr-common v0.9.2/go.mod h1:t0GqZmGI0lebEGGwuhkcwfPghkz+gkiuiAydF0CLk9g=
+git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5.3 h1:THoLdv6EkrZWpj8x4YDy4ISik1fY6Byj7KQhKcuxiUM=
+git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5.3/go.mod h1:4avYoc9mDGZ9wHsvCOhHH9vPzKucCfuYBtJUSpHTfNk=
 github.com/ImVexed/fasturl v0.0.0-20230304231329-4e41488060f3 h1:ClzzXMDDuUbWfNNZqGeYq4PnYOlwlOVIvSyNaIy0ykg=
 github.com/ImVexed/fasturl v0.0.0-20230304231329-4e41488060f3/go.mod h1:we0YA5CsBbH5+/NUzC/AlMmxaDtWlXeNsqrwXjTzmzA=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
@@ -102,8 +102,8 @@ golang.org/x/exp v0.0.0-20260212183809-81e46e3db34a h1:ovFr6Z0MNmU7nH8VaX5xqw+05
 golang.org/x/exp v0.0.0-20260212183809-81e46e3db34a/go.mod h1:K79w1Vqn7PoiZn+TkNpx3BUWUQksGO3JcVX6qIjytmA=
 golang.org/x/net v0.59.0 h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=
 golang.org/x/net v0.59.0/go.mod h1:2DA/G1UfVbCpQPeWTmMPGY7Cs2PkBkwu743bVX5PIVg=
-golang.org/x/sys v0.48.0 h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=
-golang.org/x/sys v0.48.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=

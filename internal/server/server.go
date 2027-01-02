@@ -378,6 +378,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 
 	// Set correct MIME type and cache headers for certain files
 	switch {
+	case strings.HasSuffix(filePath, ".html"):
+		// It names the scripts of one release: asked for each time, or a browser shows the old page after the next.
+		w.Header().Set("Cache-Control", "no-cache")
 	case strings.HasSuffix(filePath, ".svg"):
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400") // 1 day for images

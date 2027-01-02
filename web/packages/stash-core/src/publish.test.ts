@@ -4,9 +4,9 @@ import { describe, it, expect, vi } from 'vitest'
 // one the way a deployment does, through the runtime config, before the module
 // is imported. The unconfigured case is in publish.unconfigured.test.ts.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example' } })
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://relay.test.invalid', discoveryUrl: 'https://discover.test.invalid', signerUrl: 'https://signer.test.invalid', environment: 'test' } })
 })
-import { mergeProfilePicture, publicBlobUrl, publicUrlForFile, checkPublished, PUBLIC_BLOB_HOST } from './publish'
+import { mergeProfilePicture, publicBlobUrl, publicUrlForFile, findPublicUrl, sha256Hex, checkPublished, PUBLIC_BLOB_HOST } from './publish'
 import type { ProfileRead } from './publish'
 import { readProfile, type ProfileSources } from './publish'
 import { RELAY_URL } from './serviceConfig'
@@ -157,6 +157,12 @@ describe('publicUrlForFile / checkPublished', () => {
     const url = publicUrlForFile(file as never)
     expect(url).toContain('PLAIN')
     expect(url).not.toContain('ENCRYPTED')
+  })
+
+  it('without one, the file itself tells its public address', async () => {
+    const bytes = new TextEncoder().encode('hello')
+    const url = await findPublicUrl({ sha256: 'ENCRYPTED', name: 'y' } as never, async () => bytes)
+    expect(url).toBe(`${PUBLIC_BLOB_HOST}/${await sha256Hex(bytes)}`)
   })
 
   it('reports published on 200', async () => {

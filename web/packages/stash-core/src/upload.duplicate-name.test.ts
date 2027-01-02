@@ -4,7 +4,8 @@
 // contents is skipped, and that says plainly why.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { ME, published, relay, uploaded } = vi.hoisted(() => ({
+const { ME, published, relay, uploaded, stored } = vi.hoisted(() => ({
+  stored: vi.fn<(id: string) => Promise<Uint8Array>>(),
   ME: '4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766',
   published: [] as Array<{ kind: number; tags: string[][]; content: string }>,
   relay: { events: [] as Array<{ kind: number; tags: string[][]; content: string }> },
@@ -40,6 +41,7 @@ vi.mock('./api', () => ({
     deleteFile: async () => ({}),
   },
 }))
+vi.mock('./fileKey', async (real) => ({ ...(await real<object>()), readFileBytes: (f: { id: string }) => stored(f.id) }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
 vi.mock('./sealedDrive', () => ({ writesSealed: async () => false, writeContext: async () => ({}) }))
 
@@ -103,4 +105,33 @@ describe('uploading contents that are already in the folder', () => {
     expect(items[0].error).toBe('Skipped: "photo.png" is already in this folder')
     expect(uploaded).toHaveLength(0)
   })
+
+  // New records carry no fingerprint (below), so the contents themselves tell.
+  const noHash = (name: string, size: number) => [{ id: 'old', name, sha256: 'blob-old', size } as unknown as StashFile]
+  const up = async (existing: StashFile[]) => (await uploadFiles([new File(['same bytes'], 'photo.png')], { folderId: null, existing }))[0].status
+
+  it('without a fingerprint in the record it compares the contents, and only of that name and size', async () => {
+    stored.mockReset().mockResolvedValue(new TextEncoder().encode('same bytes'))
+    expect(await up(noHash('photo.png', 10))).toBe('duplicate')
+    stored.mockResolvedValue(new TextEncoder().encode('other byte'))
+    expect(await up(noHash('photo.png', 10))).toBe('success')
+    stored.mockClear()
+    expect(await up(noHash('photo.png', 11))).toBe('success')
+    expect(await up(noHash('b.png', 10))).toBe('success')
+    expect(stored).not.toHaveBeenCalled()
+  })
+
+  it('one that cannot be read does not stop the upload', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    stored.mockReset().mockRejectedValue(new Error('away'))
+    expect(await up(noHash('photo.png', 10))).toBe('success')
+  })
+})
+
+it('no fingerprint of the contents in the record: anybody could check by it who holds a file they know', async () => {
+  await uploadFiles([new File(['same bytes'], 'photo.png')], { folderId: null })
+  const hash = await Crypto.hash(new TextEncoder().encode('same bytes'))
+  const record = published.filter((e) => e.kind === 30078)
+  expect(record).toHaveLength(1)
+  expect(JSON.stringify(record)).not.toContain(hash)
 })

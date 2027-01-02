@@ -8,6 +8,7 @@
 //
 // The modal is always in the DOM so toBeAttached() passes in tests.
 
+import { useDialog } from './useDialog'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useToast } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
@@ -47,6 +48,7 @@ export function NotificationsModal({
   onClose: () => void
 }) {
   useEscapeToClose(open, onClose)
+  const dialog = useDialog(open, 'Notifications')
   const {
     notifications,
     markNotificationRead,
@@ -73,6 +75,7 @@ export function NotificationsModal({
 
   return (
     <div
+      {...dialog}
       id="notifications-modal"
       className={`modal${open ? '' : ' hidden'}`}
       onClick={(e) => {

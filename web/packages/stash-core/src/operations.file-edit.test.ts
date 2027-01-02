@@ -56,7 +56,8 @@ function expectKept(e: { tags: string[][]; content: string }) {
   expect(tag(e, 'owner_key')).toEqual([['owner_key', 'ENVELOPE']])
   expect(tag(e, 'v')).toEqual([['v', 'blobhash', '2', '1799999999', ME]])
   expect(tag(e, 'current')).toEqual([['current', 'blobhash']])
-  expect(tag(e, 'ox')).toEqual([['ox', 'plainhash']])
+  // The fingerprint of its contents, which anybody could look a known file up by, goes.
+  expect(tag(e, 'ox')).toEqual([])
   expect(tag(e, 'future-tag')).toEqual([['future-tag', 'kept']])
   expect(JSON.parse(e.content).future).toBe(1)
 }

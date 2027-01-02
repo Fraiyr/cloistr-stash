@@ -1,6 +1,7 @@
 // Version history dialog: lists a file's versions and allows restore.
 // Calls the ported versioning.ts directly.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { Versioning, type FileVersion } from '@cloistr/stash-core/versioning'
@@ -41,7 +42,7 @@ export function VersionHistoryModal({
         if (!cancelled) setVersions(v)
       })
       .catch((err) => {
-        if (!cancelled) setError((err as Error).message)
+        if (!cancelled) setError(plainError(err))
       })
     return () => {
       cancelled = true
@@ -58,7 +59,7 @@ export function VersionHistoryModal({
       onRestored?.()
       onClose()
     } catch (err) {
-      setError((err as Error).message)
+      setError(plainError(err))
     } finally {
       setBusy(false)
     }

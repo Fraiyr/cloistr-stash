@@ -41,7 +41,7 @@ describe('phone toolbar', () => {
   it('Upload is not styled like a disabled control', () => {
     const r = rules('.upload-btn').join(' ')
     expect(r).not.toContain('--cloistr-bg-hover')
-    expect(r).toMatch(/color:\s*var\(--cloistr-primary\)/)
+    expect(r).toMatch(/color:\s*var\(--stash-accent-text\)/)
   })
   it('row checkboxes are at least 18 px, 22 px on a phone', () => {
     expect(rules('.fb-checkbox').join(' ')).toMatch(/width:\s*18px/)

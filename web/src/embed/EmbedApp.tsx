@@ -3,6 +3,7 @@
 // contract. The root key, folder keys and file keys stay in this origin; the
 // parent receives only what the user picks.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNostrAuth } from '@cloistr/auth'
 import { useSharedSession } from '@cloistr/ui/components'
@@ -61,7 +62,7 @@ export function EmbedApp({ parent, mode, what }: { parent: string; mode: EmbedMo
         const d = await fetchDrive(pubkey)
         if (!cancelled) setDrive(d)
       } catch (err) {
-        if (!cancelled) setError((err as Error).message || 'unknown error')
+        if (!cancelled) setError(plainError(err))
       }
     })()
     return () => {

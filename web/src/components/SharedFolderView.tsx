@@ -3,6 +3,7 @@
 // Nothing here touches our own drive or root key. Old-shape subfolders of an
 // unmigrated drive do not appear: their keys are wrapped to the owner only.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@cloistr/ui/components'
 import { Crypto } from '@cloistr/stash-core/crypto'
@@ -83,7 +84,7 @@ export function SharedFolderView({
       } catch (err) {
         if (mine !== generation.current) return
         console.error('Shared folder listing failed', err)
-        setError(`Could not open this folder: ${(err as Error).message}`)
+        setError(`Could not open this folder: ${plainError(err)}`)
       }
     },
     [share],
@@ -98,7 +99,7 @@ export function SharedFolderView({
         return open([{ id: folderId, name, key }])
       })
       .catch((err) => {
-        if (!closed) setError(`Could not open this folder: ${(err as Error).message}`)
+        if (!closed) setError(`Could not open this folder: ${plainError(err)}`)
       })
     return () => {
       closed = true
@@ -123,7 +124,7 @@ export function SharedFolderView({
     } catch (err) {
       console.error('Shared folder download failed', err)
       const e = err as Error
-      toast.error(e.name === 'SharedKeyCannotOpenError' ? e.message : `Download failed: ${e.message}`)
+      toast.error(e.name === 'SharedKeyCannotOpenError' ? e.message : `Download failed: ${plainError(err)}`)
     } finally {
       setBusyFileId(null)
     }

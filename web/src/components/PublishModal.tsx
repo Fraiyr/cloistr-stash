@@ -10,6 +10,7 @@
 // Someone who picks the wrong one has published a private file to the internet,
 // so the difference is stated plainly before anything is uploaded, not after.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import {
@@ -51,7 +52,7 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
     try {
       await fn()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(plainError(err))
     } finally {
       setBusy(false)
     }
@@ -76,7 +77,7 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
       // already fetched by other clients are beyond our reach, and saying
       // otherwise would be a promise we cannot keep.
       setNotice(
-        'Unpublished. We have stopped serving this file. Copies other apps already downloaded are outside our control.',
+        'We have stopped serving this file. Copies other apps already downloaded are outside our control.',
       )
     })
 
@@ -87,6 +88,24 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
       setNotice('Your Nostr profile picture now points at this file.')
     })
 
+  // Taken down: say so, and do not ask to publish it again.
+  if (!result && notice) {
+    return (
+      <Modal
+        isOpen
+        onClose={close}
+        title="Unpublished"
+        footer={
+          <button type="button" className="selection-btn" onClick={close}>
+            Done
+          </button>
+        }
+      >
+        <p role="status">{notice}</p>
+      </Modal>
+    )
+  }
+
   // Before publishing: a confirmation whose whole job is to prevent a mistake.
   if (!result) {
     return (
@@ -95,14 +114,14 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
         onClose={close}
         title="Publish publicly?"
         footer={
-          <>
-            <button type="button" onClick={close} disabled={busy}>
+          <div className="modal-actions">
+            <button type="button" className="selection-btn" onClick={close} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="publish-danger" onClick={doPublish} disabled={busy}>
+            <button type="button" className="selection-btn publish-danger" onClick={doPublish} disabled={busy}>
               {busy ? 'Publishing…' : 'Publish publicly'}
             </button>
-          </>
+          </div>
         }
       >
         <div className="publish-warning">

@@ -18,6 +18,8 @@
 // video/audio media controls (minor nice-to-have), full-screen. All are absent
 // in the React port generally and are independent of the markdown feature.
 
+import { useDialog } from './useDialog'
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useEffect, useRef } from 'react'
 import { marked } from 'marked'
@@ -50,6 +52,15 @@ function getPreviewType(mimeType: string, filename: string): PreviewType {
 
 /** Shown as text without the type saying so: larger ones would hold up the page. */
 const MAX_GUESSED_TEXT = 2 * 1024 * 1024
+
+/**
+ * Whether opening it shows something: by its type, or, where the type says
+ * nothing, because it may be text, which only its contents tell.
+ */
+export function mayPreview(file: StashFile): boolean {
+  const type = (file.mime_type as string | undefined) || 'application/octet-stream'
+  return getPreviewType(type, file.name ?? '') !== 'unsupported' || (type === 'application/octet-stream' && Number(file.size ?? 0) <= MAX_GUESSED_TEXT)
+}
 
 /**
  * A browser names no type for most code (.py, .yaml) and calls .ts a video, so
@@ -94,6 +105,7 @@ const IDLE: PreviewState = {
 
 export function PreviewModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
   useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `Preview: ${file?.name ?? ''}`)
   const [state, setState] = useState<PreviewState>(IDLE)
   const [mdTab, setMdTab] = useState<MdTab>('preview')
   const [copied, setCopied] = useState(false)
@@ -221,7 +233,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           markdownHtml: null,
           textContent: null,
           blobUrl: null,
-          errorMessage: (err as Error).message,
+          errorMessage: plainError(err),
         })
       }
     })()
@@ -245,7 +257,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
   // The modal is ALWAYS rendered so #preview-modal is always attached to the
   // DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="preview-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="preview-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content modal-large">
         <div className="modal-header">
           <h2 id="preview-file-name">{isOpen && file?.name ? file.name : 'Preview'}</h2>

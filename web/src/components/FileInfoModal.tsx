@@ -18,13 +18,15 @@
 // The download action fetches and decrypts (when needed) the blob and triggers
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
+import { useDialog } from './useDialog'
+import { plainError } from '@cloistr/stash-core/plainError'
 import { e2eBadgeTitle } from './metadataNotice'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { StashFile } from '../state/types'
 import { formatFileSize } from './format'
-import { publicUrlForFile, checkPublished, type PublicState } from '@cloistr/stash-core/publish'
+import { PUBLIC_BLOB_HOST, publicUrlForFile, findPublicUrl, checkPublished, type PublicState } from '@cloistr/stash-core/publish'
 import { logActivity } from '@cloistr/stash-core/activity'
 
 // ─── download helper ─────────────────────────────────────────────────────────
@@ -45,6 +47,7 @@ export interface FileInfoModalProps {
 
 export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo }: FileInfoModalProps) {
   useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `File info: ${file?.name ?? ''}`)
   const [downloading, setDownloading] = useState(false)
 
   const isOpen = !!file
@@ -69,11 +72,33 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
     }
   }
 
-  // Public link. The URL is DERIVED from the stored plaintext hash rather than
-  // stored separately, and whether it is currently served is asked of the
+  // Public link. The URL is DERIVED from the plaintext's hash rather than stored
+  // separately. Most records do not hold that hash, which would tell anybody
+  // what the file is; then it is worked out from the file when asked for. And whether it is currently served is asked of the
   // server rather than cached — a stale "published" flag would hand the user a
   // link that 404s, which is worse than showing nothing.
-  const publicUrl = file ? publicUrlForFile(file) : null
+  const [found, setFound] = useState<{ file: StashFile; url: string | null } | null>(null)
+  const [finding, setFinding] = useState(false)
+  const [findError, setFindError] = useState<string | null>(null)
+  const publicUrl = file ? (publicUrlForFile(file) ?? (found?.file === file ? found.url : null)) : null
+  const shown = useRef(file)
+  shown.current = file
+  useEffect(() => {
+    setFinding(false)
+    setFindError(null)
+  }, [file])
+  const findLink = async (of: StashFile) => {
+    setFinding(true)
+    setFindError(null)
+    try {
+      const url = await findPublicUrl(of)
+      if (shown.current === of) setFound({ file: of, url })
+    } catch (err) {
+      if (shown.current === of) setFindError(`Could not check: ${plainError(err)}`)
+    } finally {
+      if (shown.current === of) setFinding(false)
+    }
+  }
   const [publicState, setPublicState] = useState<PublicState>('unknown')
   const [copied, setCopied] = useState(false)
 
@@ -92,7 +117,7 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
   // The modal is ALWAYS rendered so #file-info-modal is always attached to the
   // DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="file-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="file-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content">
         <div className="modal-header">
           <h2>File Info</h2>
@@ -117,6 +142,17 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
             <dd>{type}</dd>
             <dt>Created</dt>
             <dd>{created}</dd>
+            {file && !publicUrl && PUBLIC_BLOB_HOST && (
+              <>
+                <dt>Public link</dt>
+                <dd>
+                  <button type="button" className="selection-btn" id="file-info-find-public" disabled={finding} onClick={() => void findLink(file)}>
+                    {finding ? 'Checking…' : 'Check whether it is public'}
+                  </button>
+                  {findError && <span className="file-info-muted" role="alert"> {findError}</span>}
+                </dd>
+              </>
+            )}
             {publicUrl && (
               <>
                 <dt>Public link</dt>

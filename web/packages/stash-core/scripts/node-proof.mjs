@@ -51,11 +51,12 @@ function localSigner(sk) {
 
 const sk = generateSecretKey()
 const keyDir = join(mkdtempSync(join(tmpdir(), 'stash-core-proof-')), 'keys')
-// Unroutable API so the keyring lookup fails fast and offline; this proof is
-// about the library, not the network.
+// Unroutable API: this proof is about the library, not the network.
 const opts = { signer: localSigner(sk), storage: new FileKeyStorage(keyDir), apiBaseUrl: 'http://127.0.0.1:9' }
 
 // Keep the background wrapped-key migration offline too.
+// "No root key yet" as a real answer: an unanswered lookup makes no new key.
+core.API.getKeyring = async () => ({})
 core.API.listFolders = async () => ({ folders: [] })
 core.API.listFiles = async () => ({ files: [] })
 core.Relay.subscribe = async () => []

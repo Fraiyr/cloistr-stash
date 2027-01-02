@@ -144,8 +144,14 @@ describe('a malformed configured value', () => {
     vi.resetModules()
     // scheme forgotten
     vi.stubGlobal('window', {
-      __CLOISTR_CONFIG__: { signerUrl: 'signer.staging.cloistr.xyz' },
-      location: { origin: 'http://localhost:8081' },
+      __CLOISTR_CONFIG__: {
+        signerUrl: 'signer.staging.cloistr.xyz',
+        relayUrl: 'wss://relay.test.invalid',
+        blossomUrl: 'https://blossom.test.invalid',
+        discoveryUrl: 'https://discover.test.invalid',
+        environment: 'test',
+      },
+      location: { origin: 'http://localhost:8081', hostname: 'localhost' },
     })
     await expect(import('./components/LandingPage')).resolves.toBeDefined()
   })

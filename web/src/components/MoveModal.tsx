@@ -11,20 +11,23 @@ export function MoveModal({
   onClose,
   onMove,
   title = 'Move to folder',
+  note,
 }: {
   open: boolean
   onClose: () => void
   onMove: (targetFolderId: string) => void
   title?: string
+  note?: string
 }) {
   const { folderTreeData } = useStash()
 
   return (
     <Modal isOpen={open} onClose={onClose} title={title} size="sm">
+      {note && <p>{note}</p>}
       <ul className="move-list">
         <li>
           <button type="button" className="move-target" onClick={() => onMove('')}>
-            📁 My Stash (root)
+            📁 My Files (not in a folder)
           </button>
         </li>
         {folderTreeData.map((folder) => (

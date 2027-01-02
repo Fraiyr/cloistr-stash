@@ -1,3 +1,4 @@
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { Sharing, RevokeIncompleteError, type PendingRevoke } from '@cloistr/stash-core/sharing'
@@ -66,7 +67,7 @@ export function ManageSharesModal({
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        const msg = err instanceof Error ? err.message : String(err)
+        const msg = plainError(err)
         setStatus({ text: `Failed to load shares: ${msg}`, kind: 'error' })
       })
       .finally(() => {
@@ -123,7 +124,7 @@ export function ManageSharesModal({
         if (err.pending.stage !== 'not-started') onRekeyed?.()
         return
       }
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = plainError(err)
       setStatus({ text: `Re-encryption failed: ${msg}`, kind: 'error' })
     } finally {
       setRekeying(false)
@@ -147,7 +148,7 @@ export function ManageSharesModal({
         await offerRemoveAnyway(err.reason, retryRevoke)
         return
       }
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = plainError(err)
       setStatus({ text: `Retry failed: ${msg}`, kind: 'error' })
     } finally {
       setRekeying(false)
@@ -220,7 +221,7 @@ export function ManageSharesModal({
       </p>
 
       <div className="manage-shares-rekey">
-        <h4>Revoke All Access</h4>
+        <h3>Revoke All Access</h3>
         <p className="stash-muted">
           Re-encrypt this file with a new key. Everyone loses access — including people who
           should keep it. You must re-share with each person afterward.

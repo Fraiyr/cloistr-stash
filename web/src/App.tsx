@@ -16,6 +16,7 @@ import { Breadcrumbs } from './components/Breadcrumbs'
 import { KeyboardShortcuts } from './components/KeyboardShortcuts'
 import { NotificationsModal } from './components/NotificationsModal'
 import { UploadButton, UploadProgress } from './components/UploadBar'
+import { UndoNotice } from './components/UndoNotice'
 import { SearchBar } from './components/SearchBar'
 import { NewButton } from './components/NewButton'
 import { NewFolderModal } from './components/NewFolderModal'
@@ -282,10 +283,12 @@ export default function App() {
       })
     : undefined
 
+  // One main per page: signed in, the shell brings its own.
+  const Main = screen === 'app' ? 'div' : 'main'
   return (
     <div className="stash-app">
       <StashHeader onOpenNotifications={() => setNotificationsOpen(true)} />
-      <main className="stash-main">
+      <Main className="stash-main">
         {screen === 'app' ? (
           <AppShell
             // One screen per account: a switch in the header keeps isConnected
@@ -338,6 +341,7 @@ export default function App() {
               <RootKeyWarning onOpenBackup={() => setBackupOpen(true)} />
               <FileBrowser account={pubkey ?? null} />
             </div>
+            <UndoNotice />
             <UploadProgress />
             {/* New Folder modal — always in DOM; visibility via .hidden class. */}
             <NewFolderModal
@@ -416,7 +420,7 @@ export default function App() {
         ) : (
           <LandingPage onSignIn={() => setSignInOpen(true)} />
         )}
-      </main>
+      </Main>
       <LoginModal isOpen={signInOpen && !isConnected} onClose={() => setSignInOpen(false)} signerUrl={SIGNER_URL} />
       <Footer />
     </div>

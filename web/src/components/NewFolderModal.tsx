@@ -6,6 +6,7 @@
 // matching the legacy approach in index.html / app.js (UI.showModal /
 // UI.hideModal toggled the .hidden class on the same fixed div).
 
+import { useDialog } from './useDialog'
 import { useEffect, useRef, useState } from 'react'
 import { useStash } from '../state/useStash'
 
@@ -19,6 +20,7 @@ export function NewFolderModal({ open, onClose }: NewFolderModalProps) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialog = useDialog(open, 'New folder')
 
   // Reset + focus when modal opens (mirrors legacy `input.value = ''; setTimeout(() => input.focus(), 100)`).
   useEffect(() => {
@@ -56,7 +58,7 @@ export function NewFolderModal({ open, onClose }: NewFolderModalProps) {
   }
 
   return (
-    <div id="new-folder-modal" className={`modal${open ? '' : ' hidden'}`}>
+    <div {...dialog} id="new-folder-modal" className={`modal${open ? '' : ' hidden'}`}>
       <div className="modal-content modal-small">
         <div className="modal-header">
           <h2>New Folder</h2>

@@ -3,6 +3,7 @@
 // yet is looked for again until no upload can land any more, also on the next
 // visit; if it turns up right after a failure in this page it is taken down.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { onPublicCopiesChange, settlePublicCopy, unsettledPublicCopies, type PublicCopy } from '@cloistr/stash-core/publicCopies'
 import { lookAtPublicCopy, PublishedBySomebodyElseError, takeDownPublicCopy, type PublicCopyState } from '@cloistr/stash-core/publish'
@@ -72,7 +73,7 @@ export function PublicCopyNotice({ account, files, onRetry }: PublicCopyNoticePr
       setSaid('Taken down. We have stopped serving that copy. Copies other apps already downloaded are outside our control.')
     } catch (err) {
       if (err instanceof PublishedBySomebodyElseError) setElsewhere((s) => new Set(s).add(c.sha256))
-      setSaid((err as Error).message)
+      setSaid(plainError(err))
     } finally {
       setBusy(null)
     }

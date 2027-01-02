@@ -33,7 +33,7 @@ const signer = {
 // The public copy needs a configured blob host (fail-closed config), or it
 // refuses before reaching the signing step this file tests.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example' } })
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://relay.test.invalid', discoveryUrl: 'https://discover.test.invalid', signerUrl: 'https://signer.test.invalid', environment: 'test' } })
 })
 vi.mock('./relay', () => ({ Relay: { subscribe: async () => [], query: async () => [] } }))
 vi.mock('./authBridge', () => ({

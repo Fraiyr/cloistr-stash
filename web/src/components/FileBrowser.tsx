@@ -7,10 +7,13 @@
 // menu (#context-menu) that mirrors the legacy vanilla-JS UI's showFileContextMenu /
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
+import { useDialog } from './useDialog'
+import { shownFiles as sortShown } from '../state/shownFiles'
+import { plainError } from '@cloistr/stash-core/plainError'
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
-import { Fragment, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder, SortField } from '../state/types'
@@ -25,7 +28,7 @@ import { FolderAccessModal } from './FolderAccessModal'
 import { MoveOutDialog } from './MoveOutDialog'
 import { StopSharingNotice } from './StopSharingNotice'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
-import { PreviewModal } from './PreviewModal'
+import { PreviewModal, mayPreview } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
 import { RenameModal } from './RenameModal'
 import { MoveModal } from './MoveModal'
@@ -84,6 +87,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     navigateToFolder,
     toggleFileSelection,
     toggleFolderSelection,
+    addToSelection,
     toggleStar,
     recordFileAccess,
     deleteFile,
@@ -157,7 +161,7 @@ export function FileBrowser({ account }: { account: string | null }) {
       saveAsDownload(data, name)
     } catch (err) {
       console.error('Shared download failed', err)
-      toast.error(`Download failed: ${(err as Error).message}`)
+      toast.error(`Download failed: ${plainError(err)}`)
     } finally {
       setBusyShareId(null)
     }
@@ -182,6 +186,9 @@ export function FileBrowser({ account }: { account: string | null }) {
     recordFileAccess(file.sha256)
     setPreviewFile(file)
   }
+
+  /** A click on its name: the file itself, or what is known of one that cannot be shown. */
+  const openFile = (file: StashFile) => (mayPreview(file) ? openPreview(file) : openInfo(file))
 
   // Another app's link to one file (spec: docs/embed.md, "Opening one file").
   useEffect(() => {
@@ -223,29 +230,31 @@ export function FileBrowser({ account }: { account: string | null }) {
   const shownFolders = isMyFiles ? folders : []
   const rawFiles = isMyFiles ? files : specialFiles
 
-  // Tag filter: applied before sort
-  const tagFilteredFiles = useMemo(() => {
-    if (!activeTagFilter) return rawFiles
-    return rawFiles.filter((f) => (f.tags ?? []).includes(activeTagFilter))
-  }, [rawFiles, activeTagFilter])
+  // Every action reloads the list, and with the old rows goes the focus: back to
+  // the top of the page for a keyboard. Give it to the new list instead.
+  const list = useRef<HTMLDivElement>(null)
+  const loads = useRef(0)
+  useEffect(() => {
+    if (loading) loads.current++
+    // Not the first time: nobody has been in the list yet.
+    else if (loads.current > 1 && document.activeElement === document.body) list.current?.focus({ preventScroll: true })
+  }, [loading])
 
-  // Sort files according to sortPrefs (folders are always shown first, unsorted)
-  const shownFiles = useMemo(() => {
-    const sorted = [...tagFilteredFiles]
-    const { field, dir } = sortPrefs
-    sorted.sort((a, b) => {
-      let cmp = 0
-      if (field === 'name') {
-        cmp = (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' })
-      } else if (field === 'date') {
-        cmp = Number(a.created_at ?? 0) - Number(b.created_at ?? 0)
-      } else if (field === 'size') {
-        cmp = Number(a.size ?? 0) - Number(b.size ?? 0)
-      }
-      return dir === 'asc' ? cmp : -cmp
-    })
-    return sorted
-  }, [tagFilteredFiles, sortPrefs])
+  // With the tag, in the chosen order (folders are always shown first, unsorted)
+  const shownFiles = useMemo(() => sortShown(rawFiles, activeTagFilter, sortPrefs), [rawFiles, activeTagFilter, sortPrefs])
+
+  // Ticking with Shift takes everything from the row ticked last to this one.
+  const tickedLast = useRef<string | null>(null)
+  const tick = (id: string, shift: boolean) => {
+    const order = [...shownFolders.map((f) => f.id), ...shownFiles.map((f) => f.sha256)]
+    const [from, to] = [tickedLast.current === null ? -1 : order.indexOf(tickedLast.current), order.indexOf(id)]
+    tickedLast.current = id
+    if (shift && from >= 0) {
+      const range = new Set(order.slice(Math.min(from, to), Math.max(from, to) + 1))
+      addToSelection(shownFiles.filter((f) => range.has(f.sha256)).map((f) => f.sha256), shownFolders.filter((f) => range.has(f.id)).map((f) => f.id))
+    } else if (to < shownFolders.length) toggleFolderSelection(id)
+    else toggleFileSelection(id)
+  }
 
   // Modals are always mounted so they render regardless of the early returns below.
   const modals = (
@@ -403,7 +412,7 @@ export function FileBrowser({ account }: { account: string | null }) {
         onClick: () => {
           downloadFile(file).catch((err) => {
             console.error('Download failed', err)
-            toast.error(`Could not download ${file.name ?? 'the file'}: ${(err as Error).message}`)
+            toast.error(`Could not download ${file.name ?? 'the file'}: ${plainError(err)}`)
           })
         },
       },
@@ -486,14 +495,14 @@ export function FileBrowser({ account }: { account: string | null }) {
                 onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
               >
                 <span className="fb-checkbox" />
-                <button type="button" className="fb-name" onClick={() => openInfo(file)}>
+                <button type="button" className="fb-name" onClick={() => openFile(file)}>
                   <span className="fb-icon" aria-hidden="true">
                     {getFileIcon(file.mime_type, true)}
                   </span>
                   <span className="fb-name-text">{file.name}</span>
                 </button>
                 <span className="fb-size">{formatFileSize(file.size)}</span>
-                <span className="fb-date" />
+                <span className="fb-date">{formatDate(file.created_at as number | undefined)}</span>
                 <RowMenu label={`Actions for ${file.name}`} items={fileMenuItems(file)} />
               </div>
             ))}
@@ -530,7 +539,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     return withModals(
       <div className="file-browser">
         {sharedItems.length === 0 ? (
-          <div className="fb-status fb-empty">No shares received.</div>
+          <div className="fb-status fb-empty">Nobody has shared a file with you yet.</div>
         ) : (
           <ul className="shared-list">
             {sharedItems.map((share) => {
@@ -597,12 +606,12 @@ export function FileBrowser({ account }: { account: string | null }) {
     view === 'trash'
       ? 'Trash is empty.'
       : view === 'starred'
-        ? 'No starred files.'
+        ? 'No starred files. Press the star beside a file to find it here.'
         : view === 'recent'
           ? 'No recent files.'
           : activeTagFilter
             ? `No files tagged "${activeTagFilter}".`
-            : 'This folder is empty.'
+            : 'This folder is empty. Press Upload, or drop files here.'
 
   return withModals(
     <div className="file-browser">
@@ -704,6 +713,9 @@ export function FileBrowser({ account }: { account: string | null }) {
         )}
       </div>
 
+      {view === 'trash' && !empty && (
+        <p className="fb-note">Files stay in Trash until you delete them for good. Until then they still use your storage.</p>
+      )}
       {empty && <div className="fb-status fb-empty">{emptyMessage}</div>}
 
       {/*
@@ -711,6 +723,8 @@ export function FileBrowser({ account }: { account: string | null }) {
         In grid mode it is hidden with display:none so it doesn't affect layout.
       */}
       <div
+        ref={list}
+        tabIndex={-1}
         id="file-list-body"
         className="fb-list"
         role="list"
@@ -728,7 +742,7 @@ export function FileBrowser({ account }: { account: string | null }) {
               customization={getCustomization(folder.id)}
               selected={selectedFolders.has(folder.id)}
               onOpen={onOpen}
-              onToggleSelect={() => toggleFolderSelection(folder.id)}
+              onToggleSelect={(shift) => tick(folder.id, shift)}
               shared={isShared(folder.id)}
               menuItems={folderMenuItems(folder, onOpen, onRename, onDelete)}
               onContextMenu={(e) => openContextMenu(e, folderMenuItems(folder, onOpen, onRename, onDelete))}
@@ -741,9 +755,9 @@ export function FileBrowser({ account }: { account: string | null }) {
             file={file}
             selected={selectedFiles.has(file.sha256)}
             starred={starredFiles.has(file.sha256)}
-            onToggleSelect={() => toggleFileSelection(file.sha256)}
+            onToggleSelect={(shift) => tick(file.sha256, shift)}
             onToggleStar={() => toggleStar(file.sha256)}
-            onInfo={() => openInfo(file)}
+            onOpen={() => openFile(file)}
             menuItems={fileMenuItems(file)}
             onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
           />
@@ -772,7 +786,7 @@ export function FileBrowser({ account }: { account: string | null }) {
             <FileCard
               key={file.sha256}
               file={file}
-              onInfo={() => openInfo(file)}
+              onOpen={() => openFile(file)}
               menuItems={fileMenuItems(file)}
               onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
             />
@@ -787,10 +801,35 @@ export function FileBrowser({ account }: { account: string | null }) {
 /** Lightweight per-row actions menu (⋮) with a click-away overlay. */
 function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string }) {
   const [open, setOpen] = useState(false)
-  useEscapeToClose(open, () => setOpen(false))
+  /** Above the button: below it there is no room for the list. */
+  const [up, setUp] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLSpanElement>(null)
+  const close = () => {
+    setOpen(false)
+    button.current?.focus()
+  }
+  useEscapeToClose(open, close)
+  useLayoutEffect(() => {
+    if (!open || !list.current || !button.current) return setUp(false)
+    const { top, bottom } = button.current.getBoundingClientRect()
+    const height = list.current.offsetHeight
+    setUp(bottom + height > window.innerHeight && top > height)
+    list.current.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
+  }, [open])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Tab') return setOpen(false)
+    const all = [...list.current!.querySelectorAll<HTMLElement>('[role=menuitem]')]
+    const at = all.indexOf(document.activeElement as HTMLElement)
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    all.at(to % all.length)?.focus()
+  }
   return (
     <span className="fb-menu">
       <button
+        ref={button}
         type="button"
         className="fb-menu-btn"
         aria-haspopup="menu"
@@ -802,8 +841,8 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
       </button>
       {open && (
         <>
-          <button type="button" className="fb-menu-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
-          <span className="fb-menu-list" role="menu">
+          <span className="fb-menu-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <span ref={list} className={`fb-menu-list${up ? ' up' : ''}`} role="menu" aria-label={label} onKeyDown={onKeyDown}>
             {items.map((item, i) => (
               'separator' in item ? null : (
                 <Fragment key={item.key}>
@@ -814,9 +853,11 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
                   key={item.key}
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={`fb-menu-item ${item.danger ? 'danger' : ''}`}
                   onClick={() => {
-                    setOpen(false)
+                    // First: a window it opens gives the focus back to where it was.
+                    close()
                     item.onClick()
                   }}
                 >
@@ -846,7 +887,7 @@ function FolderRow({
   customization: FolderCustomization
   selected: boolean
   onOpen: () => void
-  onToggleSelect: () => void
+  onToggleSelect: (shift: boolean) => void
   shared: boolean
   menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
@@ -864,7 +905,7 @@ function FolderRow({
         type="checkbox"
         className="fb-checkbox"
         checked={selected}
-        onChange={onToggleSelect}
+        onChange={(e) => onToggleSelect((e.nativeEvent as MouseEvent).shiftKey === true)}
         aria-label={`Select ${folder.name}`}
       />
       <button type="button" className="fb-name fb-folder-open" onClick={onOpen}>
@@ -891,16 +932,16 @@ function FileRow({
   starred,
   onToggleSelect,
   onToggleStar,
-  onInfo,
+  onOpen,
   menuItems,
   onContextMenu,
 }: {
   file: StashFile
   selected: boolean
   starred: boolean
-  onToggleSelect: () => void
+  onToggleSelect: (shift: boolean) => void
   onToggleStar: () => void
-  onInfo: () => void
+  onOpen: () => void
   menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
@@ -919,7 +960,7 @@ function FileRow({
         type="checkbox"
         className="fb-checkbox"
         checked={selected}
-        onChange={onToggleSelect}
+        onChange={(e) => onToggleSelect((e.nativeEvent as MouseEvent).shiftKey === true)}
         aria-label={`Select ${name}`}
       />
       <span className="fb-name">
@@ -927,7 +968,7 @@ function FileRow({
           type="button"
           className={`fb-star ${starred ? 'on' : ''}`}
           aria-pressed={starred}
-          aria-label={starred ? 'Remove from starred' : 'Add to starred'}
+          aria-label={`Star ${name}`}
           onClick={onToggleStar}
         >
           {starred ? '★' : '☆'}
@@ -935,7 +976,7 @@ function FileRow({
         <span className="fb-icon" aria-hidden="true">
           {getFileIcon(file.mime_type, enc)}
         </span>
-        <button type="button" className="fb-name-text fb-name-btn" onClick={onInfo}>
+        <button type="button" className="fb-name-text fb-name-btn" onClick={onOpen}>
           {name}
         </button>
         {/* The E2E badge moved into File Info's Details (spec R44); the row's
@@ -1002,18 +1043,18 @@ function FolderCard({
  * That is the bulk of "most right-click functionality doesn't exist": it depends
  * entirely on which view you happen to be in.
  *
- * The tile stays a button (click still opens info) but is wrapped so the kebab
+ * The tile stays a button (a click opens the file, as in the list) but is wrapped so the kebab
  * menu is a sibling rather than a nested button, which is invalid HTML and
  * swallows the inner click in some browsers.
  */
 function FileCard({
   file,
-  onInfo,
+  onOpen,
   menuItems,
   onContextMenu,
 }: {
   file: StashFile
-  onInfo: () => void
+  onOpen: () => void
   menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
@@ -1022,7 +1063,7 @@ function FileCard({
   const lp = useLongPress(onContextMenu as Parameters<typeof useLongPress>[0])
   return (
     <div className={`fb-card fb-file ${enc ? 'encrypted' : ''}`} role="listitem" onContextMenu={onContextMenu} {...lp}>
-      <button type="button" className="fb-card-main" onClick={onInfo}>
+      <button type="button" className="fb-card-main" onClick={onOpen}>
         <span className="fb-card-icon" aria-hidden="true">
           {getFileIcon(file.mime_type, enc)}
         </span>
@@ -1087,6 +1128,8 @@ function TagsModal({
     setInput('')
   }, [file])
 
+  useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `Tags of ${file?.name ?? ''}`)
   if (!file) return null
 
   const addTag = () => {
@@ -1104,10 +1147,8 @@ function TagsModal({
 
   return (
     <div
-      className={`modal-overlay${file ? '' : ' hidden'}`}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit file tags"
+      {...dialog}
+      className="modal"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div className="modal-content modal-small">
@@ -1135,6 +1176,7 @@ function TagsModal({
           <div className="tags-input-row">
             <input
               className="modal-input"
+              aria-label="Add tags, separated by commas"
               placeholder="Add tag(s), comma-separated"
               value={input}
               onChange={(e) => setInput(e.target.value)}

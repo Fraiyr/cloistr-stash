@@ -21,28 +21,28 @@ export function LandingPage({ onSignIn }: { onSignIn: () => void }) {
       <div className="landing-hero landing-container">
         {/* Brand */}
         <div className="landing-brand">
-          <img src="/favicon.svg" alt="Stash" className="landing-logo" />
-          <span className="landing-title">Cloistr Stash</span>
+          <img src="/favicon.svg" alt="" className="landing-logo" />
+          <h1 className="landing-title">Cloistr Stash</h1>
         </div>
 
-        <p className="landing-tagline">Nostr-native file storage. Own your data.</p>
+        <p className="landing-tagline">Your files, encrypted before they leave your device.</p>
 
         {/* Feature cards */}
         <div className="landing-features">
           <div className="feature">
-            <div className="feature-icon">🔐</div>
-            <h3>Self-Sovereign</h3>
-            <p>Files signed with your Nostr identity. No accounts, no passwords.</p>
+            <div className="feature-icon" aria-hidden="true">🔐</div>
+            <h2>Private</h2>
+            <p>Only you, and the people you share with, can open your files. Their names, sizes and kinds are not hidden yet.</p>
           </div>
           <div className="feature">
-            <div className="feature-icon">📁</div>
-            <h3>Organized</h3>
+            <div className="feature-icon" aria-hidden="true">📁</div>
+            <h2>Organized</h2>
             <p>Folders, drag-and-drop, and familiar file management.</p>
           </div>
           <div className="feature">
-            <div className="feature-icon">🔗</div>
-            <h3>Decentralized</h3>
-            <p>Your files, stored on Blossom servers you choose.</p>
+            <div className="feature-icon" aria-hidden="true">🔗</div>
+            <h2>Yours</h2>
+            <p>Built on Nostr and Blossom, two open standards: your identity works in other apps too.</p>
           </div>
         </div>
 

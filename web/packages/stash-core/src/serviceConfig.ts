@@ -6,11 +6,12 @@
 // build-time VITE_* variable. One image can therefore run as production or
 // staging.
 //
-// FAIL CLOSED: Stash's own values have no production fallback. A value that
-// nothing configured is empty, and using it throws MissingConfigError naming
-// the setting, so a staging deployment that forgot a key errors instead of
-// silently talking to production. (RELAY_URL, SIGNER_URL and DISCOVERY_URL
-// still carry the shared reader's defaults until its fail-closed release.)
+// FAIL CLOSED: nothing here has a production fallback. In a page, the shared
+// reader throws and says on the page which value is missing, so a staging
+// deployment that forgot a key never talks to production. Outside a page (a
+// headless client in plain Node) there is no /config.js: the values are empty,
+// and using one throws MissingConfigError unless the caller gave its own, such
+// as connect({ relayUrl }).
 //
 // Read once at import: index.html loads /config.js synchronously before the
 // bundle, so the global is already set when this module evaluates.
@@ -21,7 +22,7 @@ const runtime = getRuntimeConfig()
 // Vite fills import.meta.env at build time; plain Node (headless clients)
 // has none, so read it optionally.
 const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env
-const config = getServiceConfig()
+const config = typeof window === 'undefined' ? { relayUrl: '', signerUrl: '', discoveryUrl: '', environment: '' } : getServiceConfig()
 
 export const RELAY_URL: string = config.relayUrl
 export const SIGNER_URL: string = config.signerUrl
@@ -36,10 +37,8 @@ export class MissingConfigError extends Error {
 }
 
 /**
- * Host that serves blobs by hash (public, unencrypted copies). Read from the
- * runtime value directly instead of config.blossomUrl, because the shared
- * reader falls back to a third-party Blossom server. Priority: runtime, then
- * VITE_BLOSSOM_URL. No default: empty when neither is set.
+ * Host that serves blobs by hash (public, unencrypted copies). Priority:
+ * runtime, then VITE_BLOSSOM_URL. No default: empty when neither is set.
  */
 export const BLOB_HOST: string = runtime.blossomUrl || viteEnv?.VITE_BLOSSOM_URL || ''
 

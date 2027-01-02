@@ -1,6 +1,6 @@
 // What a file's metadata gives away, in the user's terms. Two shapes exist
-// (stash-core drive.ts): old-shape events carry name, size, type and a hash of
-// the unencrypted file in the clear; sealed events keep all of that inside the
+// (stash-core drive.ts): old-shape events carry name, size and type, and from
+// before 2027 a hash of the unencrypted file, in the clear; sealed events keep all of that inside the
 // seal (stash-core sealed.ts), leaving the event's timestamps and its folder's
 // opaque q tag (which groups items by folder) on the relay, and the encrypted
 // blob's size on Blossom.
@@ -25,9 +25,11 @@ export function metadataNotice(file: Record<string, unknown>): MetadataNotice {
   return {
     heading: 'Not encrypted yet',
     body:
-      "This file's name, size and type, its folder's name, and a hash of its " +
-      'unencrypted contents are stored readable on the Nostr relay. Anyone who ' +
-      'looks up your public key can see them.',
+      `This file's name, size and type, its tags, its folder's name${file.plaintext_hash ? ', and a fingerprint of its contents' : ''} ` +
+      'are stored readable on the Nostr relay. Anyone who looks up your public key can see them.' +
+      (file.plaintext_hash
+        ? ' By the fingerprint, somebody who has the same file can tell that you have it. It goes when you next change the file.'
+        : ''),
   }
 }
 

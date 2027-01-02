@@ -10,7 +10,7 @@ const SIDEBAR = readFileSync(join(__dirname, 'Sidebar.tsx'), 'utf8')
 
 describe('sidebar My Files', () => {
   it('navigates to the root folder rather than re-showing the current one', () => {
-    const views = SIDEBAR.slice(SIDEBAR.indexOf('<nav className="sidebar-views">'), SIDEBAR.indexOf('</nav>'))
+    const views = SIDEBAR.slice(SIDEBAR.indexOf('<nav className="sidebar-views"'), SIDEBAR.indexOf('</nav>'))
     expect(views).toMatch(/v\.id === 'my-files' \? navigateToRoot\(\) : setView\(v\.id\)/)
   })
 })

@@ -23,7 +23,7 @@ export function manualChunks(id: string): string | undefined {
 }
 
 // Workbox (service worker) options, exported so a test can hold the share-link
-// exclusion in place: if /public/ fell through to navigateFallback, the worker
+// exclusion in place: if /public/ fell through to the page rule, the worker
 // would answer a share link (key in its #fragment) with the cached index.html
 // and none of the server's no-referrer / no-framing headers.
 export const workboxOptions = {
@@ -35,14 +35,28 @@ export const workboxOptions = {
   // /config.js is per-environment and served no-store by the Go server;
   // a precached copy would pin one environment's addresses forever.
   globIgnores: ['config.js'],
+  // Always asked of the server first. Its last answer serves only when there is
+  // no network: without any, the app says it is not configured and stays empty.
+  runtimeCaching: [{
+    urlPattern: ({ url, sameOrigin }: { url: URL; sameOrigin: boolean }) => sameOrigin && url.pathname === '/config.js',
+    handler: 'NetworkFirst' as const,
+    options: { cacheName: 'stash-config' },
+  }, {
+    // The page itself comes from the server whenever there is one: the stored
+    // copy may be a release behind. It serves only without a network, together
+    // with the scripts stored with it.
+    // Never share links: the server checks that the blob exists and sends the
+    // reader page's own headers (no-referrer, no framing). Nor the embed: the
+    // stored index.html carries the main app's frame-ancestors 'none', which
+    // would block every framed embed; the server sends the embed's own list.
+    urlPattern: ({ url, sameOrigin, request }: { url: URL; sameOrigin: boolean; request: Request }) =>
+      sameOrigin && request.mode === 'navigate' && !/^\/(public\/|embed(\/|$))/.test(url.pathname),
+    handler: 'NetworkOnly' as const,
+    options: { precacheFallback: { fallbackURL: '/index.html' } },
+  }],
   maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-  navigateFallback: '/index.html',
-  // Share links always go to the server: it checks the blob exists and
-  // sends the reader page's own headers (no-referrer, no framing). The embed
-  // too: the precached index.html carries the main app's frame-ancestors
-  // 'none', which would block every framed embed; the server sends the
-  // embed's own frame-ancestors list.
-  navigateFallbackDenylist: [/^\/public\//, /^\/embed(\/|$)/],
+  // The plugin's own default would answer every navigation from the store.
+  navigateFallback: null,
 }
 
 // Stash frontend (React + @cloistr/ui). Go backend serves the built `dist/`
