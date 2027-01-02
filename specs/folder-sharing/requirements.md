@@ -73,6 +73,10 @@ F12. IF it stops partway THEN the app SHALL say so until it is finished, also
      after a reload and on another device: how many files the removed person can
      still open, with Retry. It SHALL NOT read as done, and Retry SHALL go on
      where it stopped.
+F12b. WHILE one of the owner's devices is finishing a stop, another one SHALL say so
+     and SHALL wait instead of starting beside it; once the first is gone it SHALL
+     offer Retry. However many devices go on with a stop, each file SHALL be there
+     once at the end. (Added 2027-01-02.)
 F12a. IF one of the owner's shares can never be read (damaged, or another app's
      under the same kind) THEN stopping SHALL name it and SHALL offer to withdraw
      it. Without that, every stop would stay unfinished for good. It SHALL NOT

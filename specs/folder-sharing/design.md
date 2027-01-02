@@ -162,6 +162,40 @@ two pages is in none (cloistr-pr, 2027-01-01).
 The relay takes 5 events a second from somebody it does not know. An event refused
 for that is sent again, 5 times within ten seconds, which the 60 s of the look cover.
 
+### Two devices at the same file (cloistr-audit, 2027-01-02)
+
+In a browser both devices of the owner pressed Retry at once, and every file was
+there twice. `replaces` helps only the one that comes later. Therefore:
+
+- **The same copy from both.** The job gets a seed, 32 random bytes, when it is made
+  in step 0; never later, and a job without one makes its copies at random. The id,
+  the record's address, the key and the nonce of a new copy come from it by
+  HKDF-SHA-256: the seed as input key, and as info the label (`id`, `address`, `key`,
+  `nonce`), the version `cloistr-stash-stop-copy-v1`, the address of the original and
+  the hash of the whole plaintext, each with its length in front. So both devices
+  write one record and one stored file. If the contents changed in between, the
+  address is another one and it says "two copies", as before. If the chunk size or
+  the form of an encrypted file ever changes, the version changes with it.
+- **The exception to "wrap keys, never derive them"**: only inside one stop job, from
+  a 32-byte random seed made for that job alone, never from a root, folder or file
+  key; the result is wrapped like any other key.
+- **The seed** is worth as much as the folder keys in the job. It is sealed for the
+  owner only and is in no log, error text, local storage or share. At the end the job
+  is first written once more without seed and folder keys, then withdrawn. Nothing
+  rests on that: a relay may keep old versions.
+- **A seeded upload is never taken back after a failure.** The other device's record
+  may name the same stored file by then, and its original be gone.
+- **The address is looked at before the upload and again before publishing.** With a
+  record there nothing is written, and the original is finished off; after a deletion
+  nothing is written either. The record is dated five minutes before the first look,
+  so that a rename, move or Trash made meanwhile is always newer, also when this
+  device slept after its upload.
+- **One works, the other waits.** The job names the device at work and when it last
+  said so, every minute. Another device that is asked to go on steps back until that
+  is three minutes old, and says "Another of your devices is finishing this". Two that
+  take it at the same moment look again after five seconds: the later record stands.
+  Clocks differ, so nothing rests on this; it only makes the case above rare.
+
 ## Moving out of a shared folder (A3)
 
 - **A file**: written into `left` first, then moved. The offer to re-encrypt it
