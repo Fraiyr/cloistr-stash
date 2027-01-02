@@ -465,7 +465,7 @@ export function FileBrowser({ account }: { account: string | null }) {
                   <span className="fb-name-text">{file.name}</span>
                 </button>
                 <span className="fb-size">{formatFileSize(file.size)}</span>
-                <span className="fb-date" />
+                <span className="fb-date">{formatDate(file.created_at as number | undefined)}</span>
                 <RowMenu label={`Actions for ${file.name}`} items={fileMenuItems(file)} />
               </div>
             ))}
