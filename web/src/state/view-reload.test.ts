@@ -40,7 +40,7 @@ describe('reloading after an action', () => {
 
   // Live 2026-12-29: Restore, then My Files before the restore landed: My Files
   // stayed without the file, because only Trash was reloaded.
-  it.each(['restoreFile', 'permanentDeleteFile', 'emptyTrash'])('%s reloads the view on screen, not always Trash', (name) => {
+  it.each(['restoreFiles', 'permanentDeleteFile', 'emptyTrash'])('%s reloads the view on screen, not always Trash', (name) => {
     const body = callback(name)
     expect(body).toContain('await reloadCurrentView()')
     expect(body).not.toContain("loadSpecialView('trash')")

@@ -7,6 +7,7 @@
  * SOURCE TEST, NOT A RENDER TEST. See FileBrowser.contextmenu.test.ts for the
  * rationale. Each test states exactly what structural claim it verifies.
  */
+import { shownFiles } from '../state/shownFiles'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -71,15 +72,13 @@ describe('Sort and filter controls', () => {
     expect(PROVIDER, 'sortPrefs not persisted').toContain("'stash:sortPrefs'")
   })
 
-  it('useMemo applies tag filter before sort', () => {
-    // tagFilteredFiles is computed from rawFiles and activeTagFilter
-    expect(SOURCE, 'tag filter memo missing').toContain('tagFilteredFiles')
-    expect(SOURCE, 'activeTagFilter not used in memo').toContain('activeTagFilter')
-  })
-
-  it('sort is applied on tagFilteredFiles', () => {
-    expect(SOURCE, 'sort not applied after tag filter').toContain('tagFilteredFiles')
-    expect(SOURCE, 'shownFiles not derived from sort').toContain('shownFiles = useMemo')
+  it('shows them with the tag, in the chosen order', () => {
+    const f = (name: string, created_at: number, size: number, tags: string[] = []) => ({ name, created_at, size, tags }) as never
+    const all = [f('b', 1, 30, ['x']), f('A', 3, 10), f('c', 2, 20, ['x'])]
+    const names = (tag: string, field: 'name' | 'date' | 'size', dir: 'asc' | 'desc') => shownFiles(all, tag, { field, dir }).map((x) => x.name)
+    expect(names('', 'name', 'asc')).toEqual(['A', 'b', 'c'])
+    expect(names('', 'date', 'desc')).toEqual(['A', 'c', 'b'])
+    expect(names('x', 'size', 'asc')).toEqual(['c', 'b'])
   })
 })
 

@@ -18,7 +18,7 @@ function callback(name: string): string {
 }
 
 const ACTIONS = [
-  'deleteFile', 'deleteFolder', 'deleteSelected', 'moveSelected', 'restoreFile',
+  'deleteFile', 'deleteFolder', 'deleteSelected', 'moveSelected', 'restoreFiles',
   'permanentDeleteFile', 'emptyTrash', 'renameFile', 'renameFolder', 'moveFile',
   'copyFile', 'setFileTags', 'uploadDirectory',
 ]

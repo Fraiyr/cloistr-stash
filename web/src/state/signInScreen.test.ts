@@ -50,7 +50,7 @@ describe('App wiring', () => {
   it('the shared LoginModal is mounted outside the screen switch, so connecting cannot unmount it', () => {
     const modal = app.indexOf('<LoginModal isOpen={signInOpen')
     expect(modal).toBeGreaterThan(app.indexOf('<LandingPage'))
-    expect(app.slice(app.indexOf('<LandingPage'), modal)).toMatch(/\)\}\s*<\/main>/)
+    expect(app.slice(app.indexOf('<LandingPage'), modal)).toMatch(/\)\}\s*<\/Main>/)
   })
 })
 
