@@ -89,9 +89,11 @@ F14. IF the folder is also open to the person through a folder above it THEN the
 
 F21. A folder that is shared, that holds a shared folder, or from which files
      were moved out that somebody can still open, SHALL NOT be deleted, nor one
-     whose sharing is being stopped. THE app SHALL say so, and SHALL offer to stop
-     sharing it first. With the folder gone, nobody could tell any more who can
-     still open its files. (Added 2027-01-01; cloistr-orchestrator agreed.)
+     whose sharing is being stopped, nor any folder inside it. THE app SHALL say
+     so, and SHALL offer to stop sharing it first, or to finish the stop. With the
+     folder gone, nobody could tell any more who can still open its files; one
+     deleted during the stop would come back, empty. (Added 2027-01-01, the
+     folders inside 2027-01-02; cloistr-orchestrator agreed.)
 
 ## What the person sees
 
