@@ -12,7 +12,7 @@ const { ME, ROOT, relay, blobs, hook } = vi.hoisted(() => ({
   ROOT: new Uint8Array(32).fill(1),
   relay: { events: [] as SignedEvent[] },
   blobs: new Map<string, Uint8Array>(),
-  hook: { as: 'a'.repeat(64), after: null as null | (() => Promise<void>), seq: 0, no44: false, used04: 0, refuseDelete: false, noIndex: false },
+  hook: { as: 'a'.repeat(64), after: null as null | (() => Promise<void>), seq: 0, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null as null | (() => Promise<void>), opensLeft: Infinity },
 }))
 const ALICE = 'b'.repeat(64) // removed
 const BOB = 'c'.repeat(64) // stays
@@ -52,6 +52,7 @@ vi.mock('./authBridge', () => {
   // Opens for the two people it is between, as NIP-44 does.
   const seal = async (to: string, text: string) => `44:${[hook.as, to].sort().join(':')}:${btoa(text)}`
   const unseal = async (peer: string, text: string) => {
+    if (hook.opensLeft-- <= 0) throw new Error('signer away')
     const [, a, b, body] = text.split(':')
     if ([hook.as, peer].sort().join(':') !== `${a}:${b}`) throw new Error('not for us')
     return atob(body)
@@ -66,6 +67,7 @@ vi.mock('./authBridge', () => {
     nip04Encrypt: (to: string, text: string) => (hook.used04++, seal(to, text)),
     nip04Decrypt: unseal,
     createUploadAuth: async () => 'Nostr x',
+    createDeleteAuth: async () => 'Nostr x',
     signEvent: async (e: object) => sign(e),
     publishEvent: async (e: SignedEvent) => {
       store(e)
@@ -82,6 +84,9 @@ vi.mock('./api', async (real) => ({
       const bytes = new Uint8Array(await file.arrayBuffer())
       const sha256 = await Crypto.hash(bytes)
       blobs.set(sha256, bytes)
+      const then = hook.onUpload
+      hook.onUpload = null
+      await then?.()
       return { sha256 }
     },
     getDownloadURL: (sha: string) => `https://blossom.test/${sha}`,
@@ -119,6 +124,8 @@ import { loadOwnDrive, type DriveSnapshot } from './drive'
 import { createFolder, updateFile, withNewVersion } from './driveWrite'
 import { Keys } from './keys'
 import { Relay } from './relay'
+import { permanentDeleteFile, renameFile } from './operations'
+import { openOwnerRecord, ownerRecordD, stopJobName, type StopJob } from './sealed'
 import { fileRef, forgetDrive, rememberDrive, writeContext } from './sealedDrive'
 import { SHARE_KIND, Sharing, type DecryptedIncomingShare } from './sharing'
 import { UnreadableSharesError, stopPorts } from './stopPorts'
@@ -178,7 +185,7 @@ async function opens(who: string): Promise<string[]> {
 
 beforeEach(async () => {
   await Crypto.init()
-  Object.assign(hook, { as: ME, after: null, no44: false, used04: 0, refuseDelete: false, noIndex: false })
+  Object.assign(hook, { as: ME, after: null, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null, opensLeft: Infinity })
   vi.stubGlobal('localStorage', { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) })
   vi.stubGlobal('fetch', async (url: string) => {
     const bytes = blobs.get(url.split('/').pop()!)
@@ -404,4 +411,120 @@ describe('stop sharing, with the real relay, file server and signer code', () =>
     hook.as = ALICE
     expect(await Sharing.currentFolderKey(alice)).toBeNull()
   })
+})
+
+// cloistr-audit, 2027-01-02: what two devices do at the same moment.
+describe('two devices make the new copy of one file', () => {
+  const SEED = '07'.repeat(32)
+  /** This device has uploaded its copy; before it goes on, the other one does `then`. */
+  const meanwhile = (then: () => Promise<void>) => void (hook.onUpload = then)
+  const replace = async (name: string) => {
+    const file = (await load()).files.find((f) => f.name === name && !f.replaces) as StashFile
+    return (await ports()).replaceFile(file, [], SEED)
+  }
+  const text = async (name: string) => {
+    const drive = await load()
+    const file = named(drive, name)
+    return new TextDecoder().decode(await Crypto.decryptFile(blobs.get(file.sha256)!, drive.fileKeys.get(file.id!)!))
+  }
+  const copies = async () => (await load()).files.filter((f) => f.replaces)
+  const storedForA = async () => (await load()).files.filter((f) => f.folder_id === A).map((f) => f.sha256)
+
+  it('one copy, one stored file, and it opens', async () => {
+    const { a2 } = { a2: named(await load(), 'a2') }
+    meanwhile(() => replace('a2'))
+    await (await ports()).replaceFile(a2, [], SEED)
+    expect(await copies()).toHaveLength(1)
+    expect(await text('a2')).toBe('contents of a2')
+    expect(blobs.size).toBe(4)
+    expect(await opens(BOB)).toEqual(['a1', 'a1', 'a2', 'b1'])
+  })
+
+  it('this one fails after the other is done with everything: the stored file is not taken away', async () => {
+    const a2 = named(await load(), 'a2')
+    const real = globalThis.fetch
+    meanwhile(async () => {
+      await replace('a2')
+      vi.stubGlobal('fetch', async () => new Response(new Uint8Array(40)))
+    })
+    await expect((await ports()).replaceFile(a2, [], SEED)).rejects.toThrow('came back different')
+    vi.stubGlobal('fetch', real)
+    expect(await text('a2')).toBe('contents of a2')
+  })
+
+  it('renamed by the other one in between, by a clock two minutes behind: the newer name stays', async () => {
+    const a2 = named(await load(), 'a2')
+    meanwhile(async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 120_000 })
+      hook.refuseDelete = true
+      await replace('a2').catch(() => {})
+      hook.refuseDelete = false
+      await renameFile((await copies())[0], 'renamed')
+      vi.useRealTimers()
+    })
+    await (await ports()).replaceFile(a2, [], SEED)
+    expect((await storedForA()).length).toBe(2)
+    expect((await copies()).map((f) => f.name)).toEqual(['renamed'])
+    expect(await text('renamed')).toBe('contents of a2')
+  })
+
+  it('there already, and renamed: nothing is written over it, and the original goes', async () => {
+    hook.refuseDelete = true
+    await replace('a2').catch(() => {})
+    hook.refuseDelete = false
+    await renameFile((await copies())[0], 'renamed')
+    const at = (await copies())[0]
+    otherDevice()
+    let uploaded = false
+    meanwhile(async () => void (uploaded = true))
+    // As a device whose listing is older than the copy: it does not know of it.
+    await Sharing.replaceWithNewCopy((await load()).files.find((f) => f.name === 'a2')!, false, undefined, [], SEED)
+    expect((await copies()).map((f) => [f.name, f.created_at])).toEqual([['renamed', at.created_at]])
+    expect(uploaded).toBe(false)
+    expect(blobs.size).toBe(4)
+  })
+
+  it('a copy the person deleted for good does not come back, and the original stays', async () => {
+    hook.refuseDelete = true
+    await replace('a2').catch(() => {})
+    hook.refuseDelete = false
+    await permanentDeleteFile((await copies())[0])
+    otherDevice()
+    await load()
+    await expect(replace('a2')).rejects.toThrow('You deleted the new copy of “a2”')
+    expect(await copies()).toEqual([])
+    expect(await text('a2')).toBe('contents of a2')
+  })
+
+  it('the seed is in the job only, and gone from it before the job is', async () => {
+    const at = await ownerRecordD(ROOT, stopJobName(A))
+    const jobs: StopJob[] = []
+    hook.after = async () => {
+      const ev = relay.events.find((e) => e.kind !== 5 && dOf(e) === at)
+      if (ev) jobs.push(await openOwnerRecord<StopJob>(ev, ROOT))
+    }
+    hook.refuseDelete = true
+    await stopSharing(await ports(), A, [ALICE])
+    const seed = jobs[0].seed!
+    expect(seed).toMatch(/^[0-9a-f]{64}$/)
+    expect([...local.values()].join()).not.toContain(seed)
+    expect(local.get('cloistr-stash-pending-revokes')).toContain('old-copy-remains')
+    expect(JSON.stringify(relay.events)).not.toContain(seed)
+    hook.refuseDelete = false
+    await continueStop(await ports(), A)
+    hook.after = null
+    expect([jobs.at(-1)!.seed, jobs.at(-1)!.folders]).toEqual([undefined, []])
+    await assertStopped()
+  })
+})
+
+// cloistr-pr, 2027-01-01: withdrawing a healthy share takes somebody's access away.
+it('a signer that stops halfway: nothing is called damaged, and nothing is offered to be withdrawn', async () => {
+  const p = await ports()
+  hook.opensLeft = 2
+  const err = await p.ownShares().catch((e) => e)
+  expect(err).not.toBeInstanceOf(UnreadableSharesError)
+  expect(err.message).toMatch(/Check that your signer is connected/)
+  hook.opensLeft = Infinity
+  expect(await p.ownShares()).toHaveLength(5)
 })

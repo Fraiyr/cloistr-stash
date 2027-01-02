@@ -28,6 +28,20 @@ export class UnreadableSharesError extends Error {
 }
 const countShares = (n: number) => (n === 1 ? '1 of your shares' : `${n} of your shares`)
 
+const DEVICE_KEY = 'cloistr-stash-device'
+let device: string | null = null
+/** Kept in this browser, so that after a reload it is not taken for another device. */
+function deviceId(): string {
+  try {
+    device = localStorage.getItem(DEVICE_KEY) ?? device
+    device ??= Crypto.generateFileId()
+    localStorage.setItem(DEVICE_KEY, device)
+  } catch {
+    device ??= Crypto.generateFileId() // no storage: known until the reload
+  }
+  return device
+}
+
 /** Bound to the account signed in now: once it changes, everything here refuses. */
 export async function stopPorts(): Promise<StopPorts> {
   const pubkey = authPort.pubkey
@@ -82,16 +96,18 @@ export async function stopPorts(): Promise<StopPorts> {
 
     withdrawShares: (ids) => Sharing.withdrawShares(ids, fence),
 
-    async replaceFile(file, reissue) {
+    async replaceFile(file, reissue, seed) {
       try {
         const begun = await unfinished(file, listed, pubkey, reissue)
         if (begun) await Sharing.completeRevoke(begun, fence)
-        else await Sharing.replaceWithNewCopy(file, false, undefined, reissue)
+        else await Sharing.replaceWithNewCopy(file, false, undefined, reissue, seed)
       } catch (err) {
         if (err instanceof RevokeIncompleteError && err.reason instanceof AccountChangedError) throw err.reason
         throw err
       }
     },
+
+    device: deviceId(),
 
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }
@@ -138,27 +154,36 @@ async function ownShares(pubkey: string, fence?: AccountFence): Promise<OwnShare
     const had = newest.get(d)
     if (!had || e.created_at > had.created_at || (e.created_at === had.created_at && e.id < had.id)) newest.set(d, e)
   }
+  type Share = [string, (typeof own)[number]]
   const out: OwnShare[] = []
-  const unread: UnreadableSharesError['shares'] = []
-  for (const [id, e] of newest) {
-    const person = tag(e, 'p')
-    if (!person || Number(tag(e, 'expiration') ?? Infinity) <= Date.now() / 1000) continue
-    Keys.assertAccount(fence)
-    try {
-      const c = JSON.parse(await Sharing.decryptFromSender(person, e.content)) as { type?: string; fileId?: string; folderId?: string; permission?: string; expiresAt?: number | null }
-      const type = c.type === 'folder' ? 'folder' : 'file'
-      const target = type === 'folder' ? c.folderId : c.fileId
-      if (!target) throw new Error('names nothing')
-      out.push({ id, pubkey: person, type, target, permission: c.permission, expiresAt: c.expiresAt ?? null })
-    } catch (err) {
-      console.warn('Stash: a share could not be read', err)
-      unread.push({ id, pubkey: person, createdAt: e.created_at })
+  /** Opens what it can into `out`; the rest comes back. */
+  const open = async (shares: Share[]): Promise<Share[]> => {
+    const unread: Share[] = []
+    for (const [id, e] of shares) {
+      const person = tag(e, 'p')!
+      Keys.assertAccount(fence)
+      try {
+        const c = JSON.parse(await Sharing.decryptFromSender(person, e.content)) as { type?: string; fileId?: string; folderId?: string; permission?: string; expiresAt?: number | null }
+        const type = c.type === 'folder' ? 'folder' : 'file'
+        const target = type === 'folder' ? c.folderId : c.fileId
+        if (!target) throw new Error('names nothing')
+        out.push({ id, pubkey: person, type, target, permission: c.permission, expiresAt: c.expiresAt ?? null })
+      } catch (err) {
+        console.warn('Stash: a share could not be read', err)
+        unread.push([id, e])
+      }
     }
+    return unread
   }
-  if (unread.length) {
-    // Without an answer from the signer nothing is known to be damaged, and nothing may be offered to go.
-    if (out.length || (await signerAnswers())) throw new UnreadableSharesError(unread)
-    throw new Error(`${countShares(unread.length)} could not be read, so who has access is not known. Check that your signer is connected, and try again.`)
-  }
+  let unread = await open([...newest].filter(([, e]) => tag(e, 'p') && Number(tag(e, 'expiration') ?? Infinity) > Date.now() / 1000))
+  if (!unread.length) return out
+  // A signer that stopped answering halfway leaves healthy shares unread, and
+  // withdrawing those would take access away. Damaged is only what does not
+  // open while the signer is seen to work, before and after.
+  let works = await signerAnswers()
+  if (works) unread = await open(unread)
+  if (works && unread.length) works = await signerAnswers()
+  if (!works) throw new Error(`${countShares(unread.length)} could not be read, so who has access is not known. Check that your signer is connected, and try again.`)
+  if (unread.length) throw new UnreadableSharesError(unread.map(([id, e]) => ({ id, pubkey: tag(e, 'p')!, createdAt: e.created_at })))
   return out
 }

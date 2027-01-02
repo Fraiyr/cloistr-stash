@@ -73,7 +73,8 @@ export const Crypto = {
 
   // Encrypt data with XChaCha20-Poly1305
   // Returns: nonce (24 bytes) || ciphertext || tag (16 bytes)
-  encrypt(plaintext: Bytes | ArrayBuffer | number[], key: Bytes | string): Bytes {
+  // `given`: a nonce, only with a key made for these very bytes (seededCopy.ts); otherwise random.
+  encrypt(plaintext: Bytes | ArrayBuffer | number[], key: Bytes | string, given?: Bytes): Bytes {
     this.ensureInit()
 
     const data = plaintext instanceof Uint8Array ? plaintext : new Uint8Array(plaintext as ArrayBuffer)
@@ -83,8 +84,7 @@ export const Crypto = {
       throw new Error(`Invalid key length: ${keyBytes.length}, expected ${KEY_LENGTH}`)
     }
 
-    const nonce = this.generateNonce()
-
+    const nonce = given ?? this.generateNonce()
     const ciphertext = this.sodium!.crypto_aead_xchacha20poly1305_ietf_encrypt(
       data,
       null, // additional data (AAD)
@@ -138,6 +138,7 @@ export const Crypto = {
     fileData: Bytes | ArrayBuffer,
     key: Bytes,
     onProgress: ((p: number) => void) | null = null,
+    nonce?: Bytes,
   ): Promise<Bytes> {
     this.ensureInit()
 
@@ -145,10 +146,10 @@ export const Crypto = {
 
     if (data.length > CHUNKED_THRESHOLD) {
       console.log(`Crypto: Using chunked encryption for ${this.formatSize(data.length)} file`)
-      return this.encryptChunked(data, key, onProgress)
+      return this.encryptChunked(data, key, onProgress, nonce)
     }
 
-    return this.encrypt(data, key)
+    return this.encrypt(data, key, nonce)
   },
 
   formatSize(bytes: number): string {
@@ -183,6 +184,7 @@ export const Crypto = {
     fileData: Bytes,
     key: Bytes,
     onProgress: ((p: number) => void) | null = null,
+    given?: Bytes,
   ): Promise<Bytes> {
     this.ensureInit()
 
@@ -190,7 +192,7 @@ export const Crypto = {
     const chunkSize = CHUNK_SIZE
     const chunkCount = Math.ceil(data.length / chunkSize)
 
-    const baseNonce = this.generateNonce()
+    const baseNonce = given ?? this.generateNonce()
 
     const headerSize = 37
     const totalChunksSize = data.length + chunkCount * TAG_LENGTH

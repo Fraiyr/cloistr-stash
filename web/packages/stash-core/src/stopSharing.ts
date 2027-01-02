@@ -12,7 +12,7 @@
 
 import { inPortions, repeatOnTimeout } from './deletions'
 import type { DriveSnapshot } from './drive'
-import { after, deletion, latest, readOwner, rewrite, updateOwner, updateRing, updateShareList, type WriteContext, type WritePorts } from './driveWrite'
+import { after, deletion, isDeletedForGood, latest, readOwner, rewrite, updateOwner, updateRing, updateShareList, type WriteContext, type WritePorts } from './driveWrite'
 import { Crypto } from './crypto'
 import { AccountChangedError } from './keys'
 import {
@@ -35,6 +35,7 @@ import {
   type StopFolder,
   type StopJob,
 } from './sealed'
+import { newSeed } from './seededCopy'
 import type { StashFile } from './types'
 
 /** One share the owner has sent: a kind 30080 record. */
@@ -58,14 +59,24 @@ export interface StopPorts extends WritePorts {
   sendFolderKey(to: { id: string; pubkey: string }, folder: { id: string; name: string }, key: Uint8Array, next?: Uint8Array): Promise<void>
   withdrawShares(ids: string[]): Promise<void>
   /** A new id, key and data for a file; `reissue` are sent the new one before the old one goes. */
-  replaceFile(file: StashFile, reissue: OwnShare[]): Promise<void>
+  replaceFile(file: StashFile, reissue: OwnShare[], seed?: string): Promise<void>
   wait(ms: number): Promise<void>
+  /** This device, the same after a reload. */
+  device: string
 }
 
 export class StopSharingError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'StopSharingError'
+  }
+}
+
+/** Another of the owner's devices is at it. Beside each other they would each make a copy of the same file. */
+export class OtherDeviceError extends StopSharingError {
+  constructor() {
+    super('Another of your devices is finishing this.')
+    this.name = 'OtherDeviceError'
   }
 }
 
@@ -86,6 +97,11 @@ export interface StopProgress {
 export const FILES_PER_PART = 500
 /** A write reads the ring first and is given up after 15 s: whatever began before the closing has landed by then. */
 export const LOOK_AFTER_MS = 60_000
+/** A device at work says so this often, and counts as gone after WORKER_GONE_MS without it. */
+const WORKER_SAYS_MS = 60_000
+export const WORKER_GONE_MS = 180_000
+/** After taking a job, until it is looked at whether another device took it at the same moment. */
+export const CLAIM_SETTLES_MS = 5_000
 /** How often files that changed while the drive was being read are looked for again, before Retry is left to do it. */
 const MISSED_ATTEMPTS = 3
 
@@ -93,6 +109,10 @@ interface OpenFile {
   d: string
   id: string
 }
+
+/** Whether another device is at work on it. Only saves work: clocks differ, so nothing may rest on it. */
+export const isWorkedOnElsewhere = (job: StopJob, device: string): boolean =>
+  !!job.worker && job.worker.device !== device && Math.abs(Date.now() - job.worker.at) < WORKER_GONE_MS
 
 const partName = (folderId: string, n: number) => `${stopJobName(folderId)}:${n}`
 const keyOf = (hex: string) => Crypto.hexToBytes(hex)
@@ -183,7 +203,7 @@ export async function stopSharing(
     }
   }
 
-  const job: StopJob = { folderId, removed: [...new Set(removed)], step: 1, folders: [], keep, kept: [], parts: 0 }
+  const job: StopJob = { folderId, removed: [...new Set(removed)], step: 1, folders: [], keep, kept: [], parts: 0, seed: newSeed(), worker: { device: ports.device, at: Date.now() } }
   const queue = [folderId]
   while (queue.length) {
     const id = queue.shift()!
@@ -210,7 +230,7 @@ export async function stopSharing(
   if (!back || written !== job || back.folders[0]?.next.key !== job.folders[0].next.key) {
     throw new StopSharingError('Stop sharing was started on another device, or could not be saved. Reload and try again.')
   }
-  return continueStop(ports, folderId, onProgress)
+  return goOn(ports, folderId, onProgress)
 }
 
 function replacement(id: string, parentId: string | null, oldD: string, oldKey: Uint8Array): StopFolder {
@@ -243,13 +263,33 @@ export async function finishSwitch(ports: StopPorts, folderId: string): Promise<
   if (job && (job.step === 3 || job.step === 4)) await new Stop(ports, job, snap).stepsBefore(5)
 }
 
-/** Go on with a stop, from where any of the owner's devices left it. */
+/**
+ * Go on with a stop, from where any of the owner's devices left it. Throws
+ * OtherDeviceError while one of them is at work on it.
+ */
 export async function continueStop(ports: StopPorts, folderId: string, onProgress?: (p: StopProgress) => void): Promise<StopResult> {
   await Crypto.init()
+  const ctx = contextOf(ports, await ports.drive())
+  const name = stopJobName(folderId)
+  await updateOwner<StopJob>(ctx, name, (now) => claimed(now, ports.device))
+  // Two devices that took it at the same moment both got here; the later record stands.
+  await ports.wait(CLAIM_SETTLES_MS)
+  const job = await readOwner<StopJob>(ctx, name)
+  if (job && job.worker?.device !== ports.device) throw new OtherDeviceError()
+  return goOn(ports, folderId, onProgress)
+}
+
+function claimed(job: StopJob | null, device: string): StopJob {
+  if (!job) throw new StopSharingError('There is no unfinished "Stop sharing" for this folder.')
+  if (isWorkedOnElsewhere(job, device)) throw new OtherDeviceError()
+  return { ...job, worker: { device, at: Date.now() } }
+}
+
+async function goOn(ports: StopPorts, folderId: string, onProgress?: (p: StopProgress) => void): Promise<StopResult> {
   const first = await ports.drive()
   const job = first.stopJobs.get(folderId)
   if (!job) throw new StopSharingError('There is no unfinished "Stop sharing" for this folder.')
-  return new Stop(ports, job, first).run(onProgress)
+  return new Stop(ports, job, first, true).run(onProgress)
 }
 
 class Stop {
@@ -261,6 +301,8 @@ class Stop {
     private ports: StopPorts,
     private job: StopJob,
     private snap: DriveSnapshot,
+    /** Took the job on. finishSwitch does not: it may not wait, and its steps may be done twice. */
+    private working = false,
   ) {
     this.ctx = contextOf(ports, snap)
   }
@@ -302,9 +344,31 @@ class Stop {
     this.job = await updateOwner<StopJob>(this.ctx, stopJobName(this.job.folderId), (now) => {
       // Withdrawn meanwhile: another device finished it. Writing would bring it back.
       if (!now) throw new StopSharingError('Another device has finished this. Reload to see it.')
-      return change(now)
+      return change(this.working ? claimed(now, this.ports.device) : now)
     })
   }
+
+  /** Say that this device is still at work while `fn` runs: one file can take long. */
+  private async saying<T>(fn: () => Promise<T>): Promise<T> {
+    let said: Promise<void> = Promise.resolve()
+    let lost: OtherDeviceError | null = null
+    const say = () => {
+      said = this.save((job) => job).catch((err) => {
+        if (err instanceof OtherDeviceError) lost = err
+        else console.warn('Stash: could not say that this device is at work', err)
+      })
+    }
+    if (Date.now() - (this.job.worker?.at ?? 0) > WORKER_SAYS_MS) say()
+    const timer = setInterval(say, WORKER_SAYS_MS)
+    try {
+      return await fn()
+    } finally {
+      clearInterval(timer)
+      await said
+      if (lost) this.takenOver = lost
+    }
+  }
+  private takenOver: OtherDeviceError | null = null
 
   private setStep(step: number): Promise<void> {
     return this.save((job) => ({ ...job, step: Math.max(job.step, step) }))
@@ -527,9 +591,7 @@ class Stop {
    */
   private async isGone(kind: number, d: string): Promise<boolean> {
     if (this.snap.tombstones.has(d)) return true
-    const address = `${kind}:${this.ctx.pubkey}:${d}`
-    const deletions = await this.ctx.query([{ kinds: [5], authors: [this.ctx.pubkey], '#a': [address] }])
-    return deletions.some((e) => e.kind === 5 && e.pubkey === this.ctx.pubkey && e.tags.some((t) => t[0] === 'a' && t[1] === address))
+    return isDeletedForGood(this.ctx, kind, d)
   }
 
   /** The same for a file, or its new copy is there and the original is not. */
@@ -564,7 +626,7 @@ class Stop {
             continue
           }
           if (file && this.open.has(d)) {
-            await this.ports.replaceFile(file, shares.filter((s) => s.type === 'file' && s.target === id && !this.isRemovedFrom(file.folder_id as string, s.pubkey)))
+            await this.saying(() => this.ports.replaceFile(file, shares.filter((s) => s.type === 'file' && s.target === id && !this.isRemovedFrom(file.folder_id as string, s.pubkey)), this.job.seed))
           }
           over.add(d)
           this.open.delete(d)
@@ -572,6 +634,8 @@ class Stop {
           if (err instanceof AccountChangedError) throw err
           this.failed.set(id, (err as Error).message)
         }
+        // What is done stays done; the other device goes on from there.
+        if (this.takenOver) throw this.takenOver
       }
       if (over.size) await updateOwner<OpenFile[]>(this.ctx, partName(this.job.folderId, n), (now) => (now ?? []).filter((f) => !over.has(f.d)))
     }
@@ -580,6 +644,9 @@ class Stop {
 
   /** The job itself last: as long as it is there, it is not done. */
   private async finish(): Promise<void> {
+    // Its keys and its seed first: nothing needs them any more. A relay may keep
+    // old versions all the same, so nothing rests on this.
+    await this.save((job) => ({ ...job, folders: [], seed: undefined }))
     const names = [...Array(this.job.parts).keys()].map((n) => partName(this.job.folderId, n))
     const ds = await Promise.all([...names, stopJobName(this.job.folderId)].map((name) => ownerRecordD(this.ctx.rootKey, name)))
     for (const portion of inPortions(ds)) {

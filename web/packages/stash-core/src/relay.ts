@@ -30,9 +30,9 @@ import { RELAY_URL } from './serviceConfig'
 /** When to connect again after the relay closed the connection (it does when it is updated). */
 export const RECONNECT_AFTER_MS = [1000, 2000, 5000]
 /** Up to this much later, by chance: every open tab was closed at the same moment. */
-export /** When a read the relay refused as rate-limited is tried again. */
+export const RECONNECT_SPREAD_MS = 3000
+/** When a read the relay refused as rate-limited is tried again. */
 const READ_AGAIN_AFTER_MS = [2_000, 4_000, 8_000, 16_000]
-const RECONNECT_SPREAD_MS = 3000
 
 /** How long a timed-out publish waits for the relay to say whether it holds the event. */
 export const PUBLISH_VERIFY_TIMEOUT_MS = 5000
