@@ -277,7 +277,8 @@ async function assertFolderOpen(ctx: WriteContext, folderId: string | null): Pro
 /**
  * A folder with a share, or with one being taken back, is not deleted: its key
  * and the list of who has it would be gone, and the files that were in it still
- * open to these people.
+ * open to these people. The same for one inside a folder whose sharing is being
+ * stopped: the stop would write it again, and it would be back, empty.
  */
 export async function assertNotShared(ctx: WriteContext, folderIds: string[]): Promise<void> {
   const changed = await changedSince(ctx)
@@ -285,8 +286,16 @@ export async function assertNotShared(ctx: WriteContext, folderIds: string[]): P
     const shares = changed.get(await ownerRecordD(ctx.rootKey, shareListName(id)))
     const list = shares ? await openOwnerRecord<ShareList>(shares, ctx.rootKey) : ctx.shareLists.get(id)
     if (list && (list.people.length || list.left.length)) throw new FolderSharedError(id, 'This folder, or one in it, is shared, or files that were in it are still open to somebody. Nothing was deleted; stop sharing it first.')
-    const stop = (await readOwner<StopJob>(ctx, stopJobName(id)))
-    if (stop) throw new FolderSharedError(id, 'Sharing of this folder, or of one in it, is being stopped. Nothing was deleted; finish that first.')
+  }
+  // Any stop that was listed too: the folder may have been moved out of it since it began.
+  const near = new Set([...folderIds, ...folderIds.flatMap((id) => wayTo(ctx, id) ?? []), ...ctx.stopJobs.keys()])
+  for (const id of near) {
+    const stop = await readOwner<StopJob>(ctx, stopJobName(id))
+    if (!stop) continue
+    if (folderIds.includes(id)) throw new FolderSharedError(id, 'Sharing of this folder, or of one in it, is being stopped. Nothing was deleted; finish that first.')
+    if (folderIds.some((f) => wayTo(ctx, f)?.includes(id) || stop.folders.some((x) => x.id === f))) {
+      throw new FolderSharedError(id, 'The folder to delete is inside one whose sharing is just being stopped. Nothing was deleted. Try again when that is finished.')
+    }
   }
 }
 

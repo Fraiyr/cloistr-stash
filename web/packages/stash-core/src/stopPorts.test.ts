@@ -124,12 +124,12 @@ vi.mock('./keys', async (orig) => {
 
 import { Crypto } from './crypto'
 import { loadOwnDrive, type DriveSnapshot } from './drive'
-import { createFolder, updateFile, withNewVersion } from './driveWrite'
+import { assertNotShared, createFolder, updateFile, withNewVersion } from './driveWrite'
 import { Keys } from './keys'
 import { Relay } from './relay'
 import { moveFile } from './operations'
 import { SEALED_FILE_KIND, ringD, sealRing, openRing } from './sealed'
-import { permanentDeleteFile, renameFile } from './operations'
+import { deleteFolders, permanentDeleteFile, renameFile } from './operations'
 import { openOwnerRecord, ownerRecordD, stopJobName, type StopJob } from './sealed'
 import { fileRef, forgetDrive, rememberDrive, writeContext } from './sealedDrive'
 import { SHARE_KIND, Sharing, type DecryptedIncomingShare } from './sharing'
@@ -281,6 +281,67 @@ describe('stop sharing, with the real relay, file server and signer code', () =>
       await assertStopped()
     }
   }, 120_000)
+
+  // cloistr-audit, 2027-01-02: it was deleted, and back afterwards, empty.
+  it('a subfolder not shared by itself is not deleted while the stop of the folder above stands, wherever that is', async () => {
+    const C = '3'.repeat(32)
+    const withC = async () => {
+      await scene()
+      await createFolder(await writeContext(), { id: C, name: 'C', parentId: A })
+      await load()
+      await uploadFiles([new File(['contents of c1'], 'c1')], { folderId: C } as never)
+      await load()
+    }
+    await withC()
+    let steps = 0
+    hook.after = async () => void steps++
+    await stopSharing(await ports(), A, [ALICE])
+    let refused = 0
+    for (let n = 1; n < steps; n += 2) {
+      hook.after = null
+      await withC()
+      let left = n
+      hook.after = async () => {
+        if (--left <= 0) throw new Stopped('the tab was closed')
+      }
+      await stopSharing(await ports(), A, [ALICE]).catch(() => null)
+      hook.after = null
+      otherDevice()
+      const drive = await load()
+      if (!drive.stopJobs.has(A)) continue // not begun, or done
+      refused++
+      const before = relay.events.length
+      const err = await deleteFolders([C], drive).catch((e) => e)
+      expect(err, `stopped after ${n}`).toMatchObject({ name: 'FolderSharedError', folderId: A })
+      expect(err.message).toBe('The folder to delete is inside one whose sharing is just being stopped. Nothing was deleted. Try again when that is finished.')
+      expect(relay.events).toHaveLength(before)
+      expect(await continueStop(await ports(), A), `stopped after ${n}`).toMatchObject({ done: true })
+      await deleteFolders([C], await load())
+      otherDevice()
+      const after = await load()
+      expect(after.folders.map((f) => f.id), `stopped after ${n}`).not.toContain(C)
+      expect(named(after, 'c1').deleted_at).toBeTruthy()
+    }
+    expect(refused).toBeGreaterThan(20)
+  }, 120_000)
+
+  it('nor one that was moved out of that folder since the stop began; one beside it is deleted', async () => {
+    const C = '3'.repeat(32)
+    const D = '4'.repeat(32)
+    for (const [id, parentId] of [[C, A], [D, null]] as const) {
+      await createFolder(await writeContext(), { id, name: id[0], parentId })
+      await load()
+    }
+    hook.refuseDelete = true
+    expect(await stopSharing(await ports(), A, [ALICE])).toMatchObject({ done: false })
+    hook.refuseDelete = false
+    await load()
+    const ctx = await writeContext()
+    ctx.parents.set(C, null)
+    await expect(assertNotShared(ctx, [C])).rejects.toMatchObject({ name: 'FolderSharedError', folderId: A })
+    await deleteFolders([D], await load())
+    expect((await load()).folders.map((f) => f.id)).not.toContain(D)
+  })
 
   it('with the file server away it is not done, the old data stays, and Retry finishes it', async () => {
     hook.refuseDelete = true
