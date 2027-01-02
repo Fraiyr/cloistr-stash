@@ -693,6 +693,9 @@ export function FileBrowser({ account }: { account: string | null }) {
         )}
       </div>
 
+      {view === 'trash' && !empty && (
+        <p className="fb-note">Files stay in Trash until you delete them for good. Until then they still use your storage.</p>
+      )}
       {empty && <div className="fb-status fb-empty">{emptyMessage}</div>}
 
       {/*
