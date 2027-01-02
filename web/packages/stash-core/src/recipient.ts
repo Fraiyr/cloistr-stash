@@ -23,3 +23,9 @@ export function recipientHex(input: string): string {
   }
   throw new InvalidRecipientError()
 }
+
+/** A key as people know it, shortened for a list; the whole one belongs in the title. */
+export function shortNpub(pubkey: string): string {
+  const npub = nip19.npubEncode(pubkey)
+  return `${npub.slice(0, 12)}…${npub.slice(-6)}`
+}

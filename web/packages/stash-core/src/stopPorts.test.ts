@@ -119,10 +119,12 @@ import { loadOwnDrive, type DriveSnapshot } from './drive'
 import { createFolder, updateFile, withNewVersion } from './driveWrite'
 import { Keys } from './keys'
 import { Relay } from './relay'
+import { moveFile } from './operations'
+import { SEALED_FILE_KIND, ringD, sealRing, openRing } from './sealed'
 import { fileRef, forgetDrive, rememberDrive, writeContext } from './sealedDrive'
 import { SHARE_KIND, Sharing, type DecryptedIncomingShare } from './sharing'
 import { UnreadableSharesError, stopPorts } from './stopPorts'
-import { continueStop, shareFolderWith, stopSharing, type StopPorts } from './stopSharing'
+import { CannotOpenAllError, continueStop, deleteLocked, reencryptMovedOut, shareFolderWith, stopSharing, stopStatus, type StopPorts } from './stopSharing'
 import type { StashFile } from './types'
 import { uploadFiles } from './upload'
 
@@ -403,5 +405,78 @@ describe('stop sharing, with the real relay, file server and signer code', () =>
     expect((await Sharing.browseSharedFolder(ME, A, now!.key)).files.map((f) => f.name).sort()).toEqual(['a1', 'a2'])
     hook.as = ALICE
     expect(await Sharing.currentFolderKey(alice)).toBeNull()
+  })
+})
+
+describe('what the dialogs do around it', () => {
+  it('a file moved out and re-encrypted: closed to the people of the folder, open to one it was shared with by itself', async () => {
+    const before = await load()
+    const a1 = named(before, 'a1')
+    const kept = before.fileKeys.get(a1.id!)!
+    await Sharing.shareFile(a1, CAROL)
+    await moveFile(a1, '')
+    expect((await load()).shareLists.get(A)!.left.map((l) => l.people)).toEqual([[ALICE, BOB]])
+    // Still open: the keys they have open the data that is stored.
+    expect(await Crypto.decryptFile(blobs.get(a1.sha256)!, kept)).toBeTruthy()
+
+    await reencryptMovedOut(await ports(), a1.d as string)
+    const drive = await load()
+    expect(drive.shareLists.get(A)!.left).toEqual([])
+    expect(named(drive, 'a1').folder_id).toBe('')
+    for (const bytes of blobs.values()) expect(await Crypto.decryptFile(bytes, kept).catch(() => null)).toBeNull()
+    expect(await opens(ALICE)).toEqual(['a2', 'b1'])
+    expect(await opens(BOB)).toEqual(['a2', 'b1'])
+    expect(await opens(CAROL)).toEqual(['a1', 'b1'])
+  })
+
+  it('says how many files are still open, and nothing once it is finished', async () => {
+    expect(await stopStatus(await ports(), A)).toBeNull()
+    hook.refuseDelete = true
+    await stopSharing(await ports(), A, [ALICE])
+    expect(await stopStatus(await ports(), A)).toMatchObject({ open: 3, job: { removed: [ALICE] } })
+    hook.refuseDelete = false
+    await continueStop(await ports(), A)
+    expect(await stopStatus(await ports(), A)).toBeNull()
+  })
+
+  /** A file's record nobody can open any more. */
+  const lock = (file: StashFile) => {
+    const ev = relay.events.find((e) => e.kind === SEALED_FILE_KIND && dOf(e) === file.d)!
+    store(sign({ ...ev, created_at: ev.created_at + 1, content: `${ev.content.slice(0, -8)}AAAAAAA=` }))
+  }
+
+  it('a file that cannot be read: not shared without a word; it holds a stop open, and deleting it ends that', async () => {
+    const a2 = named(await load(), 'a2')
+    lock(a2)
+    const refused = await shareFolderWith(await ports(), A, CAROL).catch((e) => e)
+    expect(refused).toBeInstanceOf(CannotOpenAllError)
+    expect(refused.ids).toEqual([a2.d])
+    expect((await load()).shareLists.get(A)!.people.map((p) => p.pubkey)).toEqual([ALICE, BOB])
+    await shareFolderWith(await ports(), A, CAROL, refused.ids)
+    expect((await load()).shareLists.get(A)!.people.map((p) => p.pubkey)).toEqual([ALICE, BOB, CAROL])
+
+    expect(await stopSharing(await ports(), A, [ALICE])).toMatchObject({ done: false, open: 1 })
+    await expect(deleteLocked(await ports(), named(await load(), 'a1').d as string)).rejects.toThrow('can be opened now')
+    await deleteLocked(await ports(), a2.d as string)
+    expect(await continueStop(await ports(), A)).toMatchObject({ done: true })
+    expect((await load()).unreadable).toEqual([])
+  })
+
+  it('a file that fell out of the folder\'s ring opens for the next person it is shared with', async () => {
+    const drive = await load()
+    const key = drive.folderKeys.get(B)!
+    const at = await ringD(key, B)
+    const old = relay.events.find((e) => dOf(e) === at)!
+    const ring = await openRing(old, key, B)
+    store(sign({ ...(await sealRing({ folderKey: key, folderId: B, ...ring, files: [] })), created_at: old.created_at + 1 }))
+    expect(await opens(CAROL)).toEqual([])
+    await shareFolderWith(await ports(), B, BOB)
+    expect(await opens(CAROL)).toEqual(['b1'])
+  })
+
+  it('not with yourself, and not while part of the drive is unsealed', async () => {
+    await expect(shareFolderWith(await ports(), A, ME)).rejects.toThrow('yours already')
+    store(sign({ kind: 30078, created_at: 5, tags: [['d', 'old'], ['x', 'e'.repeat(64)]], content: '{"name":"old.txt"}' }))
+    await expect(shareFolderWith(await ports(), A, CAROL)).rejects.toThrow('whole Stash has to be sealed first')
   })
 })

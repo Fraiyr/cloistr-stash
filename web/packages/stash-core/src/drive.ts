@@ -43,6 +43,8 @@ export interface UnreadableItem {
   kind: number
   d: string
   reason: string
+  /** The folder whose ring names it ('' = the root); absent when no ring that opens does. */
+  in?: string
 }
 
 export interface DriveSnapshot {
@@ -234,7 +236,7 @@ async function walkRings(
 ): Promise<void> {
   const queue = [...start]
   const seen = new Set<string>()
-  const pendingFiles: RingEntry[] = []
+  const pendingFiles: (RingEntry & { in: string })[] = []
 
   while (queue.length) {
     const c = queue.shift()!
@@ -248,7 +250,7 @@ async function walkRings(
     try {
       ring = await opener.ring(ringEv, c.key, c.id)
     } catch (err) {
-      snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d: rd, reason: (err as Error).message })
+      snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d: rd, reason: (err as Error).message, in: c.id })
       continue
     }
     for (const t of ring.tombstones) tombstoned.add(t.d)
@@ -273,10 +275,10 @@ async function walkRings(
         snap.folderKeys.set(meta.id, f.key)
         queue.push({ id: meta.id, key: f.key })
       } catch (err) {
-        snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d: f.d, reason: (err as Error).message })
+        snap.unreadable.push({ kind: SEALED_FOLDER_KIND, d: f.d, reason: (err as Error).message, in: c.id })
       }
     }
-    pendingFiles.push(...ring.files)
+    pendingFiles.push(...ring.files.map((f) => ({ ...f, in: c.id })))
   }
 
   // Files after every ring is open, so a tombstone in any ring applies.
@@ -297,7 +299,7 @@ async function walkRings(
       if (m.id !== f.id) throw new Error('file id differs from its ring entry')
       pushSealedFile(snap, ev, f.d, f.key, m)
     } catch (err) {
-      snap.unreadable.push({ kind: SEALED_FILE_KIND, d: f.d, reason: (err as Error).message })
+      snap.unreadable.push({ kind: SEALED_FILE_KIND, d: f.d, reason: (err as Error).message, in: f.in })
     }
   }
 }

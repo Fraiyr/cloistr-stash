@@ -12,7 +12,7 @@
 
 import { inPortions, repeatOnTimeout } from './deletions'
 import type { DriveSnapshot } from './drive'
-import { after, deletion, latest, readOwner, rewrite, updateOwner, updateRing, updateShareList, type WriteContext, type WritePorts } from './driveWrite'
+import { after, deleteFile, deletion, latest, readOwner, rewrite, updateOwner, updateRing, updateShareList, type WriteContext, type WritePorts } from './driveWrite'
 import { Crypto } from './crypto'
 import { AccountChangedError } from './keys'
 import {
@@ -35,6 +35,7 @@ import {
   type StopFolder,
   type StopJob,
 } from './sealed'
+import { foldersFrom, isFullySealed } from './folderAccess'
 import type { StashFile } from './types'
 
 /** One share the owner has sent: a kind 30080 record. */
@@ -132,11 +133,34 @@ function assertNoOpenStop(snap: DriveSnapshot, ctx: WriteContext, folderId: stri
   }
 }
 
-/** Share a folder of a sealed drive with one person. Sharing again sends the key again. */
-export async function shareFolderWith(ports: StopPorts, folderId: string, pubkey: string): Promise<void> {
+/** Items in a folder that nobody, the owner included, can open (F3). Nothing was shared. */
+export class CannotOpenAllError extends StopSharingError {
+  /** Their record ids. Their names are locked with them. */
+  constructor(readonly ids: string[]) {
+    super(`${ids.length === 1 ? '1 item' : `${ids.length} items`} in this folder cannot be opened, so the person will not see ${ids.length === 1 ? 'it' : 'them'}.`)
+    this.name = 'CannotOpenAllError'
+  }
+}
+
+/**
+ * Share a folder of a sealed drive with one person, to read. Sharing again sends
+ * the key again. `agreed`: items that cannot be opened and are left out (F3).
+ */
+export async function shareFolderWith(ports: StopPorts, folderId: string, pubkey: string, agreed: readonly string[] = []): Promise<void> {
+  if (pubkey === ports.pubkey) throw new StopSharingError('This folder is yours already.')
   const snap = await ports.drive()
   const ctx = contextOf(ports, snap)
   assertNoOpenStop(snap, ctx, folderId)
+  // Half sealed is not sealed: what is not yet would be missing for the person (F18).
+  if (!isFullySealed(snap)) throw new StopSharingError('To share folders, your whole Stash has to be sealed first.')
+  const inside = foldersFrom(snap, folderId)
+  const locked = snap.unreadable.filter((u) => u.in !== undefined && inside.has(u.in) && !agreed.includes(u.d)).map((u) => u.d)
+  if (locked.length) throw new CannotOpenAllError(locked)
+  // A file whose ring entry was lost opens for the owner only, until it is back in the ring.
+  for (const file of snap.files.filter((f) => f.in_no_ring && inside.has(f.folder_id as string))) {
+    const entry: RingEntry = { d: file.d as string, id: file.id!, key: snap.fileKeys.get(file.id!)! }
+    await updateRing(ctx, file.folder_id as string, (r) => ({ ...r, files: [...r.files.filter((x) => x.d !== entry.d), entry] }))
+  }
   // On the list first: a share that is not on it could not be taken back.
   const mine = { pubkey, since: Math.floor(Date.now() / 1000), share: randomD() }
   await updateShareList(ctx, folderId, (l) => (l.people.some((p) => p.pubkey === pubkey) ? l : { ...l, people: [...l.people, mine] }))
@@ -230,6 +254,45 @@ function keepsOwn(ctx: WriteContext, job: StopJob, folderId: string, person: str
     if (job.keep[id]?.includes(person)) return true
   }
   return false
+}
+
+/** How far a stop is: how many files the removed people can still open (F12). Reads only. */
+export async function stopStatus(ports: StopPorts, folderId: string): Promise<{ job: StopJob; open: number } | null> {
+  const snap = await ports.drive()
+  const job = snap.stopJobs.get(folderId)
+  return job ? { job, open: (await openInStop(contextOf(ports, snap), job)).length } : null
+}
+
+/**
+ * Give a file that was moved out of shared folders a new key, so that the people
+ * of those folders can no longer open it (F5). Others it was shared with by
+ * itself keep it.
+ */
+export async function reencryptMovedOut(ports: StopPorts, fileD: string): Promise<void> {
+  await Crypto.init()
+  const snap = await ports.drive()
+  const ctx = contextOf(ports, snap)
+  const file = snap.files.find((f) => f.d === fileD)
+  if (!file) throw new StopSharingError('This file is not in the loaded drive; reload and try again.')
+  const open = [...snap.shareLists].filter(([, l]) => l.left.some((x) => x.d === fileD))
+  for (const id of [...open.map(([folderId]) => folderId), ...(file.folder_id ? [file.folder_id as string] : [])]) assertNoOpenStop(snap, ctx, id)
+  const lose = new Set(open.flatMap(([, l]) => l.left.find((x) => x.d === fileD)!.people))
+  const shares = (await ports.ownShares()).filter((s) => s.type === 'file' && s.target === file.id)
+  await ports.replaceFile(file, shares.filter((s) => !lose.has(s.pubkey)))
+  // Whoever loses it must not keep a record of it that opens nothing.
+  const gone = shares.filter((s) => lose.has(s.pubkey)).map((s) => s.id)
+  if (gone.length) await ports.withdrawShares(gone)
+}
+
+/**
+ * Delete a file that nobody can open for good: the way out when it keeps a stop
+ * from finishing (F13). Its stored data stays: only its record said where it is.
+ */
+export async function deleteLocked(ports: StopPorts, d: string): Promise<void> {
+  const snap = await ports.drive()
+  const item = snap.unreadable.find((u) => u.d === d && u.kind === SEALED_FILE_KIND && u.in !== undefined)
+  if (!item) throw new StopSharingError('This file can be opened now, or is gone already. Reload to see it.')
+  await deleteFile(contextOf(ports, snap), { d }, item.in || null)
 }
 
 /**

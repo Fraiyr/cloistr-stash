@@ -95,6 +95,14 @@ export class SealedWriteError extends Error {
   }
 }
 
+/** Not deleted: somebody has access to this folder, or to files that were in it (F21). `folderId` is where to stop sharing. */
+export class FolderSharedError extends SealedWriteError {
+  constructor(readonly folderId: string, message: string) {
+    super(message)
+    this.name = 'FolderSharedError'
+  }
+}
+
 const now = () => Math.floor(Date.now() / 1000)
 
 /** The container's key: the root container for '' or null, else the folder's key from the rings. */
@@ -276,9 +284,9 @@ export async function assertNotShared(ctx: WriteContext, folderIds: string[]): P
   for (const id of folderIds) {
     const shares = changed.get(await ownerRecordD(ctx.rootKey, shareListName(id)))
     const list = shares ? await openOwnerRecord<ShareList>(shares, ctx.rootKey) : ctx.shareLists.get(id)
-    if (list && (list.people.length || list.left.length)) throw new SealedWriteError('This folder, or one in it, is shared, or files that were in it are still open to somebody. Nothing was deleted; stop sharing it first.')
+    if (list && (list.people.length || list.left.length)) throw new FolderSharedError(id, 'This folder, or one in it, is shared, or files that were in it are still open to somebody. Nothing was deleted; stop sharing it first.')
     const stop = (await readOwner<StopJob>(ctx, stopJobName(id)))
-    if (stop) throw new SealedWriteError('Sharing of this folder, or of one in it, is being stopped. Nothing was deleted; finish that first.')
+    if (stop) throw new FolderSharedError(id, 'Sharing of this folder, or of one in it, is being stopped. Nothing was deleted; finish that first.')
   }
 }
 

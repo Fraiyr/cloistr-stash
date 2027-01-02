@@ -52,6 +52,12 @@ import { readFileBytes } from '@cloistr/stash-core/fileKey'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
 import { BlobUseUnknownError, hashesInUse, MayBeUsedError, signerAnswers } from '@cloistr/stash-core/blobUse'
 import type { AnywayOffer } from '../components/RemoveAnywayDialog'
+import type { MoveOutOffer } from '../components/MoveOutDialog'
+import type { ManagedFolder } from '../components/FolderAccessModal'
+import type { DriveSnapshot } from '@cloistr/stash-core/drive'
+import { FolderSharedError } from '@cloistr/stash-core/driveWrite'
+import { FolderClosedError } from '@cloistr/stash-core/sealed'
+import { enteringBy, leavingBy, peopleIn } from '@cloistr/stash-core/folderAccess'
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
 import { withAccess, type RecentEntry } from './recent'
@@ -93,6 +99,15 @@ export interface StashContextValue {
    * failure, or the signer does not answer: then a retry may be all it needs.
    */
   offerRemoveAnyway: (err: unknown, run: Resume, also?: string) => Promise<boolean>
+
+  /** The drive as last listed: who its folders are shared with, and stops not finished. */
+  drive: DriveSnapshot | null
+  /** A move out of a shared folder, waiting for what to do about its people. */
+  moveOutOffer: MoveOutOffer | null
+  setMoveOutOffer: (offer: MoveOutOffer | null) => void
+  /** The folder whose access is on screen. */
+  managedFolder: ManagedFolder | null
+  manageFolderAccess: (folder: ManagedFolder | null) => void
 
   // Data
   files: StashFile[]
@@ -226,7 +241,7 @@ export const StashContext = createContext<StashContextValue | null>(null)
 
 /** An edit that could not load the current record changed nothing; say so, so the user knows a retry is safe. */
 function editFailure(err: unknown, fallback: string): string {
-  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError, MayBeUsedError, BlobUseUnknownError]
+  const plain = [EventUnavailableError, FolderContentsUnknownError, FolderNotListedError, MayBeUsedError, BlobUseUnknownError, FolderClosedError]
   return plain.some((c) => err instanceof c) ? (err as Error).message : fallback
 }
 
@@ -282,6 +297,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const [files, setFiles] = useState<StashFile[]>([])
   const [folders, setFolders] = useState<StashFolder[]>([])
   const [folderTreeData, setFolderTreeData] = useState<StashFolder[]>([])
+  const [drive, setDrive] = useState<DriveSnapshot | null>(null)
+  const [moveOutOffer, setMoveOutOffer] = useState<MoveOutOffer | null>(null)
+  const [managedFolder, manageFolderAccess] = useState<ManagedFolder | null>(null)
   const [unverifiedFolders, setUnverifiedFolders] = useState<ReadonlySet<string>>(() => new Set())
   const [specialFiles, setSpecialFiles] = useState<StashFile[]>([])
   const [currentFolderId, setCurrentFolderId] = useState('')
@@ -394,6 +412,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       // Switched account while this loaded: the new account's load fills the screen.
       if (authPort.pubkey !== pubkey) return
 
+      setDrive(drive)
       setFolders(loadedFolders)
       setFiles(visibleFiles)
       setStrandedCount({ files: strandedFiles(drive).filter(isVisibleFile).length, folders: strandedFolders(drive).length })
@@ -497,6 +516,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const drive = await fetchDrive(pubkey)
       const tree = drive.folders
       if (authPort.pubkey !== pubkey) return // switched account while this loaded
+      setDrive(drive)
       treeRef.current = tree
       treeFailedRef.current = false
       setFolderTreeData(tree)
@@ -754,6 +774,13 @@ export function StashProvider({ children }: { children: ReactNode }) {
     return true
   }
 
+  /** A shared folder is not deleted: show where to stop sharing it (specs/folder-sharing, F21). */
+  const refusedAsShared = (err: unknown) => {
+    if (!(err instanceof FolderSharedError)) return false
+    manageFolderAccess({ id: err.folderId, notice: err.message })
+    return true
+  }
+
   const deleteFolder = useCallback(
     async (folderId: string, agreed: readonly string[] = []) => {
       setLoading(true)
@@ -763,6 +790,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
         await Promise.all([reloadCurrentView(), loadFolderTree()])
       } catch (err) {
         console.error('deleteFolder failed', err)
+        if (refusedAsShared(err)) return
         if (await offerDeleteAnyway(err, [folderId], (ok) => deleteFolder(folderId, ok)).catch(() => false)) return
         failAction(editFailure(err, 'Could not finish deleting the folder. Any of its files already moved are in Trash.'))
         await reloadCurrentView()
@@ -797,6 +825,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
+      if (refusedAsShared(err)) return
       if (await offerDeleteAnyway(err, folderIds, (ok) => deleteSelected(ok)).catch(() => false)) return
       failAction(editFailure(err, 'Could not finish deleting. Anything already moved is in Trash.'))
       await reloadCurrentView()
@@ -805,35 +834,74 @@ export function StashProvider({ children }: { children: ReactNode }) {
     }
   }, [selectedFiles, selectedFolders, files, specialFiles, clearSelection, reloadCurrentView, loadFolderTree])
 
-  // Move every selected file to targetFolderId. Folders in the selection are
-  // not moved (no folder-move operation exists). Mirrors deleteSelected's
-  // throttling pattern to respect relay rate limits.
-  const moveSelected = useCallback(
-    async (targetFolderId: string) => {
-      const shas = [...selectedFiles]
-      if (shas.length === 0) return
-
-      setLoading(true)
-      setError(null)
-      try {
-        const pool = [...files, ...specialFiles]
-        for (const sha of shas) {
-          const file = pool.find((f) => f.sha256 === sha)
-          if (file) {
+  /**
+   * Move files, throttled as deleteSelected is. Out of a shared folder it asks
+   * first: the people of that folder can open them after the move as well,
+   * unless they are re-encrypted (specs/folder-sharing, F4 and F5).
+   */
+  const moveFiles = useCallback(
+    async (list: StashFile[], targetFolderId: string, failed: string, onMoved?: () => void) => {
+      const account = authPort.pubkey
+      const move = async (drive: DriveSnapshot, reencrypt: boolean) => {
+        setLoading(true)
+        setError(null)
+        try {
+          for (const [i, file] of list.entries()) {
+            if (i > 0) await delay(RELAY_THROTTLE_MS)
             await opMoveFile(file, targetFolderId)
-            await delay(RELAY_THROTTLE_MS)
+            const destination = targetFolderId ? (drive.folders.find((f) => f.id === targetFolderId)?.name ?? 'folder') : 'My Files'
+            logActivity('move', { name: file.name ?? 'file', destination })
           }
+          onMoved?.()
+          if (list.some((f) => enteringBy(drive, f, targetFolderId).length)) {
+            const n = peopleIn(drive, targetFolderId)
+            toastRef.current.info(`${n === 1 ? '1 person' : `${n} people`} can open files in this folder.`)
+          }
+          let open = 0
+          if (reencrypt) {
+            const [{ stopPorts }, { reencryptMovedOut }] = await Promise.all([import('@cloistr/stash-core/stopPorts'), import('@cloistr/stash-core/stopSharing')])
+            for (const file of list.filter((f) => leavingBy(drive, f, targetFolderId).length)) {
+              if (authPort.pubkey !== account) return
+              await reencryptMovedOut(await stopPorts(), file.d as string).catch((err) => {
+                console.error('re-encrypting a moved file failed', err)
+                open++
+              })
+            }
+          }
+          if (open) failAction(`Moved, but ${countFiles(open)} could not be re-encrypted and can still be opened by the people of the shared folder. “Manage access” of that folder lists ${open === 1 ? 'it' : 'them'}, to try again.`)
+        } catch (err) {
+          console.error('moving failed', err)
+          failAction(editFailure(err, failed))
+        } finally {
+          if (authPort.pubkey === account) await reloadCurrentView()
+          setLoading(false)
         }
-        clearSelection()
-        await reloadCurrentView()
+      }
+      try {
+        const drive = await fetchDrive(account ?? '')
+        if (authPort.pubkey !== account) return
+        const leaving = new Map(list.flatMap((f) => leavingBy(drive, f, targetFolderId)).map((f) => [f.id, f]))
+        if (leaving.size === 0) return await move(drive, false)
+        setMoveOutOffer({ names: list.map((f) => f.name ?? 'file'), leaving: [...leaving.values()], run: busyWhileRunning((reencrypt: boolean) => move(drive, reencrypt)) })
       } catch (err) {
-        console.error('moveSelected failed', err)
-        failAction(editFailure(err, 'Failed to move selection'))
-      } finally {
-        setLoading(false)
+        // Without the listing nobody can say who else could open them.
+        console.error('moving failed', err)
+        failAction(editFailure(err, failed))
       }
     },
-    [selectedFiles, files, specialFiles, clearSelection, reloadCurrentView],
+    [reloadCurrentView, failAction],
+  )
+
+  // Move every selected file to targetFolderId. Folders in the selection are
+  // not moved (no folder-move operation exists).
+  const moveSelected = useCallback(
+    async (targetFolderId: string) => {
+      const pool = [...files, ...specialFiles]
+      const list = [...selectedFiles].flatMap((sha) => pool.find((f) => f.sha256 === sha) ?? [])
+      if (list.length === 0) return
+      await moveFiles(list, targetFolderId, 'Failed to move selection', clearSelection)
+    },
+    [selectedFiles, files, specialFiles, clearSelection, moveFiles],
   )
 
   const restoreFile = useCallback(
@@ -929,23 +997,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
   )
 
   const moveFile = useCallback(
-    async (file: StashFile, targetFolderId: string) => {
-      setError(null)
-      try {
-        await opMoveFile(file, targetFolderId)
-        const destination = targetFolderId
-          ? (treeRef.current.find((f) => f.id === targetFolderId)?.name ?? 'folder')
-          : 'My Files'
-        logActivity('move', { name: file.name ?? 'file', destination })
-        await reloadCurrentView()
-      } catch (err) {
-        console.error('moveFile failed', err)
-        failAction(editFailure(err, 'Failed to move file'))
-      }
-    },
-    [reloadCurrentView],
+    (file: StashFile, targetFolderId: string) => moveFiles([file], targetFolderId, 'Failed to move file'),
+    [moveFiles],
   )
-
 
   const copyFile = useCallback(
     async (file: StashFile, targetFolderId: string | null) => {
@@ -1262,6 +1316,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setFolders([])
     setSpecialFiles([])
     setFolderTreeData([])
+    setDrive(null)
+    setMoveOutOffer(null)
+    manageFolderAccess(null)
     setUploadItems([])
     setStrandedCount({ files: 0, folders: 0 })
     setStrandedFolderIds(new Set())
@@ -1403,6 +1460,11 @@ export function StashProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<StashContextValue>(
     () => ({
+      drive,
+      moveOutOffer,
+      setMoveOutOffer,
+      managedFolder,
+      manageFolderAccess,
       files,
       folders,
       folderTreeData,
@@ -1482,6 +1544,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       setSortPrefs,
     }),
     [
+      drive,
+      moveOutOffer,
+      managedFolder,
       files,
       folders,
       folderTreeData,

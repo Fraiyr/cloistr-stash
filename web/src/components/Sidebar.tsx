@@ -240,6 +240,8 @@ function FolderTreeNode({
   currentFolderId: string
   onNavigate: (id: string) => void
 }) {
+  const { drive } = useStash()
+  const shared = !!drive?.shareLists.get(folder.id)?.people.length
   const hasChildren = (childrenByParent.get(folder.id)?.length ?? 0) > 0
   const [expanded, setExpanded] = useState(false)
 
@@ -260,6 +262,7 @@ function FolderTreeNode({
         )}
         <button type="button" className="folder-tree-name" onClick={() => onNavigate(folder.id)}>
           📁 {folder.name}
+          {shared && <span className="fb-shared">Shared</span>}
         </button>
       </div>
       {hasChildren && expanded && (

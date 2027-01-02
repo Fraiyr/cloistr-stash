@@ -74,7 +74,7 @@ describe('FileBrowser context menus', () => {
   it('folder context menus include every action the folder card offers', () => {
     const builder = SOURCE.slice(
       SOURCE.indexOf('const folderMenuItems'),
-      SOURCE.indexOf('const folderMenuItems') + 800,
+      SOURCE.indexOf('const folderMenuItems') + 1500,
     )
     for (const action of ['Open', 'Rename', 'Customize', 'Delete']) {
       expect(builder, `folderMenuItems is missing ${action}`).toContain(`'${action}'`)

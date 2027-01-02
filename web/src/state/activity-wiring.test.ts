@@ -24,7 +24,7 @@ describe('every logged action writes to the activity log', () => {
     ['renameFile', 'rename'],
     ['renameFolder', 'folder_rename'],
     ['deleteFile', 'delete'],
-    ['moveFile', 'move'],
+    ['moveFiles', 'move'], // moveFile and moveSelected go through it (action-errors.test.ts)
   ])('%s logs %s', (fn, type) => {
     expect(callback(fn)).toContain(`logActivity('${type}'`)
   })

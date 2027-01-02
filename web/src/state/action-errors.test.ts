@@ -18,8 +18,8 @@ function callback(name: string): string {
 }
 
 const ACTIONS = [
-  'deleteFile', 'deleteFolder', 'deleteSelected', 'moveSelected', 'restoreFile',
-  'permanentDeleteFile', 'emptyTrash', 'renameFile', 'renameFolder', 'moveFile',
+  'deleteFile', 'deleteFolder', 'deleteSelected', 'moveFiles', 'restoreFile',
+  'permanentDeleteFile', 'emptyTrash', 'renameFile', 'renameFolder',
   'copyFile', 'setFileTags', 'uploadDirectory',
 ]
 
@@ -28,6 +28,10 @@ describe('a failed action keeps the file list on screen', () => {
     const body = callback(name)
     expect(body, `${name} still replaces the list with an error`).not.toMatch(/setError\((?!null\))/)
     expect(body, `${name} no longer tells the user it failed`).toContain('failAction(')
+  })
+
+  it.each(['moveFile', 'moveSelected'])('%s moves through moveFiles, which reports', (name) => {
+    expect(callback(name)).toContain('moveFiles(')
   })
 
   it('failAction shows an error toast', () => {

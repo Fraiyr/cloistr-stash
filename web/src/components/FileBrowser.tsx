@@ -20,6 +20,10 @@ import { EditorModal } from './EditorModal'
 import { KeptTextList } from './KeptTextList'
 import { RemoveAnywayDialog } from './RemoveAnywayDialog'
 import { StrandedNote } from './StrandedNote'
+import { ShareFolderModal } from './ShareFolderModal'
+import { FolderAccessModal } from './FolderAccessModal'
+import { MoveOutDialog } from './MoveOutDialog'
+import { StopSharingNotice } from './StopSharingNotice'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
 import { PreviewModal } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
@@ -104,7 +108,10 @@ export function FileBrowser({ account }: { account: string | null }) {
     unverifiedFolders,
     linked,
     linkedDone,
+    drive,
+    manageFolderAccess,
   } = useStash()
+  const isShared = (folderId: string) => !!drive?.shareLists.get(folderId)?.people.length
   const [viewMode, setViewModeState] = useState<ViewMode>(readViewMode)
   const setViewMode = (mode: ViewMode) => {
     setViewModeState(mode)
@@ -119,6 +126,7 @@ export function FileBrowser({ account }: { account: string | null }) {
   const [copyTarget, setCopyTarget] = useState<StashFile | null>(null)
   const [tagsTarget, setTagsTarget] = useState<StashFile | null>(null)
   const [shareTarget, setShareTarget] = useState<StashFile | null>(null)
+  const [shareFolderId, setShareFolderId] = useState<string | null>(null)
   const [manageSharesTarget, setManageSharesTarget] = useState<StashFile | null>(null)
   const [versionTarget, setVersionTarget] = useState<StashFile | null>(null)
   const [editorTarget, setEditorTarget] = useState<StashFile | null>(null)
@@ -267,6 +275,9 @@ export function FileBrowser({ account }: { account: string | null }) {
       />
       <CommentsModal file={commentsTarget} onClose={() => setCommentsTarget(null)} />
       <RemoveAnywayDialog />
+      <ShareFolderModal folderId={shareFolderId} onClose={() => setShareFolderId(null)} />
+      <FolderAccessModal onShare={setShareFolderId} />
+      <MoveOutDialog />
       <PublishModal file={publishTarget} onClose={() => setPublishTarget(null)} />
       <RenameModal
         open={!!renameTarget}
@@ -427,6 +438,14 @@ export function FileBrowser({ account }: { account: string | null }) {
     onDelete: () => void,
   ): ContextMenuEntry[] => [
     { key: 'open', label: 'Open', onClick: onOpen },
+    // Only in a sealed drive: in an old-shape one the dialog can only say that
+    // it has to be sealed first, and nothing offers that yet (F18).
+    ...(folder.sealed === true
+      ? [
+          { key: 'share', label: 'Share with a person…', onClick: () => setShareFolderId(folder.id) },
+          { key: 'manage-shares', label: 'Manage access…', onClick: () => manageFolderAccess({ id: folder.id }) },
+        ]
+      : []),
     { key: 'rename', label: 'Rename', onClick: onRename },
     // Customize was reachable only from the row's kebab menu, so right-clicking
     // a folder offered strictly less than clicking it. Every action a surface
@@ -442,6 +461,7 @@ export function FileBrowser({ account }: { account: string | null }) {
   const withModals = (body: ReactNode) => (
     <>
       {modals}
+      <StopSharingNotice />
       <PublicCopyNotice account={account} files={rawFiles} onRetry={setPublishTarget} />
       {view === 'my-files' && !currentFolderId && <KeptTextList account={account} />}
       {view === 'my-files' && !currentFolderId && <StrandedNote account={account} count={strandedCount} />}
@@ -709,9 +729,8 @@ export function FileBrowser({ account }: { account: string | null }) {
               selected={selectedFolders.has(folder.id)}
               onOpen={onOpen}
               onToggleSelect={() => toggleFolderSelection(folder.id)}
-              onCustomize={() => setCustomizeFolder({ id: folder.id, name: folder.name })}
-              onRename={onRename}
-              onDelete={onDelete}
+              shared={isShared(folder.id)}
+              menuItems={folderMenuItems(folder, onOpen, onRename, onDelete)}
               onContextMenu={(e) => openContextMenu(e, folderMenuItems(folder, onOpen, onRename, onDelete))}
             />
           )
@@ -743,9 +762,8 @@ export function FileBrowser({ account }: { account: string | null }) {
                 folder={folder}
                 customization={getCustomization(folder.id)}
                 onOpen={onOpen}
-                onCustomize={() => setCustomizeFolder({ id: folder.id, name: folder.name })}
-                onDelete={onDelete}
-                onRename={onRename}
+                shared={isShared(folder.id)}
+                menuItems={folderMenuItems(folder, onOpen, onRename, onDelete)}
                 onContextMenu={(e) => openContextMenu(e, folderMenuItems(folder, onOpen, onRename, onDelete))}
               />
             )
@@ -820,9 +838,8 @@ function FolderRow({
   selected,
   onOpen,
   onToggleSelect,
-  onCustomize,
-  onRename,
-  onDelete,
+  shared,
+  menuItems,
   onContextMenu,
 }: {
   folder: StashFolder
@@ -830,9 +847,8 @@ function FolderRow({
   selected: boolean
   onOpen: () => void
   onToggleSelect: () => void
-  onCustomize: () => void
-  onRename: () => void
-  onDelete: () => void
+  shared: boolean
+  menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
   const icon = customization.icon ?? '📁'
@@ -860,17 +876,11 @@ function FolderRow({
           {icon}
         </span>
         <span className="fb-name-text">{folder.name}</span>
+        {shared && <span className="fb-shared">Shared</span>}
       </button>
       <span className="fb-size">—</span>
       <span className="fb-date">—</span>
-      <RowMenu
-        label={`Actions for ${folder.name}`}
-        items={[
-          { key: 'customize', label: 'Customize', onClick: onCustomize },
-          { key: 'rename', label: 'Rename', onClick: onRename },
-          { key: 'delete', label: 'Delete', onClick: onDelete, danger: true },
-        ]}
-      />
+      <RowMenu label={`Actions for ${folder.name}`} items={menuItems} />
     </div>
   )
 }
@@ -947,17 +957,15 @@ function FolderCard({
   folder,
   customization,
   onOpen,
-  onCustomize,
-  onDelete,
-  onRename,
+  shared,
+  menuItems,
   onContextMenu,
 }: {
   folder: StashFolder
   customization: FolderCustomization
   onOpen: () => void
-  onCustomize: () => void
-  onDelete: () => void
-  onRename: () => void
+  shared: boolean
+  menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
   const icon = customization.icon ?? '📁'
@@ -968,7 +976,7 @@ function FolderCard({
         type="button"
         className="fb-card-main"
         onClick={onOpen}
-        aria-label={`Open folder ${folder.name}`}
+        aria-label={`Open folder ${folder.name}${shared ? ', shared' : ''}`}
       >
         <span
           className="fb-card-icon"
@@ -978,16 +986,9 @@ function FolderCard({
           {icon}
         </span>
         <span className="fb-card-name">{folder.name}</span>
+        {shared && <span className="fb-shared">Shared</span>}
       </button>
-      <RowMenu
-        label={`Actions for ${folder.name}`}
-        items={[
-          { key: 'open', label: 'Open', onClick: onOpen },
-          { key: 'rename', label: 'Rename', onClick: onRename },
-          { key: 'customize', label: 'Customize', onClick: onCustomize },
-          { key: 'delete', label: 'Delete', onClick: onDelete, danger: true },
-        ]}
-      />
+      <RowMenu label={`Actions for ${folder.name}`} items={menuItems} />
     </div>
   )
 }

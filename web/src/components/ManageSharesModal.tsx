@@ -5,6 +5,8 @@ import { authPort } from '@cloistr/stash-core/authBridge'
 import type { StashFile } from '../state/types'
 import { useStash } from '../state/useStash'
 import { revokeStatus } from './revokeStatus'
+import { fileAccess } from '@cloistr/stash-core/folderAccess'
+import { peopleText } from './peopleText'
 
 interface OutgoingShareInfo {
   id: string
@@ -35,7 +37,7 @@ export function ManageSharesModal({
   onClose: () => void
   onRekeyed?: () => void
 }) {
-  const { offerRemoveAnyway } = useStash()
+  const { offerRemoveAnyway, drive, manageFolderAccess } = useStash()
   const [shares, setShares] = useState<OutgoingShareInfo[]>([])
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState<{ text: string; kind: 'info' | 'success' | 'error' } | null>(null)
@@ -78,6 +80,8 @@ export function ManageSharesModal({
 
   if (!file) return null
 
+  const { through, movedOutOf } = drive ? fileAccess(drive, file) : { through: [], movedOutOf: [] }
+
   const close = () => {
     setStatus(null)
     onClose()
@@ -95,6 +99,7 @@ export function ManageSharesModal({
           'This generates a new encryption key and re-uploads the file. ' +
           'ALL existing shares stop working — everyone loses access, ' +
           'including people who should keep it. ' +
+          (through.length ? `Only the people of the shared folder “${through[0].name}” can still open it. ` : '') +
           'You will need to re-share with anyone who should still have access.\n\n' +
           versionsGo +
           'This cannot be undone.',
@@ -193,6 +198,22 @@ export function ManageSharesModal({
         </ul>
       )}
 
+      {[...through.map((f) => ({ ...f, where: 'It is in the shared folder' })), ...movedOutOf.map((f) => ({ ...f, where: 'It was moved out of the shared folder' }))].map((f) => (
+        <p key={`${f.where}:${f.id}`}>
+          {f.where} “{f.name}”: {peopleText(f.people)} can open it.{' '}
+          <button
+            type="button"
+            className="selection-btn"
+            onClick={() => {
+              close()
+              manageFolderAccess({ id: f.id })
+            }}
+          >
+            Manage access to “{f.name}”…
+          </button>
+        </p>
+      ))}
+
       {/* A link holds the key itself: Stash never learns who has one. */}
       <p className="stash-muted">
         Public links are not listed: Stash keeps no record of them. Any link you made for this file works until you re-encrypt it.
@@ -203,6 +224,7 @@ export function ManageSharesModal({
         <p className="stash-muted">
           Re-encrypt this file with a new key. Everyone loses access — including people who
           should keep it. You must re-share with each person afterward.
+          {through.length > 0 && ` Only the people of “${through[0].name}” can still open it, because it stays in that folder.`}
         </p>
         <button
           type="button"

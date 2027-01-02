@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const publish = vi.hoisted(() => vi.fn())
-vi.mock('./relay', () => ({ Relay: { publish, configure: () => {} } }))
+vi.mock('./relay', () => ({ Relay: { publish, configure: () => {}, disconnect: () => {} } }))
 import { authPort, updateAuth } from './authBridge'
 
 const ME = 'a'.repeat(64)

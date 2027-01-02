@@ -3106,3 +3106,30 @@ body {
   max-height: 40vh;
   overflow-y: auto;
 }
+
+/* A folder shared with somebody, in the list, the grid and the tree */
+.fb-shared {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.share-own-choice {
+  display: block;
+  padding: 0.25rem 0;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.selection-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
