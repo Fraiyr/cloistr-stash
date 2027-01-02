@@ -32,14 +32,21 @@
   /* Purple for words. The light one is for dark pages; on a light page it was
      hardly readable (2.2:1). */
   --stash-accent-text: var(--cloistr-primary);
+  /* Red for words: the shared one is for surfaces and is too light on them (3.3:1). */
+  --stash-danger-text: #b91c1c;
+  --stash-success-text: #047857;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --stash-accent-text: var(--cloistr-primary-light);
+    --stash-danger-text: #f87171;
+    --stash-success-text: var(--cloistr-success);
   }
 }
 :root[data-theme="dark"] {
   --stash-accent-text: var(--cloistr-primary-light);
+  --stash-danger-text: #f87171;
+  --stash-success-text: var(--cloistr-success);
 }
 
 /* ---- Utility ---- */
@@ -418,6 +425,7 @@ body {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  padding: 0.5rem 1rem 0 0;
 }
 
 .content-header-spacer {
@@ -428,7 +436,6 @@ body {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  margin-top: 0.75rem;
 }
 
 .search-input {
@@ -556,7 +563,6 @@ body {
   border: 1px solid var(--cloistr-primary);
   border-radius: 6px;
   padding: 0.35rem 0.8rem;
-  margin: 0.75rem 1rem 0 0;
   font-weight: 600;
   cursor: pointer;
 }
@@ -637,17 +643,17 @@ body {
 }
 
 .upload-progress-status {
-  opacity: 0.7;
+  color: var(--cloistr-text-muted);
   flex-shrink: 0;
 }
 
 .upload-progress-item.status-success .upload-progress-status {
-  color: var(--cloistr-success);
+  color: var(--stash-success-text);
 }
 
 .upload-progress-item.status-error .upload-progress-status,
 .upload-progress-item.status-duplicate .upload-progress-status {
-  color: var(--cloistr-error);
+  color: var(--stash-danger-text);
 }
 
 /* A reason is a sentence: on its own line, or it leaves no room for the name. */
@@ -791,6 +797,10 @@ body {
   padding: 0.75rem 1rem 0;
 }
 
+.content-header .breadcrumbs {
+  padding-top: 0;
+}
+
 .breadcrumb-item {
   background: none;
   border: none;
@@ -860,7 +870,7 @@ body {
 }
 
 .fb-error {
-  color: var(--cloistr-error);
+  color: var(--stash-danger-text);
 }
 
 .fb-key-warning {
@@ -868,7 +878,7 @@ body {
   padding: 10px 12px;
   border: 1px solid var(--cloistr-error);
   border-radius: 6px;
-  color: var(--cloistr-error);
+  color: var(--stash-danger-text);
   font-size: 0.9rem;
 }
 
@@ -952,13 +962,20 @@ body {
 }
 
 .fb-menu-item.danger {
-  color: var(--cloistr-error);
+  color: var(--stash-danger-text);
+}
+
+/* The shell makes this box a scroller though the page scrolls, and nothing in it
+   could stay in place ("sticky") then. */
+.stash-main .cloistr-appshell-content {
+  overflow: visible;
+  overflow-x: clip;
 }
 
 /* Batch selection toolbar: it stays in sight while a long list is scrolled. */
 .selection-toolbar {
   position: sticky;
-  top: var(--cloistr-header-height, 76px);
+  top: 77px; /* below the shared header, which has no name for its height */
   z-index: 5;
   display: flex;
   align-items: center;
@@ -985,7 +1002,7 @@ body {
 
 .selection-btn.danger {
   border-color: var(--cloistr-error);
-  color: var(--cloistr-error);
+  color: var(--stash-danger-text);
 }
 
 /* File info modal */
@@ -1153,7 +1170,8 @@ body {
 }
 
 /* The window itself takes the focus when it opens; only what is in it shows a ring. */
-.modal:focus {
+.modal:focus,
+#file-list-body:focus {
   outline: none;
 }
 
@@ -2673,7 +2691,7 @@ body {
   color: #fff;
   border-color: #b91c1c;
 }
-.publish-error { color: var(--cloistr-error, #dc2626); margin-top: 0.5rem; }
+.publish-error { color: var(--stash-danger-text); margin-top: 0.5rem; }
 .publish-notice { color: var(--cloistr-text-muted); margin-top: 0.5rem; }
 .publish-url {
   width: 100%;
@@ -2881,7 +2899,7 @@ body {
 }
 
 .tags-empty {
-  opacity: 0.55;
+  color: var(--cloistr-text-muted);
   font-size: 0.875rem;
 }
 

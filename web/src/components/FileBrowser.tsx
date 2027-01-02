@@ -218,6 +218,16 @@ export function FileBrowser({ account }: { account: string | null }) {
   const shownFolders = isMyFiles ? folders : []
   const rawFiles = isMyFiles ? files : specialFiles
 
+  // Every action reloads the list, and with the old rows goes the focus: back to
+  // the top of the page for a keyboard. Give it to the new list instead.
+  const list = useRef<HTMLDivElement>(null)
+  const loads = useRef(0)
+  useEffect(() => {
+    if (loading) loads.current++
+    // Not the first time: nobody has been in the list yet.
+    else if (loads.current > 1 && document.activeElement === document.body) list.current?.focus({ preventScroll: true })
+  }, [loading])
+
   // With the tag, in the chosen order (folders are always shown first, unsorted)
   const shownFiles = useMemo(() => sortShown(rawFiles, activeTagFilter, sortPrefs), [rawFiles, activeTagFilter, sortPrefs])
 
@@ -673,6 +683,8 @@ export function FileBrowser({ account }: { account: string | null }) {
         In grid mode it is hidden with display:none so it doesn't affect layout.
       */}
       <div
+        ref={list}
+        tabIndex={-1}
         id="file-list-body"
         className="fb-list"
         role="list"
