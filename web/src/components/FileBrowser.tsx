@@ -7,6 +7,7 @@
 // menu (#context-menu) that mirrors the legacy vanilla-JS UI's showFileContextMenu /
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
@@ -149,7 +150,7 @@ export function FileBrowser({ account }: { account: string | null }) {
       saveAsDownload(data, name)
     } catch (err) {
       console.error('Shared download failed', err)
-      toast.error(`Download failed: ${(err as Error).message}`)
+      toast.error(`Download failed: ${plainError(err)}`)
     } finally {
       setBusyShareId(null)
     }
@@ -392,7 +393,7 @@ export function FileBrowser({ account }: { account: string | null }) {
         onClick: () => {
           downloadFile(file).catch((err) => {
             console.error('Download failed', err)
-            toast.error(`Could not download ${file.name ?? 'the file'}: ${(err as Error).message}`)
+            toast.error(`Could not download ${file.name ?? 'the file'}: ${plainError(err)}`)
           })
         },
       },

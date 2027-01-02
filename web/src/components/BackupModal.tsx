@@ -25,6 +25,7 @@
 // change handler fires importKeyBackup. Not ported: server-side key sync (not in
 // the legacy either).
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useRef, useState } from 'react'
 import { Keys } from '@cloistr/stash-core/keys'
@@ -60,7 +61,7 @@ export function BackupModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
       URL.revokeObjectURL(url)
       setStatus({ text: 'Backup downloaded!', kind: 'success' })
     } catch (err) {
-      setStatus({ text: `Backup failed: ${(err as Error).message}`, kind: 'error' })
+      setStatus({ text: `Backup failed: ${plainError(err)}`, kind: 'error' })
     }
   }
 
@@ -75,7 +76,7 @@ export function BackupModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
         : ''
       setStatus({ text: `Backup restored! Imported ${result.imported} of ${result.total} keys.${kept}`, kind: 'success' })
     } catch (err) {
-      setStatus({ text: `Import failed: ${(err as Error).message}`, kind: 'error' })
+      setStatus({ text: `Import failed: ${plainError(err)}`, kind: 'error' })
     } finally {
       // Reset file input so the same file can be re-selected if needed.
       if (fileInputRef.current) fileInputRef.current.value = ''

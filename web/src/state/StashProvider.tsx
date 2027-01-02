@@ -7,6 +7,7 @@
 // localStorage keys 'cloistr-starred' / 'cloistr-recent' are preserved verbatim
 // for continuity with existing users' data.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import {
   createContext,
   useCallback,
@@ -597,7 +598,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       const file = findLinked(await fetchDrive(account), sha256) ?? null
       if (authPort.pubkey === account) setLinked({ file })
     } catch (err) {
-      setError(`Could not open the file: ${(err as Error).message}`)
+      setError(`Could not open the file: ${plainError(err)}`)
     }
   }, [])
   const linkedDone = useCallback(() => setLinked(null), [])

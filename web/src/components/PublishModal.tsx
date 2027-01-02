@@ -10,6 +10,7 @@
 // Someone who picks the wrong one has published a private file to the internet,
 // so the difference is stated plainly before anything is uploaded, not after.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import {
@@ -51,7 +52,7 @@ export function PublishModal({ file, onClose }: PublishModalProps) {
     try {
       await fn()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(plainError(err))
     } finally {
       setBusy(false)
     }

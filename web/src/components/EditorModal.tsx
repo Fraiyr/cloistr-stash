@@ -22,6 +22,7 @@
 // The save path DOES work when Collaboration.configure() has been called in
 // App.tsx (which injects downloadFileData / createVersion / shareFile deps).
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
 import { UnsafeEncodingError } from '@cloistr/stash-core/textFormat'
@@ -313,7 +314,9 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
       console.error('Editor: save failed', err)
       const isKept = await keeping
       if (here()) {
-        setStatus(`Not saved: ${(err as Error).message}. ${isKept ? 'Your text is kept on this device; try again.' : NOT_KEPT}`)
+        // Saving once more writes the same file, so it is safe where the answer was lost.
+        const why = (err as Error).name === 'PublishTimeoutError' ? 'Not confirmed as saved: the relay did not answer in time' : `Not saved: ${plainError(err)}`
+        setStatus(`${why.replace(/\.$/, '')}. ${isKept ? 'Your text is kept on this device; try again.' : NOT_KEPT}`)
       }
       // Closed already: the status line is gone, so say it where it is seen.
       else {

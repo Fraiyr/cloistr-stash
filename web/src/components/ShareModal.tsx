@@ -1,6 +1,7 @@
 // Share dialog: NIP-44 share to a recipient pubkey, with optional expiry, or
 // generate a public link (key-in-URL). Calls the ported sharing.ts directly.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { Sharing } from '@cloistr/stash-core/sharing'
@@ -49,7 +50,7 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
       logActivity('share', { name: file.name ?? 'file' })
       setStatus(`Shared with ${pubkey.slice(0, 12)}…${expiresAt ? ` (expires ${new Date(expiresAt * 1000).toLocaleDateString()})` : ''}`)
     } catch (err) {
-      setStatus(`Failed: ${(err as Error).message}`)
+      setStatus(`Failed: ${plainError(err)}`)
     } finally {
       setBusy(false)
     }
@@ -62,7 +63,7 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
       const result = await Sharing.generatePublicLink(file, window.location.origin)
       setLink(result.url)
     } catch (err) {
-      setStatus(`Failed: ${(err as Error).message}`)
+      setStatus(`Failed: ${plainError(err)}`)
     } finally {
       setBusy(false)
     }

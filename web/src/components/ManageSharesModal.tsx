@@ -1,3 +1,4 @@
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { Sharing, RevokeIncompleteError, type PendingRevoke } from '@cloistr/stash-core/sharing'
@@ -64,7 +65,7 @@ export function ManageSharesModal({
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        const msg = err instanceof Error ? err.message : String(err)
+        const msg = plainError(err)
         setStatus({ text: `Failed to load shares: ${msg}`, kind: 'error' })
       })
       .finally(() => {
@@ -118,7 +119,7 @@ export function ManageSharesModal({
         if (err.pending.stage !== 'not-started') onRekeyed?.()
         return
       }
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = plainError(err)
       setStatus({ text: `Re-encryption failed: ${msg}`, kind: 'error' })
     } finally {
       setRekeying(false)
@@ -142,7 +143,7 @@ export function ManageSharesModal({
         await offerRemoveAnyway(err.reason, retryRevoke)
         return
       }
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = plainError(err)
       setStatus({ text: `Retry failed: ${msg}`, kind: 'error' })
     } finally {
       setRekeying(false)

@@ -7,6 +7,7 @@
 // upload auth -> POST blob -> publish encrypted metadata event -> wipe key.
 // Search indexing is a no-op until the search module is ported (#5).
 
+import { plainError } from './plainError'
 import { Crypto } from './crypto'
 import { Keys, AccountChangedError, type AccountFence } from './keys'
 import { API } from './api'
@@ -134,7 +135,7 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
   } catch (err) {
     for (const item of items) {
       item.status = 'error'
-      item.error = (err as Error).message
+      item.error = plainError(err)
       emit(item)
     }
     return items.map(({ file: _file, ...rest }) => rest)
@@ -271,14 +272,14 @@ export async function uploadFiles(fileList: File[], opts: UploadOptions): Promis
       }
     } catch (err) {
       item.status = 'error'
-      item.error = (err as Error).message
+      item.error = plainError(err)
       console.error(`Upload failed for ${item.name}:`, err)
       emit(item)
       if (err instanceof AccountChangedError) {
         // The rest of the queue was for the previous account.
         for (const rest of items.slice(i + 1)) {
           rest.status = 'error'
-          rest.error = err.message
+          rest.error = plainError(err)
           emit(rest)
         }
         break

@@ -18,6 +18,7 @@
 // video/audio media controls (minor nice-to-have), full-screen. All are absent
 // in the React port generally and are independent of the markdown feature.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useEffect, useRef } from 'react'
 import { marked } from 'marked'
@@ -221,7 +222,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
           markdownHtml: null,
           textContent: null,
           blobUrl: null,
-          errorMessage: (err as Error).message,
+          errorMessage: plainError(err),
         })
       }
     })()

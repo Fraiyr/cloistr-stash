@@ -2,6 +2,7 @@
 // unencrypted are replaced with encrypted copies. Opened from the Actions menu
 // only. What is checked before an original goes: Sharing.encryptOldFile.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
 import { isEncryptedFile, MayBeUsedError } from '@cloistr/stash-core/blobUse'
@@ -92,7 +93,7 @@ export function EncryptOldFilesModal({
           ),
         )
       } catch (err) {
-        if (!gone) setError(`Could not look for old files: ${(err as Error).message}`)
+        if (!gone) setError(`Could not look for old files: ${plainError(err)}`)
       }
     })()
     return () => {
@@ -110,7 +111,7 @@ export function EncryptOldFilesModal({
           : 'Encrypted. The original is removed from your Stash. Copies others made stay readable.',
       }
     } catch (err) {
-      const why = (err as Error).message
+      const why = plainError(err)
       const refused = refusedFor(err)
       if (err instanceof RevokeIncompleteError) return { ok: false, retry: true, refused, text: `${why} Nothing is lost; try again to finish it.` }
       return { ok: false, retry: true, refused, text: `Not encrypted, nothing was changed: ${why}` }

@@ -1,6 +1,7 @@
 // The page a public share link opens. See publicLink.ts for how the file is
 // fetched and decrypted.
 
+import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useState } from 'react'
 import { openPublicLink, parsePublicLink, type ParsedLink } from './publicLink'
 
@@ -51,7 +52,7 @@ export function PublicLinkPage({ parsed }: { parsed: ParsedLink }) {
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
       setStatus({ kind: 'done', text: 'Download complete.' })
     } catch (err) {
-      setStatus({ kind: 'error', text: (err as Error).message })
+      setStatus({ kind: 'error', text: plainError(err) })
     }
   }
 
