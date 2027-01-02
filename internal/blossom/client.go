@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+
+	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/reason"
 )
 
 // ErrNotFound is returned only when Blossom says it does not have the blob
@@ -125,7 +127,7 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("upload failed with status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("upload failed with status %d (%s)", resp.StatusCode, reason.Body(body))
 	}
 
 	var result UploadResult
@@ -169,7 +171,7 @@ func (c *Client) Download(ctx context.Context, sha256 string, part http.Header) 
 	if resp.StatusCode != http.StatusOK && !partial {
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return nil, nil, fmt.Errorf("download failed with status %d: %s", resp.StatusCode, string(body))
+		return nil, nil, fmt.Errorf("download failed with status %d (%s)", resp.StatusCode, reason.Body(body))
 	}
 
 	info := &FileInfo{
@@ -242,7 +244,7 @@ func (c *Client) Delete(ctx context.Context, sha256 string, authHeader string) e
 			return fmt.Errorf("%w: %s", ErrNotFound, sha256)
 		}
 		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("delete failed with status %d: %s", resp.StatusCode, string(body))
+		return fmt.Errorf("delete failed with status %d (%s)", resp.StatusCode, reason.Body(body))
 	}
 
 	return nil
@@ -283,7 +285,7 @@ func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to get info: status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("failed to get info: status %d (%s)", resp.StatusCode, reason.Body(body))
 	}
 
 	var info ServerInfo

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/relayprefs"
+	"git.aegis-hq.xyz/coldforge/cloistr-stash/internal/reason"
 	"github.com/nbd-wtf/go-nostr"
 )
 
@@ -97,7 +98,7 @@ func (s *Store) connectLocked(dialCtx context.Context) error {
 
 	relay, err := nostr.RelayConnect(ctx, s.relayURL, nostr.WithNoticeHandler(func(notice string) {
 		s.notices.Add(1)
-		s.logger.Warn("relay notice", "notice", notice)
+		s.logger.Warn("relay notice", "code", reason.Code(notice))
 	}))
 	if err != nil {
 		return fmt.Errorf("failed to connect to relay: %w", err)
@@ -1047,8 +1048,8 @@ func (s *Store) queryUntilEOSE(ctx context.Context, filter nostr.Filter) ([]*nos
 				}
 				return events, nil
 			}
-		case reason := <-sub.ClosedReason:
-			return nil, fmt.Errorf("%w: CLOSED: %s", ErrRelayNoAnswer, reason)
+		case why := <-sub.ClosedReason:
+			return nil, fmt.Errorf("%w: CLOSED: %s", ErrRelayNoAnswer, reason.Code(why))
 		case <-ctx.Done():
 			return nil, fmt.Errorf("%w: %v", ErrRelayNoAnswer, ctx.Err())
 		}
