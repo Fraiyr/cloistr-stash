@@ -8,6 +8,7 @@
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
 import { useDialog } from './useDialog'
+import { shownFiles as sortShown } from '../state/shownFiles'
 import { plainError } from '@cloistr/stash-core/plainError'
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
@@ -217,29 +218,8 @@ export function FileBrowser({ account }: { account: string | null }) {
   const shownFolders = isMyFiles ? folders : []
   const rawFiles = isMyFiles ? files : specialFiles
 
-  // Tag filter: applied before sort
-  const tagFilteredFiles = useMemo(() => {
-    if (!activeTagFilter) return rawFiles
-    return rawFiles.filter((f) => (f.tags ?? []).includes(activeTagFilter))
-  }, [rawFiles, activeTagFilter])
-
-  // Sort files according to sortPrefs (folders are always shown first, unsorted)
-  const shownFiles = useMemo(() => {
-    const sorted = [...tagFilteredFiles]
-    const { field, dir } = sortPrefs
-    sorted.sort((a, b) => {
-      let cmp = 0
-      if (field === 'name') {
-        cmp = (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' })
-      } else if (field === 'date') {
-        cmp = Number(a.created_at ?? 0) - Number(b.created_at ?? 0)
-      } else if (field === 'size') {
-        cmp = Number(a.size ?? 0) - Number(b.size ?? 0)
-      }
-      return dir === 'asc' ? cmp : -cmp
-    })
-    return sorted
-  }, [tagFilteredFiles, sortPrefs])
+  // With the tag, in the chosen order (folders are always shown first, unsorted)
+  const shownFiles = useMemo(() => sortShown(rawFiles, activeTagFilter, sortPrefs), [rawFiles, activeTagFilter, sortPrefs])
 
   // Modals are always mounted so they render regardless of the early returns below.
   const modals = (

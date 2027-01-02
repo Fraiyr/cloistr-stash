@@ -10,7 +10,7 @@
 //   Ctrl/⌘+A   select all files + folders in view
 //   Delete      soft-delete selected (confirmation via ConfirmModal)
 //   d           download selected files (fetch + decrypt + anchor-click)
-//   Enter       open selected file (calls onOpenSelected; falls back to download)
+//   Enter       open the selected file or folder, as a click on its name does
 //   ↑ / ↓       navigate file/folder list (Shift extends selection)
 //
 // The help modal renders as an always-in-DOM div.modal with a toggled `hidden`
@@ -25,15 +25,11 @@ import { useEffect, useState } from 'react'
 import { ConfirmModal } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder } from '../state/types'
-import { readFileBytes } from '@cloistr/stash-core/fileKey'
-import { logActivity } from '@cloistr/stash-core/activity'
+import { shownFiles } from '../state/shownFiles'
 
 export interface KeyboardShortcutsProps {
   /** Opens the new-folder modal. Wired when NewFolderModal is available. */
   onNewFolder?: () => void
-  /** Opens a file for info / preview. Wired when that modal is in the tree.
-   *  Falls back to download when not provided. */
-  onOpenSelected?: (file: StashFile) => void
 }
 
 // Table rendered in the help modal.
@@ -44,22 +40,27 @@ const SHORTCUTS: ReadonlyArray<{ key: string; description: string }> = [
   { key: 'u',      description: 'Upload files' },
   { key: 'n',      description: 'New folder' },
   { key: '/',      description: 'Focus search' },
-  { key: 'Esc',    description: 'Close modal / Clear selection' },
+  { key: 'Esc',    description: 'Close a window / Clear selection' },
   { key: 'Delete', description: 'Delete selected files' },
   { key: 'd',      description: 'Download selected' },
-  { key: 'Enter',  description: 'Open selected file' },
+  { key: 'Enter',  description: 'Open selected file or folder' },
   { key: 'Ctrl+A', description: 'Select all' },
 ]
 
 function isTypingTarget(el: EventTarget | null): boolean {
   const node = el as HTMLElement | null
-  return !!node && (node.matches?.('input, textarea, [contenteditable]') ?? false)
+  // A tick box is none: right after ticking a file is when these keys are wanted.
+  return !!node && (node.matches?.('input:not([type=checkbox]), textarea, select, [contenteditable]') ?? false)
 }
 
-// Fetch, optionally decrypt, and browser-download a single file.
-// Mirrors the legacy App.downloadFile() pipeline (app.js).
+/** One of Stash's own windows, or the shared ones. */
+const windowOpen = () => document.querySelector('[role="dialog"]:not(.hidden)') !== null
 
-export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShortcutsProps) {
+/** Rows or cards in the order of `folders` and then `shownFiles`. */
+const items = () => document.querySelectorAll<HTMLElement>('#file-list-body .fb-row, .fb-grid .fb-card')
+const nameOf = (item: Element | null | undefined) => item?.querySelector<HTMLElement>('.fb-folder-open, .fb-name-btn, .fb-card-main')
+
+export function KeyboardShortcuts({ onNewFolder }: KeyboardShortcutsProps) {
   const {
     files,
     folders,
@@ -73,6 +74,8 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
     selectedNames,
     toggleFileSelection,
     toggleFolderSelection,
+    activeTagFilter,
+    sortPrefs,
   } = useStash()
 
   const [helpOpen, setHelpOpen] = useState(false)
@@ -96,12 +99,11 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
           setHelpOpen(false)
           return
         }
-        if (selectionCount > 0) {
-          clearSelection()
-          return
-        }
+        if (selectionCount > 0 && !e.defaultPrevented && !windowOpen()) clearSelection()
         return
       }
+      // Nothing happens behind an open window.
+      if (windowOpen() && !(helpOpen && e.key === '?')) return
 
       const isMac = navigator.platform.toUpperCase().includes('MAC')
       const ctrl = isMac ? e.metaKey : e.ctrlKey
@@ -144,7 +146,8 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
 
         case 'Delete':
         case 'Backspace':
-          if (selectionCount > 0 && !ctrl) {
+          // In Trash already: gone for good is asked for per file, or by Empty Trash.
+          if (selectionCount > 0 && !ctrl && view !== 'trash') {
             e.preventDefault()
             setConfirmOpen(true)
           }
@@ -165,24 +168,10 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
         }
 
         case 'Enter': {
-          // Open / preview the first selected file.
-          // Mirrors legacy: if previewable → showPreview; else → downloadFile.
-          // Falls back to download when onOpenSelected is not wired.
-          if (selectionCount > 0) {
-            e.preventDefault()
-            const sha256 = Array.from(selectedFiles)[0]
-            if (sha256) {
-              const pool = view === 'my-files' ? files : specialFiles
-              const file = pool.find((f) => f.sha256 === sha256)
-              if (file) {
-                if (onOpenSelected) {
-                  onOpenSelected(file)
-                } else {
-                  void downloadFile(file).catch(console.error)
-                }
-              }
-            }
-          }
+          // On a button or link Enter is that button's own.
+          if (selectionCount === 0 || (e.target as HTMLElement | null)?.closest?.('button, a, summary, [role=button]')) break
+          e.preventDefault()
+          nameOf(document.querySelector('.fb-row.selected'))?.click()
           break
         }
 
@@ -192,7 +181,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
           // Mirrors legacy App.navigateFileList() (app.js).
           e.preventDefault()
           const navFolders: StashFolder[] = view === 'my-files' ? folders : []
-          const navFiles: StashFile[] = view === 'my-files' ? files : specialFiles
+          const navFiles: StashFile[] = shownFiles(view === 'my-files' ? files : specialFiles, activeTagFilter, sortPrefs)
           const allItems: (StashFile | StashFolder)[] = [...navFolders, ...navFiles]
           if (allItems.length === 0) break
 
@@ -226,13 +215,8 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
             toggleFolderSelection((target as StashFolder).id)
           }
 
-          // Scroll the newly focused row into view.
-          setTimeout(() => {
-            document.querySelector('.fb-row.selected')?.scrollIntoView({
-              block: 'nearest',
-              behavior: 'smooth',
-            })
-          }, 0)
+          // The focus goes along, so that it scrolls into view and is read out.
+          setTimeout(() => nameOf(items()[nextIndex])?.focus())
           break
         }
       }
@@ -254,7 +238,8 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
     toggleFileSelection,
     toggleFolderSelection,
     onNewFolder,
-    onOpenSelected,
+    activeTagFilter,
+    sortPrefs,
   ])
 
   return (
