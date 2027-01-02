@@ -546,7 +546,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [loadFilesFor, dropSearch, recordAddress],
   )
 
-  const navigateToRoot = useCallback(() => navigateToFolder('', 'My Stash'), [navigateToFolder])
+  const navigateToRoot = useCallback(() => navigateToFolder('', 'My Files'), [navigateToFolder])
 
   const navigateToFolderAbsolute = useCallback(
     async (folderId: string) => {
@@ -858,7 +858,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
           done++
         }
         clearSelection()
-        const to = new Set(list.map((f) => folders.get((f.folder_id as string | undefined) || '') ?? 'My Stash'))
+        const to = new Set(list.map((f) => folders.get((f.folder_id as string | undefined) || '') ?? 'My Files'))
         toastRef.current.success(`Restored ${list.length === 1 ? `“${list[0].name ?? 'file'}”` : countFiles(list.length)} to ${to.size === 1 ? `“${[...to][0]}”` : 'the folders they were in'}.`)
       } catch (err) {
         console.error('restoring failed', err)

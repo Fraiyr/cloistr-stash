@@ -16,7 +16,7 @@
 // The legacy ids and classes (#folder-tree, #nav-notifications, #nav-activity)
 // are preserved so E2E specs pass unchanged.
 
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useStash } from '../state/useStash'
 import type { StashFolder, StashView } from '../state/types'
 
@@ -51,7 +51,7 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
     quota,
   } = useStash()
 
-  // "My Stash" root row is highlighted only at the top of the my-files view.
+  // "My Files" is marked only at its top; inside a folder, that folder is.
   const isAtRoot = currentFolderId === '' && view === 'my-files'
 
   // Group folders by parent for tree rendering.
@@ -70,21 +70,36 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
     <div id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       {/* Title only. The collapse control is the shared header's. */}
       <div className="sidebar-header">
-        <span id="sidebar-title" className="sidebar-title">Folders</span>
+        <span id="sidebar-title" className="sidebar-title">Files</span>
       </div>
 
-      <nav className="sidebar-views" aria-label="Sections">
-        {VIEWS.map((v) => (
-          <button
-            key={v.id}
-            type="button"
-            className={`sidebar-view ${view === v.id ? 'active' : ''}`}
-            aria-current={view === v.id ? 'page' : undefined}
-            onClick={() => void (v.id === 'my-files' ? navigateToRoot() : setView(v.id))}
-          >
-            <span aria-hidden="true">{v.icon}</span> {v.label}
-          </button>
-        ))}
+      <nav className="sidebar-views" aria-label="Files">
+        {VIEWS.map((v) => {
+          const here = v.id === 'my-files' ? isAtRoot : view === v.id
+          return (
+            <Fragment key={v.id}>
+              <button
+                type="button"
+                className={`sidebar-view ${here ? 'active' : ''}`}
+                aria-current={here ? 'page' : undefined}
+                onClick={() => void (v.id === 'my-files' ? navigateToRoot() : setView(v.id))}
+              >
+                <span aria-hidden="true">{v.icon}</span> {v.label}
+              </button>
+              {/* The folders hang below the one entry for their top: there were two, "My Files" and "My Stash". */}
+              {v.id === 'my-files' && folderTreeData.length > 0 && (
+                <div id="folder-tree" className="sidebar-tree">
+                  <FolderTree
+                    parentId=""
+                    childrenByParent={childrenByParent}
+                    currentFolderId={view === 'my-files' ? currentFolderId : ''}
+                    onNavigate={(id) => void navigateToFolderAbsolute(id)}
+                  />
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
       </nav>
 
       {/* Secondary nav items (mirrors legacy sidebar-nav-item structure for E2E compat).
@@ -143,33 +158,6 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
         </div>
       </nav>
 
-      {/* Tree container is unconditional: the "My Stash" root row must be
-          reachable even before any folder exists, so a new user can navigate
-          back to the root after creating their first folder. */}
-      {/* Plain lists of buttons: a real tree has keys of its own, which these never had. */}
-      <nav id="folder-tree" className="sidebar-tree" aria-label="Folders">
-        <button
-          type="button"
-          className={`folder-tree-item root${isAtRoot ? ' active' : ''}`}
-          aria-current={isAtRoot ? 'page' : undefined}
-          onClick={() => void navigateToRoot()}
-        >
-          <span className="folder-tree-icon" aria-hidden="true">🏠</span>
-          <span className="folder-tree-name">My Stash</span>
-        </button>
-
-        {folderTreeData.length > 0 && (
-          <div id="folder-tree-root">
-            <FolderTree
-              parentId=""
-              childrenByParent={childrenByParent}
-              currentFolderId={currentFolderId}
-              onNavigate={(id) => void navigateToFolderAbsolute(id)}
-            />
-          </div>
-        )}
-      </nav>
-
       {/* Storage quota bar — mirrors legacy #storage-value / #storage-bar-fill / #storage-details.
           Only rendered when the server returns an enabled quota. */}
       {quota?.enabled && (
@@ -198,6 +186,7 @@ export function Sidebar({ collapsed = false, onOpenNotifications, onOpenActivity
   )
 }
 
+/** Plain lists of buttons: a real tree has keys of its own, which these never had. */
 function FolderTree({
   parentId,
   childrenByParent,

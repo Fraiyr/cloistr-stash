@@ -28,7 +28,7 @@ export function Breadcrumbs() {
 
   return (
     <div id="breadcrumb-bar">
-      <h1 className="sr-only">{folderPath.at(-1)?.name ?? 'My Stash'}</h1>
+      <h1 className="sr-only">{folderPath.at(-1)?.name ?? 'My Files'}</h1>
       <nav id="breadcrumb" className="breadcrumbs" aria-label="Folder path">
         {/* Root item — always present; active when no sub-folder selected */}
         <button
@@ -38,7 +38,7 @@ export function Breadcrumbs() {
           data-id=""
           onClick={() => void navigateToRoot()}
         >
-          My Stash
+          My Files
         </button>
 
         {folderPath.map((item, idx) => {

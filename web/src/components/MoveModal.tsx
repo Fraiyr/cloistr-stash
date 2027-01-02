@@ -27,7 +27,7 @@ export function MoveModal({
       <ul className="move-list">
         <li>
           <button type="button" className="move-target" onClick={() => onMove('')}>
-            📁 My Stash (root)
+            📁 My Files (not in a folder)
           </button>
         </li>
         {folderTreeData.map((folder) => (
