@@ -54,6 +54,15 @@ function getPreviewType(mimeType: string, filename: string): PreviewType {
 const MAX_GUESSED_TEXT = 2 * 1024 * 1024
 
 /**
+ * Whether opening it shows something: by its type, or, where the type says
+ * nothing, because it may be text, which only its contents tell.
+ */
+export function mayPreview(file: StashFile): boolean {
+  const type = (file.mime_type as string | undefined) || 'application/octet-stream'
+  return getPreviewType(type, file.name ?? '') !== 'unsupported' || (type === 'application/octet-stream' && Number(file.size ?? 0) <= MAX_GUESSED_TEXT)
+}
+
+/**
  * A browser names no type for most code (.py, .yaml) and calls .ts a video, so
  * the contents decide: valid UTF-8 without control characters is text.
  */

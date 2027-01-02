@@ -24,7 +24,7 @@ import { KeptTextList } from './KeptTextList'
 import { RemoveAnywayDialog } from './RemoveAnywayDialog'
 import { StrandedNote } from './StrandedNote'
 import { EncryptionInfoModal } from './EncryptionInfoModal'
-import { PreviewModal } from './PreviewModal'
+import { PreviewModal, mayPreview } from './PreviewModal'
 import { SelectionToolbar } from './SelectionToolbar'
 import { RenameModal } from './RenameModal'
 import { MoveModal } from './MoveModal'
@@ -177,6 +177,9 @@ export function FileBrowser({ account }: { account: string | null }) {
     recordFileAccess(file.sha256)
     setPreviewFile(file)
   }
+
+  /** A click on its name: the file itself, or what is known of one that cannot be shown. */
+  const openFile = (file: StashFile) => (mayPreview(file) ? openPreview(file) : openInfo(file))
 
   // Another app's link to one file (spec: docs/embed.md, "Opening one file").
   useEffect(() => {
@@ -458,7 +461,7 @@ export function FileBrowser({ account }: { account: string | null }) {
                 onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
               >
                 <span className="fb-checkbox" />
-                <button type="button" className="fb-name" onClick={() => openInfo(file)}>
+                <button type="button" className="fb-name" onClick={() => openFile(file)}>
                   <span className="fb-icon" aria-hidden="true">
                     {getFileIcon(file.mime_type, true)}
                   </span>
@@ -718,7 +721,7 @@ export function FileBrowser({ account }: { account: string | null }) {
             starred={starredFiles.has(file.sha256)}
             onToggleSelect={() => toggleFileSelection(file.sha256)}
             onToggleStar={() => toggleStar(file.sha256)}
-            onInfo={() => openInfo(file)}
+            onOpen={() => openFile(file)}
             menuItems={fileMenuItems(file)}
             onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
           />
@@ -748,7 +751,7 @@ export function FileBrowser({ account }: { account: string | null }) {
             <FileCard
               key={file.sha256}
               file={file}
-              onInfo={() => openInfo(file)}
+              onOpen={() => openFile(file)}
               menuItems={fileMenuItems(file)}
               onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
             />
@@ -902,7 +905,7 @@ function FileRow({
   starred,
   onToggleSelect,
   onToggleStar,
-  onInfo,
+  onOpen,
   menuItems,
   onContextMenu,
 }: {
@@ -911,7 +914,7 @@ function FileRow({
   starred: boolean
   onToggleSelect: () => void
   onToggleStar: () => void
-  onInfo: () => void
+  onOpen: () => void
   menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
@@ -946,7 +949,7 @@ function FileRow({
         <span className="fb-icon" aria-hidden="true">
           {getFileIcon(file.mime_type, enc)}
         </span>
-        <button type="button" className="fb-name-text fb-name-btn" onClick={onInfo}>
+        <button type="button" className="fb-name-text fb-name-btn" onClick={onOpen}>
           {name}
         </button>
         {/* The E2E badge moved into File Info's Details (spec R44); the row's
@@ -1022,18 +1025,18 @@ function FolderCard({
  * That is the bulk of "most right-click functionality doesn't exist": it depends
  * entirely on which view you happen to be in.
  *
- * The tile stays a button (click still opens info) but is wrapped so the kebab
+ * The tile stays a button (a click opens the file, as in the list) but is wrapped so the kebab
  * menu is a sibling rather than a nested button, which is invalid HTML and
  * swallows the inner click in some browsers.
  */
 function FileCard({
   file,
-  onInfo,
+  onOpen,
   menuItems,
   onContextMenu,
 }: {
   file: StashFile
-  onInfo: () => void
+  onOpen: () => void
   menuItems: ContextMenuEntry[]
   onContextMenu: (e: React.MouseEvent) => void
 }) {
@@ -1042,7 +1045,7 @@ function FileCard({
   const lp = useLongPress(onContextMenu as Parameters<typeof useLongPress>[0])
   return (
     <div className={`fb-card fb-file ${enc ? 'encrypted' : ''}`} role="listitem" onContextMenu={onContextMenu} {...lp}>
-      <button type="button" className="fb-card-main" onClick={onInfo}>
+      <button type="button" className="fb-card-main" onClick={onOpen}>
         <span className="fb-card-icon" aria-hidden="true">
           {getFileIcon(file.mime_type, enc)}
         </span>
