@@ -20,6 +20,7 @@ func TestOnlyTheCodeIsKept(t *testing.T) {
 		`{"code":"Alice is full"}`:                                        "no code",
 		`{"error":"blocked: alice"}`:                                      "blocked",
 		`{"error":"alice"}`:                                               "no code",
+		`no-room: alice is full`:                                          "no-room",
 		`alice`:                                                           "no code",
 		`{"code":5}`:                                                      "no code",
 	} {

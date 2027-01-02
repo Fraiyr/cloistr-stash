@@ -69,7 +69,7 @@ func TestLogLinesNameNoFileHashOrPerson(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if mode == "refuses" { // and says which file, whose and what it is called
-					http.Error(w, "no room for "+hash+" of "+me+" "+r.Header.Get("Authorization")+r.Header.Get("X-Blossom-Auth")+" from 203.0.113.77", http.StatusInternalServerError)
+					http.Error(w, "no-room: "+name+" by "+friend+", "+hash+" of "+me+" "+r.Header.Get("Authorization")+r.Header.Get("X-Blossom-Auth")+" from 203.0.113.77", http.StatusInternalServerError)
 					return
 				}
 				switch r.Method {
@@ -139,7 +139,7 @@ func TestLogLinesNameNoFileHashOrPerson(t *testing.T) {
 			// The lines are there, or this proves nothing.
 			want := map[string][]string{
 				"works":     {"file uploaded", "public link download", "share created", "folder created", "file deleted"},
-				"refuses":   {"failed to upload to blossom", "failed to download file", "failed to delete file", "no room for " + hash[:8] + "..."},
+				"refuses":   {"failed to upload to blossom", "failed to download file", "failed to delete file", "status 500 (no-room)"},
 				"gone away": {"failed to upload to blossom", "failed to download file", "failed to delete file", `"sha256":"` + hash[:8] + `..."`},
 			}[mode]
 			for _, w := range want {

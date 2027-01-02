@@ -21,14 +21,14 @@ func Code(words string) string {
 	return head
 }
 
-// Body is the code in a JSON error answer, or "no code".
+// Body is the code in an error answer, JSON or plain, or "no code".
 func Body(body []byte) string {
 	var answer struct {
 		Code  string `json:"code"`
 		Error string `json:"error"`
 	}
 	if json.Unmarshal(body, &answer) != nil {
-		return "no code"
+		return Code(string(body))
 	}
 	if code.MatchString(answer.Code) {
 		return answer.Code
