@@ -1,12 +1,13 @@
 // "Stop sharing" a folder as this tab runs it. It can take hours, so it goes on
 // with its dialog closed: what it says is kept here, per account and folder.
 // What is true across tabs and devices is the job on the relay, not this.
+// Smaller changes to who can open a folder are kept here for the same reason.
 
 import { useSyncExternalStore } from 'react'
 import { authPort } from '@cloistr/stash-core/authBridge'
 import { stopPorts, UnreadableSharesError } from '@cloistr/stash-core/stopPorts'
-import { continueStop, isWorkedOnElsewhere, OtherDeviceError, stopSharing, stopStatus, type StopProgress, type StopResult } from '@cloistr/stash-core/stopSharing'
-import { busyWhileRunning } from '../pwaUpdate'
+import { continueStop, isWorkedOnElsewhere, OtherDeviceError, reencryptMovedOut, stopSharing, stopStatus, type StopProgress, type StopResult } from '@cloistr/stash-core/stopSharing'
+import { busyWhileRunning, whileBusy } from '../pwaUpdate'
 
 export interface StopRun {
   running: boolean
@@ -51,7 +52,7 @@ export function useStopRun(folderId: string): StopRun | undefined {
 async function inThisTabOnly<T>(key: string, fn: () => Promise<T>): Promise<T> {
   if (typeof navigator === 'undefined' || !navigator.locks) return fn()
   return (await navigator.locks.request(`stash-stop:${key}`, { ifAvailable: true }, (lock) => {
-    if (!lock) throw new Error('Another tab is doing this right now.')
+    if (!lock) throw new Error('This is being done right now, here or in another tab.')
     return fn()
   })) as T
 }
@@ -93,12 +94,16 @@ export const resumeStop = (folderId: string): Promise<void> => run(folderId, () 
 /** While another device works: how far it is, and when it is done, as the relay has it. */
 function lookAgain(folderId: string, key: string): void {
   setTimeout(async () => {
-    // Another account is signed in, or this tab goes on itself by now.
-    if (keyOf(authPort.pubkey, folderId) !== key || !runs.get(key)?.elsewhere) return
+    const signedOut = () => keyOf(authPort.pubkey, folderId) !== key
+    // This tab goes on itself by now.
+    if (!runs.get(key)?.elsewhere) return
+    // Another account is signed in: forgotten, so that it is looked up afresh when this one is back.
+    if (signedOut()) return set(key, null)
     try {
       const ports = await stopPorts()
       const status = await stopStatus(ports, folderId)
       if (!runs.get(key)?.elsewhere) return
+      if (signedOut()) return set(key, null) // the answer may be about the other one
       if (!status) return set(key, { running: false, finished: true })
       const elsewhere = isWorkedOnElsewhere(status.job, ports.device)
       set(key, { running: false, open: status.open, elsewhere })
@@ -127,5 +132,41 @@ export async function checkStop(folderId: string): Promise<void> {
   }
 }
 
+/** A change that is not a stop: what is being done, or why it failed. */
+export interface FolderAct {
+  busy?: string
+  error?: string
+}
+
+let acts: ReadonlyMap<string, FolderAct> = new Map()
+
+export function useFolderAct(folderId: string): FolderAct | undefined {
+  return useSyncExternalStore(subscribe, () => acts).get(keyOf(authPort.pubkey, folderId))
+}
+
+/** Do `fn`, one thing at a time per folder, also with the dialog closed. Returns why it failed. */
+export async function runFolderAct(folderId: string, what: string, fn: () => Promise<void>): Promise<string | undefined> {
+  const key = keyOf(authPort.pubkey, folderId)
+  if (acts.get(key)?.busy) return
+  const say = (act: FolderAct) => {
+    acts = new Map(acts).set(key, act)
+    listeners.forEach((l) => l())
+  }
+  say({ busy: what })
+  try {
+    await whileBusy(fn)
+    say({})
+  } catch (err) {
+    console.error('changing who can open a folder failed', err)
+    const error = (err as Error).message
+    say({ error })
+    return error
+  }
+}
+
+/** Two at it would each make a copy of the file (it has no seed, as a stop has). */
+export const reencryptFile = (d: string): Promise<void> =>
+  inThisTabOnly(`${authPort.pubkey}:file:${d}`, async () => reencryptMovedOut(await stopPorts(), d))
+
 /** For tests. */
-export const forgetRuns = (): void => void (runs = new Map())
+export const forgetRuns = (): void => void ((runs = new Map()), (acts = new Map()))

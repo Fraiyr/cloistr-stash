@@ -131,8 +131,11 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		// Blossom says it in its words only: "quota check: storage quota exceeded", as a 400.
-		if resp.StatusCode == http.StatusPaymentRequired || bytes.Contains(body, []byte("quota exceeded")) {
+		// By its code, or as an upload says it now, in words only: "quota check: storage
+		// quota exceeded", as a 400. Not by the status: a 402 also asks for a payment.
+		var said struct{ Code string }
+		_ = json.Unmarshal(body, &said)
+		if said.Code == "QUOTA_EXCEEDED" || bytes.Contains(body, []byte("quota exceeded")) {
 			return nil, ErrStorageFull
 		}
 		return nil, fmt.Errorf("upload failed with status %d (%s)", resp.StatusCode, reason.Body(body))

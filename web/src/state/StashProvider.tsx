@@ -61,6 +61,8 @@ import { enteringBy, leavingBy, peopleIn } from '@cloistr/stash-core/folderAcces
 import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
 import { withAccess, type RecentEntry } from './recent'
+import { moveAll } from './moveAll'
+import { namesText } from '../components/peopleText'
 import { findNewShareNotifications, loadNotifications, saveNotifications, type ShareSummary } from './notificationStore'
 import { logActivity } from '@cloistr/stash-core/activity'
 import type { FolderPathItem, StashFile, StashFolder, StashNotification, StashView, SortField, SortDir, SortPrefs } from './types'
@@ -846,29 +848,34 @@ export function StashProvider({ children }: { children: ReactNode }) {
         setLoading(true)
         setError(null)
         try {
-          for (const [i, file] of list.entries()) {
-            if (i > 0) await delay(RELAY_THROTTLE_MS)
-            await opMoveFile(file, targetFolderId)
-            const destination = targetFolderId ? (drive.folders.find((f) => f.id === targetFolderId)?.name ?? 'folder') : 'My Files'
-            logActivity('move', { name: file.name ?? 'file', destination })
-          }
-          onMoved?.()
-          if (list.some((f) => enteringBy(drive, f, targetFolderId).length)) {
+          const destination = targetFolderId ? (drive.folders.find((f) => f.id === targetFolderId)?.name ?? 'folder') : 'My Files'
+          const { moved, error, open } = await moveAll(list, {
+            move: async (file) => {
+              if (file !== list[0]) await delay(RELAY_THROTTLE_MS)
+              await opMoveFile(file, targetFolderId)
+              logActivity('move', { name: file.name ?? 'file', destination })
+            },
+            arrived: async (file) => (await fetchDrive(account ?? '')).files.some((f) => f.id === file.id && (f.folder_id || '') === targetFolderId),
+            leaves: (file) => leavingBy(drive, file, targetFolderId).length > 0,
+            reencrypt: reencrypt ? async (file) => (await import('./folderStops')).reencryptFile(file.d as string) : null,
+            goOn: () => authPort.pubkey === account,
+          })
+          if (authPort.pubkey !== account) return
+          if (error === undefined) onMoved?.()
+          if (moved > 0 && list.some((f) => enteringBy(drive, f, targetFolderId).length)) {
             const n = peopleIn(drive, targetFolderId)
             toastRef.current.info(`${n === 1 ? '1 person' : `${n} people`} can open files in this folder.`)
           }
-          let open = 0
-          if (reencrypt) {
-            const [{ stopPorts }, { reencryptMovedOut }] = await Promise.all([import('@cloistr/stash-core/stopPorts'), import('@cloistr/stash-core/stopSharing')])
-            for (const file of list.filter((f) => leavingBy(drive, f, targetFolderId).length)) {
-              if (authPort.pubkey !== account) return
-              await reencryptMovedOut(await stopPorts(), file.d as string).catch((err) => {
-                console.error('re-encrypting a moved file failed', err)
-                open++
-              })
-            }
-          }
-          if (open) failAction(`Moved, but ${countFiles(open)} could not be re-encrypted and can still be opened by the people of the shared folder. “Manage access” of that folder lists ${open === 1 ? 'it' : 'them'}, to try again.`)
+          if (error !== undefined) console.error('moving failed', error)
+          const stuck = error === undefined ? '' : `${editFailure(error, failed)}${list.length > 1 ? ` (${moved} of ${list.length} files were moved.)` : ''}`
+          if (open.length) {
+            const where = namesText([...new Set(open.flatMap((f) => leavingBy(drive, f, targetFolderId)).map((f) => f.name))])
+            const one = open.length === 1
+            failAction(
+              `${stuck ? `${stuck} ` : 'Moved, but '}${countFiles(open.length)} could not be re-encrypted and can still be opened by the people of ${where}. ` +
+                `“Manage access” of that folder lists ${one ? 'it' : 'them'}, to try again.`,
+            )
+          } else if (stuck) failAction(stuck)
         } catch (err) {
           console.error('moving failed', err)
           failAction(editFailure(err, failed))

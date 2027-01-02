@@ -6,6 +6,12 @@ export const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}
 /** "npub1abc…", "npub1abc… and npub1def…", "3 people". */
 export const peopleText = (people: readonly string[]) => (people.length > 2 ? `${people.length} people` : people.map(shortNpub).join(' and '))
 
+/** “A”, “A” and “B”, “A”, “B” and “C”: all of them, always. */
+export const namesText = (names: readonly string[]) => {
+  const said = names.map((n) => `“${n}”`)
+  return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
+}
+
 /** Where an unfinished stop is (F12). Never reads as done. */
 export function stopText(removed: readonly string[], run: StopRun | undefined): string {
   const who = peopleText(removed)

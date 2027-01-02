@@ -2,18 +2,19 @@
 // (specs/folder-sharing, F5, F7 to F9, F12 to F14).
 
 import { useEffect, useState } from 'react'
-import { Modal } from '@cloistr/ui/components'
+import { Modal, useToast } from '@cloistr/ui/components'
 import { authPort } from '@cloistr/stash-core/authBridge'
 import { accessUnknown, folderAccess, foldersFrom, stopPlan, type StopPlan } from '@cloistr/stash-core/folderAccess'
 import { shortNpub } from '@cloistr/stash-core/recipient'
 import { SEALED_FILE_KIND } from '@cloistr/stash-core/sealed'
 import { stopPorts, UnreadableSharesError } from '@cloistr/stash-core/stopPorts'
-import { deleteLocked, reencryptMovedOut } from '@cloistr/stash-core/stopSharing'
-import { checkStop, resumeStop, startStop, useStopRun } from '../state/folderStops'
+import { deleteLocked } from '@cloistr/stash-core/stopSharing'
+import { checkStop, reencryptFile, resumeStop, runFolderAct, startStop, useFolderAct, useStopRun } from '../state/folderStops'
 import { useStash } from '../state/useStash'
 import { formatDate, formatFileSize } from './format'
 import { count, peopleText, stepText, stopText } from './peopleText'
 import { UnreadableShares } from './UnreadableShares'
+import { useIsOpen } from './useIsOpen'
 
 /** Which folder's access is on screen. */
 export interface ManagedFolder {
@@ -40,8 +41,9 @@ function Manage({ folder: { id, notice, stop: stopNow }, onClose, onShare }: { f
   const run = useStopRun(id)
   /** Who is to be removed, while that is being asked. */
   const [removing, setRemoving] = useState<string[] | null>(stopNow ?? null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error } = useFolderAct(id) ?? {}
+  const toast = useToast()
+  const isOpen = useIsOpen()
 
   const hasStop = !!drive?.stopJobs.has(id)
   useEffect(() => {
@@ -81,18 +83,12 @@ function Manage({ folder: { id, notice, stop: stopNow }, onClose, onShare }: { f
   const mayChange = !stop && !running && !blockedBy && !busy && !unknown
   const nameOf = (fileId: string) => drive.files.find((f) => f.id === fileId)?.name ?? 'A file that cannot be read'
 
-  /** A change that does not go on with the dialog closed. */
   const act = async (what: string, fn: () => Promise<void>) => {
-    setBusy(what)
-    setError(null)
-    try {
-      await fn()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(null)
-      await reload()
-    }
+    const account = authPort.pubkey
+    const failed = await runFolderAct(id, what, fn)
+    if (authPort.pubkey !== account) return
+    if (failed && !isOpen()) toast.error(`Access to “${folder.name}”: ${failed}`)
+    await reload()
   }
 
   const deleteIt = (d: string) => {
@@ -219,7 +215,7 @@ function Manage({ folder: { id, notice, stop: stopNow }, onClose, onShare }: { f
                   type="button"
                   className="selection-btn"
                   disabled={!mayChange}
-                  onClick={() => void act(f.d, async () => reencryptMovedOut(await stopPorts(), f.d))}
+                  onClick={() => void act(f.d, () => reencryptFile(f.d))}
                 >
                   {busy === f.d ? 'Re-encrypting…' : 'Re-encrypt'}
                 </button>

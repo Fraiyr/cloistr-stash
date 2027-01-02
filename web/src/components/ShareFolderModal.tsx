@@ -1,7 +1,8 @@
 // Share a folder with a person (specs/folder-sharing, F1 to F3, F16, F18).
 
-import { useEffect, useState } from 'react'
-import { Modal } from '@cloistr/ui/components'
+import { useState } from 'react'
+import { Modal, useToast } from '@cloistr/ui/components'
+import { authPort } from '@cloistr/stash-core/authBridge'
 import { accessUnknown, folderAccess, folderContents, isFullySealed } from '@cloistr/stash-core/folderAccess'
 import { recipientHex, shortNpub } from '@cloistr/stash-core/recipient'
 import { stopPorts } from '@cloistr/stash-core/stopPorts'
@@ -9,18 +10,21 @@ import { CannotOpenAllError, shareFolderWith } from '@cloistr/stash-core/stopSha
 import { logActivity } from '@cloistr/stash-core/activity'
 import { useStash } from '../state/useStash'
 import { count } from './peopleText'
+import { useIsOpen } from './useIsOpen'
 
+/** A dialog per folder: what one folder's sharing answers never shows under another. */
 export function ShareFolderModal({ folderId, onClose }: { folderId: string | null; onClose: () => void }) {
+  return folderId ? <ShareFolder key={folderId} folderId={folderId} onClose={onClose} /> : null
+}
+
+function ShareFolder({ folderId, onClose }: { folderId: string; onClose: () => void }) {
   const { drive, loadFolderTree, manageFolderAccess } = useStash()
   const [recipient, setRecipient] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [locked, setLocked] = useState<CannotOpenAllError | null>(null)
-  useEffect(() => {
-    setRecipient('')
-    setStatus(null)
-    setLocked(null)
-  }, [folderId])
+  const toast = useToast()
+  const isOpen = useIsOpen()
   const folder = drive?.folders.find((f) => f.id === folderId)
   if (!folder || !drive) return null
 
@@ -28,6 +32,7 @@ export function ShareFolderModal({ folderId, onClose }: { folderId: string | nul
     setBusy(true)
     setStatus(null)
     setLocked(null)
+    const account = authPort.pubkey
     try {
       const pubkey = recipientHex(recipient)
       await shareFolderWith(await stopPorts(), folder.id, pubkey, agreed)
@@ -35,12 +40,15 @@ export function ShareFolderModal({ folderId, onClose }: { folderId: string | nul
       setRecipient('')
       setStatus({ text: `Shared with ${shortNpub(pubkey)}.` })
     } catch (err) {
-      if (err instanceof CannotOpenAllError) setLocked(err)
+      if (!isOpen()) {
+        // Not to another account: it names a folder.
+        if (authPort.pubkey === account) toast.error(`“${folder.name}” was not shared: ${(err as Error).message}`)
+      } else if (err instanceof CannotOpenAllError) setLocked(err)
       else setStatus({ text: `That did not work: ${(err as Error).message}`, error: true })
     } finally {
       setBusy(false)
       // Also after a failure: the person may be on the list already.
-      void loadFolderTree()
+      if (authPort.pubkey === account) void loadFolderTree()
     }
   }
 

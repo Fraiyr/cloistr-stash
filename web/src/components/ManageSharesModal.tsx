@@ -6,7 +6,7 @@ import type { StashFile } from '../state/types'
 import { useStash } from '../state/useStash'
 import { revokeStatus } from './revokeStatus'
 import { fileAccess } from '@cloistr/stash-core/folderAccess'
-import { peopleText } from './peopleText'
+import { namesText, peopleText } from './peopleText'
 
 interface OutgoingShareInfo {
   id: string
@@ -99,7 +99,7 @@ export function ManageSharesModal({
           'This generates a new encryption key and re-uploads the file. ' +
           'ALL existing shares stop working — everyone loses access, ' +
           'including people who should keep it. ' +
-          (through.length ? `Only the people of the shared folder “${through[0].name}” can still open it. ` : '') +
+          (through.length ? `Only the people of the shared folder${through.length > 1 ? 's' : ''} ${namesText(through.map((f) => f.name))} can still open it. ` : '') +
           'You will need to re-share with anyone who should still have access.\n\n' +
           versionsGo +
           'This cannot be undone.',
@@ -224,7 +224,7 @@ export function ManageSharesModal({
         <p className="stash-muted">
           Re-encrypt this file with a new key. Everyone loses access — including people who
           should keep it. You must re-share with each person afterward.
-          {through.length > 0 && ` Only the people of “${through[0].name}” can still open it, because it stays in that folder.`}
+          {through.length > 0 && ` Only the people of ${namesText(through.map((f) => f.name))} can still open it, because it stays there.`}
         </p>
         <button
           type="button"

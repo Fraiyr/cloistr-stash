@@ -20,7 +20,8 @@ func TestAFullStorageIsSaid(t *testing.T) {
 		want   int
 	}{
 		"as Blossom says it": {http.StatusBadRequest, `{"code":"UPLOAD_FAILED","message":"quota check: storage quota exceeded"}`, http.StatusInsufficientStorage},
-		"as BUD-05 says it":  {http.StatusPaymentRequired, `{}`, http.StatusInsufficientStorage},
+		"by its code":        {http.StatusPaymentRequired, `{"code":"QUOTA_EXCEEDED","message":"no room"}`, http.StatusInsufficientStorage},
+		"asks for a payment": {http.StatusPaymentRequired, `{"code":"PAYMENT_REQUIRED","message":"payment required: 21 sats"}`, http.StatusInternalServerError},
 		"another failure":    {http.StatusBadRequest, `{"code":"UPLOAD_FAILED","message":"no"}`, http.StatusInternalServerError},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -10,13 +10,15 @@ const h = vi.hoisted(() => ({
   ctx: {} as Record<string, unknown>,
   core: {} as Record<string, import('vitest').Mock<(...args: unknown[]) => unknown>>,
   sharesError: null as Error | null,
+  toast: (() => {}) as unknown as import('vitest').Mock<(text: string) => void>,
+  auth: { pubkey: '1'.repeat(64) },
 }))
 vi.mock('@cloistr/ui/components', async () => {
   const { createElement: el } = await import('react')
-  return { Modal: (p: { title: string; children: unknown; footer: unknown }) => el('div', null, el('h2', null, p.title), p.children as never, p.footer as never) }
+  return { useToast: () => ({ error: h.toast }), Modal: (p: { title: string; children: unknown; footer: unknown }) => el('div', null, el('h2', null, p.title), p.children as never, p.footer as never) }
 })
 vi.mock('../state/useStash', () => ({ useStash: () => h.ctx }))
-vi.mock('@cloistr/stash-core/authBridge', () => ({ authPort: { pubkey: '1'.repeat(64) } }))
+vi.mock('@cloistr/stash-core/authBridge', () => ({ authPort: h.auth }))
 vi.mock('@cloistr/stash-core/activity', () => ({ logActivity: () => {} }))
 vi.mock('@cloistr/stash-core/stopPorts', () => ({
   UnreadableSharesError: class extends Error {
@@ -75,6 +77,8 @@ const manage = (drv: object, folder: object = { id: 'p' }) => {
 beforeEach(() => {
   forgetRuns()
   h.sharesError = null
+  h.toast = vi.fn()
+  h.auth.pubkey = '1'.repeat(64)
   h.core = Object.fromEntries(['shareFolderWith', 'deleteLocked', 'reencryptMovedOut', 'withdrawShares'].map((n) => [n, vi.fn(async () => {})]))
   h.core.stopSharing = vi.fn(async () => ({ done: true, open: 0, failed: new Map() }))
   h.core.continueStop = vi.fn(async () => ({ done: true, open: 0, failed: new Map() }))
@@ -122,6 +126,33 @@ describe('Share a folder', () => {
     expect(text()).toMatch(/Nothing was shared yet\. 1 item.*record deadbeef\)/)
     await click(/^Share without it$/)
     expect(h.core.shareFolderWith).toHaveBeenLastCalledWith('p', ALICE, ['deadbeef99'])
+  })
+  // cloistr-pr, 2027-01-02: its answer appeared under the next folder's name.
+  it('closed while it shares: the next folder shows nothing of it, and a failure is said all the same', async () => {
+    const keep = (folderId: string | null) => act(async () => root.render(createElement(ShareFolderModal, { folderId, onClose: () => {} })))
+    for (const [err, back] of [[new CannotOpenAllError(['deadbeef99']), true], [new Error('relay away'), true], [new Error('relay away'), false]] as const) {
+      let fail = (_: Error) => {}
+      h.core.shareFolderWith.mockImplementationOnce(() => new Promise((_, no) => void (fail = no)))
+      h.auth.pubkey = '1'.repeat(64)
+      h.toast.mockClear()
+      await open()
+      await keep('p')
+      const input = box.querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ALICE)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click(/^Share$/)
+      await keep(null)
+      await keep('t')
+      if (!back) h.auth.pubkey = '2'.repeat(64) // somebody else has signed in
+      await act(async () => fail(err))
+      expect(text()).toContain('Share “Trips”')
+      expect(text()).not.toMatch(/That did not work|Nothing was shared yet|without it/)
+      expect(box.querySelector('input')!.value).toBe('')
+      if (back) expect(h.toast).toHaveBeenCalledWith(`“Photos” was not shared: ${err.message}`)
+      else expect(h.toast).not.toHaveBeenCalled()
+    }
   })
   it('half sealed, a stop open, or a list that cannot be read: nothing to fill in', async () => {
     for (const [over, words] of [
@@ -203,6 +234,23 @@ describe('Manage access', () => {
     await click(/^Re-encrypt$/)
     expect(h.core.reencryptMovedOut).toHaveBeenCalledWith('d1')
   })
+  // cloistr-pr, 2027-01-02: a second run beside the first would make a second copy.
+  it('closed while it re-encrypts: opened again it is still busy, and a failure is said, then and there', async () => {
+    const out = drive({ shareLists: new Map([['p', { people: [], left: [{ d: 'd1', id: 'f1', people: [ALICE] }] }]]) })
+    let fail = (_: Error) => {}
+    h.core.reencryptMovedOut.mockImplementationOnce(() => new Promise((_, no) => void (fail = no)))
+    await manage(out)
+    await click(/^Re-encrypt$/)
+    await manage(out) // another instance: the first is gone
+    expect(button(/^Re-encrypting…$/)!.disabled).toBe(true)
+    expect(h.core.reencryptMovedOut).toHaveBeenCalledTimes(1)
+    await act(async () => fail(new Error('file server away')))
+    expect(h.toast).toHaveBeenCalledWith('Access to “Photos”: file server away')
+    expect(text()).toContain('file server away')
+    await click(/^Re-encrypt$/)
+    expect(h.core.reencryptMovedOut).toHaveBeenCalledTimes(2)
+    expect(text()).not.toContain('file server away')
+  })
 })
 
 describe('a stop that is not finished', () => {
@@ -280,6 +328,20 @@ describe('a stop that is not finished', () => {
       h.core.stopStatus.mockResolvedValueOnce(null)
       await minute()
       expect(read).toHaveBeenCalledTimes(1)
+    })
+    // cloistr-pr, 2027-01-02: it stayed "another device" for good, with no Retry.
+    it('another account was signed in meanwhile: back again, it is looked up afresh', async () => {
+      h.ctx.drive = stopped()
+      h.core.stopStatus.mockResolvedValueOnce({ open: 4, job: { worker: 'other' } })
+      await show(StopSharingNotice)
+      expect(button(/^Retry$/)).toBeUndefined()
+      const mine = h.auth.pubkey
+      h.auth.pubkey = '2'.repeat(64)
+      await minute()
+      h.auth.pubkey = mine
+      await show(StopSharingNotice)
+      expect(text()).toContain('can still open 12 files')
+      expect(button(/^Retry$/)).toBeTruthy()
     })
     it('it went away: Retry is offered here', async () => {
       h.ctx.drive = stopped()
