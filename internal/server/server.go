@@ -569,6 +569,12 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The file server is busy, try again", http.StatusServiceUnavailable)
 		return
 	}
+	if errors.Is(err, blossom.ErrStorageFull) {
+		s.logger.Warn("upload refused, the person's storage is full")
+		metrics.RecordUpload(false, 0)
+		http.Error(w, "Your storage is full. Delete files you no longer need for good, then try again.", http.StatusInsufficientStorage)
+		return
+	}
 	if err != nil {
 		s.logger.Error("failed to upload to blossom",
 			"error", err,

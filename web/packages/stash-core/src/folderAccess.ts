@@ -112,6 +112,8 @@ export interface StopPlan {
   files: number
   /** Bytes to download, encrypt and upload again. */
   size: number
+  /** Free space it needs while it works: a file is there twice until its original goes. */
+  room: number
   versions: number
   /** Who keeps access to the folder. */
   stay: string[]
@@ -134,6 +136,7 @@ export function stopPlan(snap: DriveSnapshot, shares: OwnShare[], folderId: stri
   return {
     files: files.length + locked,
     size: files.reduce((n, f) => n + (f.encrypted_size ?? f.size ?? 0), 0),
+    room: Math.max(0, ...files.map((f) => f.encrypted_size ?? f.size ?? 0)),
     versions: files.reduce((n, f) => n + new Set(blobsOf(f).filter((sha) => sha !== f.sha256)).size, 0),
     stay: (list?.people ?? []).map((p) => p.pubkey).filter((p) => !removed.includes(p)),
     own: [...inside].flatMap((id) =>

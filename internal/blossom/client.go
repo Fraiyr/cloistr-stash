@@ -1,6 +1,7 @@
 package blossom
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,9 @@ import (
 // ErrNotFound is returned only when Blossom says it does not have the blob
 // (404 or 410). Any other failure says nothing about whether the blob exists.
 var ErrNotFound = errors.New("blob not found")
+
+// ErrStorageFull: the file does not fit into what the person may store.
+var ErrStorageFull = errors.New("storage is full")
 
 // BusyError is a 503 or 429: Blossom stores a few files at a time, and so many a
 // minute, and asks to be tried again. RetryAfter is in seconds.
@@ -127,6 +131,10 @@ func (c *Client) Upload(ctx context.Context, reader io.Reader, contentType strin
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		// Blossom says it in its words only: "quota check: storage quota exceeded", as a 400.
+		if resp.StatusCode == http.StatusPaymentRequired || bytes.Contains(body, []byte("quota exceeded")) {
+			return nil, ErrStorageFull
+		}
 		return nil, fmt.Errorf("upload failed with status %d (%s)", resp.StatusCode, reason.Body(body))
 	}
 

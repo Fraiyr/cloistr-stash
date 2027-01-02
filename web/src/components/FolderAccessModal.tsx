@@ -355,7 +355,7 @@ function ConfirmStop({
             ) : (
               <li>
                 To re-encrypt: {count(plan.files, 'file')}, {formatFileSize(plan.size)}, files in Trash included. Each gets a new key and is uploaded
-                again. Keep a Stash tab open until it is done; you can go on working.
+                again, which needs {formatFileSize(plan.room)} of free storage while it works. Keep a Stash tab open until it is done; you can go on working.
               </li>
             )}
             {plan.versions > 0 && <li>Removed for good: {count(plan.versions, 'earlier version')} of these files.</li>}

@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// A code as relays (NIP-01: "rate-limited: ...") and file servers send them.
-var code = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
+// A code as relays (NIP-01: "rate-limited: ...") and file servers ("UPLOAD_FAILED")
+// send them. One case throughout: "Alice" is a name.
+var code = regexp.MustCompile(`^([a-z][a-z0-9_-]{0,39}|[A-Z][A-Z0-9]*_[A-Z0-9_]{1,39})$`)
 
 // Code is the machine-readable part before the colon, or "no code".
 func Code(words string) string {

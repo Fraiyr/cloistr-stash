@@ -144,6 +144,7 @@ describe('Manage access', () => {
     expect(text()).toContain(`since ${new Date(1_767_000_000_000).toLocaleDateString()}`)
     await click(/^Stop sharing…$/)
     expect(text()).toContain('To re-encrypt: 1 file, 2')
+    expect(text()).toMatch(/needs 2\S* KB of free storage while it works/)
     expect(text()).toContain('Copies they already downloaded stay readable.')
     expect(text()).toContain(`Access stays for ${shortNpub(BOB)}`)
     await click(/^Cancel$/)

@@ -99,7 +99,7 @@ describe('what stopping will do', () => {
   it('counts Trash, subfolders, files moved out and files that cannot be read', () => {
     const d = drive({ unreadable: [{ kind: 30078, d: 'u', reason: 'x', in: 'raw' }, { kind: 30078, d: 'v', reason: 'x', in: 'other' }] })
     expect(stopPlan(d, shares, 'photos', [ALICE])).toEqual({
-      files: 5, size: 400, versions: 2, stay: [BOB], own: [{ id: 'raw', name: 'Raw', pubkey: ALICE }], fileShares: 1, above: [],
+      files: 5, size: 400, room: 100, versions: 2, stay: [BOB], own: [{ id: 'raw', name: 'Raw', pubkey: ALICE }], fileShares: 1, above: [],
     })
   })
   it('a file moved out counts only for the people who can open it', () => {
