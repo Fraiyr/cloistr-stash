@@ -5,16 +5,19 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const publish = vi.hoisted(() => vi.fn())
 vi.mock('./relay', () => ({ Relay: { publish, configure: () => {}, disconnect: () => {} } }))
 import { authPort, updateAuth } from './authBridge'
+import { Keys } from './keys'
 
 const ME = 'a'.repeat(64)
 const ev = { id: '1', kind: 1, pubkey: ME, created_at: 1, tags: [], content: '', sig: '' }
 const limited = () => new Error('rate-limited: trust level unknown allows 5 events/sec')
 const signIn = (pubkey: string) => updateAuth({ getPublicKey: async () => pubkey } as never, { isConnected: true, pubkey })
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Signing in opens the key store, which needs a browser.
+  vi.spyOn(Keys, 'init').mockImplementation(async () => {})
   vi.useFakeTimers()
   publish.mockReset()
-  signIn(ME)
+  await signIn(ME)
 })
 afterEach(() => vi.useRealTimers())
 const settle = async (p: Promise<void>) => {
@@ -42,7 +45,7 @@ it('not once another account is signed in', async () => {
   publish.mockRejectedValue(limited())
   const sent = authPort.publishEvent(ev)
   await vi.advanceTimersByTimeAsync(0)
-  signIn('b'.repeat(64))
+  await signIn('b'.repeat(64))
   expect(await settle(sent)).toMatch(/^rate-limited/)
   expect(publish).toHaveBeenCalledTimes(1)
 })
