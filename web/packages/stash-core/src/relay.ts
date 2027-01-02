@@ -25,7 +25,7 @@ import {
   PUBLISH_TIMEOUT_MS,
 } from '@cloistr/collab-common/core'
 import type { SignedEvent } from './api'
-import { RELAY_URL } from './serviceConfig'
+import { MissingConfigError, RELAY_URL } from './serviceConfig'
 
 /** When to connect again after the relay closed the connection (it does when it is updated). */
 export const RECONNECT_AFTER_MS = [1000, 2000, 5000]
@@ -96,6 +96,7 @@ export const Relay = {
 
   async connect(url: string | null = null): Promise<boolean> {
     this.url = url || this.defaultUrl
+    if (!this.url) throw new MissingConfigError('CLOISTR_RELAY_URL')
 
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       return true

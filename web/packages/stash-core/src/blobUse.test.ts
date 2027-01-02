@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { ME, relay, stored } = vi.hoisted(() => {
-  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example' } })
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example', relayUrl: 'wss://r.example', discoveryUrl: 'https://discover.test.invalid', signerUrl: 'https://signer.test.invalid', environment: 'test' } })
   return {
     ME: 'a'.repeat(64),
     relay: { events: [] as Array<Record<string, any>>, fail: null as Error | null, seq: 0,

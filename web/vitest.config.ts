@@ -21,6 +21,8 @@ export default defineConfig({
   ssr: { resolve: { conditions: ['cloistr-source'] } },
   test: {
     environment: 'node',
+    // Absolute: stash-core's suite uses this file too.
+    setupFiles: [fileURLToPath(new URL('./vitest.setup.ts', import.meta.url))],
     include: ['src/**/*.test.ts'],
   },
 })

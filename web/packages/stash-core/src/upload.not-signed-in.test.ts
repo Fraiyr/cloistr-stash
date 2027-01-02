@@ -8,6 +8,7 @@ const { auth, api } = vi.hoisted(() => ({
   api: { uploadFile: vi.fn(async () => ({ sha256: 'b'.repeat(64) })) },
 }))
 vi.mock('./authBridge', () => ({ authPort: auth, getSigner: () => null }))
+vi.mock('./relay', () => ({ Relay: { subscribe: async () => [], query: async () => [] } }))
 vi.mock('./api', () => ({ API: api }))
 vi.mock('./search', () => ({ Search: { indexFile: async () => {} } }))
 vi.mock('./sealedDrive', () => ({ writesSealed: async () => false, writeContext: async () => ({}) }))

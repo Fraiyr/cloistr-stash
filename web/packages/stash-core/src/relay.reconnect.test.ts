@@ -45,6 +45,7 @@ beforeEach(async () => {
   made.length = 0
   vi.stubGlobal('WebSocket', FakeSocket)
   Relay.disconnect()
+  Relay.defaultUrl = 'wss://relay.test.invalid'
   const first = Relay.connect()
   made[0].open()
   await first
