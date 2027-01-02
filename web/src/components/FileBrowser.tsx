@@ -13,7 +13,7 @@ import { plainError } from '@cloistr/stash-core/plainError'
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
-import { Fragment, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
+import { Fragment, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ConfirmModal, ContextMenu, useContextMenu, useToast, type ContextMenuEntry } from '@cloistr/ui/components'
 import { useStash } from '../state/useStash'
 import type { StashFile, StashFolder, SortField } from '../state/types'
@@ -751,10 +751,35 @@ export function FileBrowser({ account }: { account: string | null }) {
 /** Lightweight per-row actions menu (⋮) with a click-away overlay. */
 function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string }) {
   const [open, setOpen] = useState(false)
-  useEscapeToClose(open, () => setOpen(false))
+  /** Above the button: below it there is no room for the list. */
+  const [up, setUp] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLSpanElement>(null)
+  const close = () => {
+    setOpen(false)
+    button.current?.focus()
+  }
+  useEscapeToClose(open, close)
+  useLayoutEffect(() => {
+    if (!open || !list.current || !button.current) return setUp(false)
+    const { top, bottom } = button.current.getBoundingClientRect()
+    const height = list.current.offsetHeight
+    setUp(bottom + height > window.innerHeight && top > height)
+    list.current.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true })
+  }, [open])
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Tab') return setOpen(false)
+    const all = [...list.current!.querySelectorAll<HTMLElement>('[role=menuitem]')]
+    const at = all.indexOf(document.activeElement as HTMLElement)
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    all.at(to % all.length)?.focus()
+  }
   return (
     <span className="fb-menu">
       <button
+        ref={button}
         type="button"
         className="fb-menu-btn"
         aria-haspopup="menu"
@@ -766,8 +791,8 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
       </button>
       {open && (
         <>
-          <button type="button" className="fb-menu-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
-          <span className="fb-menu-list" role="menu">
+          <span className="fb-menu-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <span ref={list} className={`fb-menu-list${up ? ' up' : ''}`} role="menu" aria-label={label} onKeyDown={onKeyDown}>
             {items.map((item, i) => (
               'separator' in item ? null : (
                 <Fragment key={item.key}>
@@ -778,9 +803,11 @@ function RowMenu({ items, label }: { items: ContextMenuEntry[]; label: string })
                   key={item.key}
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={`fb-menu-item ${item.danger ? 'danger' : ''}`}
                   onClick={() => {
-                    setOpen(false)
+                    // First: a window it opens gives the focus back to where it was.
+                    close()
                     item.onClick()
                   }}
                 >

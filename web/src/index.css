@@ -899,16 +899,15 @@ body {
 .fb-menu-backdrop {
   position: fixed;
   inset: 0;
-  background: transparent;
-  border: none;
-  z-index: 10;
+  /* Above the uploads panel, which hid the last items. */
+  z-index: 60;
 }
 
 .fb-menu-list {
   position: absolute;
   right: 0;
   top: 100%;
-  z-index: 11;
+  z-index: 61;
   display: flex;
   flex-direction: column;
   min-width: 9rem;
@@ -917,6 +916,11 @@ body {
   border-radius: 6px;
   box-shadow: var(--cloistr-shadow-lg);
   overflow: hidden;
+}
+
+.fb-menu-list.up {
+  top: auto;
+  bottom: 100%;
 }
 
 .fb-menu-item {

@@ -53,8 +53,8 @@ function isTypingTarget(el: EventTarget | null): boolean {
   return !!node && (node.matches?.('input:not([type=checkbox]), textarea, select, [contenteditable]') ?? false)
 }
 
-/** One of Stash's own windows, or the shared ones. */
-const windowOpen = () => document.querySelector('[role="dialog"]:not(.hidden)') !== null
+/** A window (Stash's own, or a shared one) or a menu: the keys are for it. */
+const windowOpen = () => document.querySelector('[role="dialog"]:not(.hidden), [role="menu"]') !== null
 
 /** Rows or cards in the order of `folders` and then `shownFiles`. */
 const items = () => document.querySelectorAll<HTMLElement>('#file-list-body .fb-row, .fb-grid .fb-card')
