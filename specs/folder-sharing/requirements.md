@@ -73,6 +73,10 @@ F12. IF it stops partway THEN the app SHALL say so until it is finished, also
      after a reload and on another device: how many files the removed person can
      still open, with Retry. It SHALL NOT read as done, and Retry SHALL go on
      where it stopped.
+F12a. IF one of the owner's shares can never be read (damaged, or another app's
+     under the same kind) THEN stopping SHALL name it and SHALL offer to withdraw
+     it. Without that, every stop would stay unfinished for good. It SHALL NOT
+     offer this while the signer does not answer. (Added 2027-01-01, cloistr-audit.)
 F13. IF a file in the folder cannot be read THEN stopping SHALL go on for the
      others and SHALL count that file as one the person may still open.
 F14. IF the folder is also open to the person through a folder above it THEN the
@@ -106,6 +110,8 @@ F18. Folders SHALL be shared only in a sealed drive (decided by
      person…" on a folder SHALL say that the Stash has to be sealed first, and
      offer that; it SHALL share nothing before the whole drive is sealed. This
      needs the sealing step (drive-interop-phase1 T6), which does not exist yet.
+     Until it does, an old-shape drive SHALL NOT show the entry at all: the dialog
+     could only refuse. (Added 2027-01-01.)
 F19. Everything the app does here SHALL be a function of `@cloistr/stash-core`
      that a key-holding session can call without a browser.
 F20. Nothing here SHALL put a file or folder name on the relay in the clear for

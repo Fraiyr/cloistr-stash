@@ -154,6 +154,14 @@ job cannot be read, it says that it could not check. A file that cannot be read 
 in `open` (F13): "Alice may still open 1 file that Stash cannot read", with "Delete
 it" as the way out.
 
+A file is struck off `open` only on proof: a deletion, a tombstone, or a copy that
+`replaces` it with no record of its own left on the relay. That a listing does not
+have it proves nothing: the drive is read in pages, and a record replaced between
+two pages is in none (cloistr-pr, 2027-01-01).
+
+The relay takes 5 events a second from somebody it does not know. An event refused
+for that is sent again, 5 times within ten seconds, which the 60 s of the look cover.
+
 ## Moving out of a shared folder (A3)
 
 - **A file**: written into `left` first, then moved. The offer to re-encrypt it
