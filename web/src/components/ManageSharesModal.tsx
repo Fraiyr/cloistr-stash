@@ -200,7 +200,7 @@ export function ManageSharesModal({
       </p>
 
       <div className="manage-shares-rekey">
-        <h4>Revoke All Access</h4>
+        <h3>Revoke All Access</h3>
         <p className="stash-muted">
           Re-encrypt this file with a new key. Everyone loses access — including people who
           should keep it. You must re-share with each person afterward.
