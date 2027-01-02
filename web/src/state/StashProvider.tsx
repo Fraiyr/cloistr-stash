@@ -140,6 +140,10 @@ export interface StashContextValue {
   restoreFile: (file: StashFile) => Promise<void>
   /** In Trash: take back every selected file. */
   restoreSelected: () => Promise<void>
+  /** What was just put in Trash, while it can be undone. */
+  trashed: StashFile[] | null
+  dismissTrashed: () => void
+  undoTrash: () => Promise<void>
   /** Permanently delete a file via NIP-09 kind:5 event. */
   permanentDeleteFile: (file: StashFile) => Promise<void>
   /** What My Files lists because its folder no longer exists (spec R52). */
@@ -688,14 +692,19 @@ export function StashProvider({ children }: { children: ReactNode }) {
     else if (current === 'starred' || current === 'recent' || current === 'trash') await loadSpecialView(current)
   }, [loadFilesFor, loadSpecialView, loadFolderTree, openAddress])
 
+  const [trashed, setTrashed] = useState<StashFile[] | null>(null)
+  const dismissTrashed = useCallback(() => setTrashed(null), [])
+
   const deleteFile = useCallback(
     async (file: StashFile) => {
+      const account = authPort.pubkey
       setLoading(true)
       setError(null)
       try {
         await softDeleteFile(file)
+        if (authPort.pubkey !== account) return // its name is not for the next person
         logActivity('delete', { name: file.name ?? 'file' })
-        toastRef.current.success(`“${file.name ?? 'File'}” is in Trash. You can restore it there.`)
+        setTrashed([file])
         await reloadCurrentView()
       } catch (err) {
         console.error('deleteFile failed', err)
@@ -786,20 +795,29 @@ export function StashProvider({ children }: { children: ReactNode }) {
     const folderIds = [...selectedFolders]
     if (shas.length === 0 && folderIds.length === 0) return
 
+    const account = authPort.pubkey
     setLoading(true)
     setError(null)
     try {
       // Folders first: when one is refused, nothing at all has been deleted.
       if (folderIds.length > 0) await deleteFolders(folderIds, await fetchDrive(authPort.pubkey ?? ''), { agreed: Array.isArray(agreed) ? agreed : [] })
       const pool = [...files, ...specialFiles]
+      const gone: StashFile[] = []
       for (const sha of shas) {
+        // Switched account: the rest is not the next person's to delete, nor these names theirs to read.
+        if (authPort.pubkey !== account) return
         const file = pool.find((f) => f.sha256 === sha)
         if (file) {
           await softDeleteFile(file)
+          gone.push(file)
           await delay(RELAY_THROTTLE_MS)
         }
       }
+      if (authPort.pubkey !== account) return
       clearSelection()
+      // A folder does not come back, so there is no Undo that would keep its word.
+      if (folderIds.length === 0) setTrashed(gone.length > 0 ? gone : null)
+      else toastRef.current.success('Deleted. The files are in Trash, those of the folders too.')
       await Promise.all([reloadCurrentView(), loadFolderTree()])
     } catch (err) {
       console.error('deleteSelected failed', err)
@@ -871,6 +889,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [reloadCurrentView, clearSelection],
   )
   const restoreFile = useCallback((file: StashFile) => restoreFiles([file]), [restoreFiles])
+  const undoTrash = useCallback(async () => {
+    setTrashed(null)
+    if (trashed) await restoreFiles(trashed)
+  }, [trashed, restoreFiles])
   const restoreSelected = useCallback(() => restoreFiles(specialFiles.filter((f) => selectedFiles.has(f.sha256))), [restoreFiles, specialFiles, selectedFiles])
 
   const permanentDeleteFile = useCallback(
@@ -1285,6 +1307,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
     setStrandedCount({ files: 0, folders: 0 })
     setStrandedFolderIds(new Set())
     setAnywayOffer(null)
+    setTrashed(null)
     setQuota(null)
     setError(null)
     dropSearch()
@@ -1456,7 +1479,10 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteFolder,
       deleteSelected: busyWhileRunning(deleteSelected),
       restoreFile,
-      restoreSelected,
+      restoreSelected: busyWhileRunning(restoreSelected),
+      trashed,
+      dismissTrashed,
+      undoTrash: busyWhileRunning(undoTrash),
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
@@ -1535,6 +1561,9 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteSelected,
       restoreFile,
       restoreSelected,
+      trashed,
+      dismissTrashed,
+      undoTrash,
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,

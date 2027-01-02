@@ -668,6 +668,40 @@ body {
   gap: 0;
 }
 
+/* "… is in Trash. Undo" */
+.undo-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.75rem;
+  background: var(--cloistr-bg-elevated);
+  border: 1px solid var(--cloistr-border);
+  border-radius: 8px;
+  box-shadow: var(--cloistr-shadow-lg);
+}
+
+/* Nothing to see, and still known to a screen reader. */
+.undo-notice.empty {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+
+.undo-notice-text {
+  overflow-wrap: anywhere;
+}
+
+.fb-note {
+  margin: 0.25rem 0 0.75rem;
+  color: var(--cloistr-text-muted);
+}
+
 /* Desktop sidebar toggle button (inside the sidebar nav content).
    AppShell owns the mobile hamburger. This toggle is for the desktop
    icons-only rail preference and is only reachable when the sidebar aside
