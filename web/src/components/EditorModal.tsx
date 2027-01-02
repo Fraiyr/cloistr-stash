@@ -22,6 +22,7 @@
 // The save path DOES work when Collaboration.configure() has been called in
 // App.tsx (which injects downloadFileData / createVersion / shareFile deps).
 
+import { useDialog } from './useDialog'
 import { plainError } from '@cloistr/stash-core/plainError'
 import { useEffect, useRef, useState } from 'react'
 import { Collaboration, type CollabSession } from '@cloistr/stash-core/collaboration'
@@ -379,13 +380,12 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
   // .modal-header h2 against the always-attached, hidden-by-default modal.
   const heading = file?.name ? `Edit: ${file.name}` : 'Edit File'
 
+  const dialog = useDialog(!!file, file?.name ? `Edit ${file.name}` : 'Edit file')
   return (
     <div
       id="editor-modal"
       className={`modal${isOpen ? '' : ' hidden'}`}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit File"
+      {...dialog}
     >
       <div className="modal-content modal-large">
         <div className="modal-header">
@@ -395,6 +395,7 @@ export function EditorModal({ file, onClose, onSaved }: EditorModalProps) {
             <div
               id="editor-collaborators"
               className="editor-collaborators"
+              role="group"
               aria-label="Active collaborators"
             />
             <button

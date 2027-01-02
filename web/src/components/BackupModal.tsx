@@ -25,6 +25,7 @@
 // change handler fires importKeyBackup. Not ported: server-side key sync (not in
 // the legacy either).
 
+import { useDialog } from './useDialog'
 import { plainError } from '@cloistr/stash-core/plainError'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useRef, useState } from 'react'
@@ -36,6 +37,7 @@ const IDLE: Status = { text: '', kind: 'idle' }
 
 export function BackupModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   useEscapeToClose(isOpen, onClose)
+  const dialog = useDialog(isOpen, 'Key backup')
   const [status, setStatus] = useState<Status>(IDLE)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -95,7 +97,7 @@ export function BackupModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
   // The modal is ALWAYS rendered so #backup-modal is always attached to the DOM.
   // Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="backup-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="backup-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content">
         <div className="modal-header">
           <h2>Key Backup</h2>

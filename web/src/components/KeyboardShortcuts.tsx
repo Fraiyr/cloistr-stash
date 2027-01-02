@@ -18,6 +18,7 @@
 // The ConfirmModal for delete still comes from @cloistr/ui (portal-rendered, not a spec
 // structural target).
 
+import { useDialog } from './useDialog'
 import { describeSelection } from '../state/selectionSummary'
 import { downloadFile } from './downloadFile'
 import { useEffect, useState } from 'react'
@@ -76,6 +77,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
 
   const [helpOpen, setHelpOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const dialog = useDialog(helpOpen, 'Keyboard shortcuts')
 
   const selectionCount = selectedFiles.size + selectedFolders.size
 
@@ -261,7 +263,7 @@ export function KeyboardShortcuts({ onNewFolder, onOpenSelected }: KeyboardShort
           toBeAttached() + toHaveClass(/hidden/).
           Visibility is toggled via the `hidden` CSS class, matching
           the legacy UI.showModal / UI.hideModal pattern. */}
-      <div id="keyboard-shortcuts-modal" className={`modal${helpOpen ? '' : ' hidden'}`}>
+      <div {...dialog} id="keyboard-shortcuts-modal" className={`modal${helpOpen ? '' : ' hidden'}`}>
         <div className="modal-content modal-small">
           <div className="modal-header">
             <h2>Keyboard Shortcuts</h2>

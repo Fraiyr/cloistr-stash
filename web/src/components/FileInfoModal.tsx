@@ -18,6 +18,7 @@
 // The download action fetches and decrypts (when needed) the blob and triggers
 // a browser anchor-click download – the same pipeline as the legacy downloadFile().
 
+import { useDialog } from './useDialog'
 import { e2eBadgeTitle } from './metadataNotice'
 import { downloadFile } from './downloadFile'
 import { useEscapeToClose } from './useEscapeToClose'
@@ -45,6 +46,7 @@ export interface FileInfoModalProps {
 
 export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, onDelete, onEncryptionInfo }: FileInfoModalProps) {
   useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `File info: ${file?.name ?? ''}`)
   const [downloading, setDownloading] = useState(false)
 
   const isOpen = !!file
@@ -92,7 +94,7 @@ export function FileInfoModal({ file, onClose, onPreview, onShare, onVersions, o
   // The modal is ALWAYS rendered so #file-info-modal is always attached to the
   // DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="file-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="file-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content">
         <div className="modal-header">
           <h2>File Info</h2>

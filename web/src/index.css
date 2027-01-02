@@ -1130,6 +1130,11 @@ body {
   display: none;
 }
 
+/* The window itself takes the focus when it opens; only what is in it shows a ring. */
+.modal:focus {
+  outline: none;
+}
+
 .modal-content {
   background-color: var(--cloistr-surface, #1e1e2e);
   border: 1px solid var(--cloistr-border, #3a3a4a);

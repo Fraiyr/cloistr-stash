@@ -2,8 +2,9 @@
 // generate a public link (key-in-URL). Calls the ported sharing.ts directly.
 
 import { plainError } from '@cloistr/stash-core/plainError'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
+import { useFieldFocus } from './useFieldFocus'
 import { Sharing } from '@cloistr/stash-core/sharing'
 import { logActivity } from '@cloistr/stash-core/activity'
 import type { StashFile } from '../state/types'
@@ -18,6 +19,8 @@ const EXPIRY_OPTIONS = [
 
 export function ShareModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
   const [recipient, setRecipient] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  useFieldFocus(field, !!file)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const [link, setLink] = useState<string | null>(null)
@@ -77,6 +80,7 @@ export function ShareModal({ file, onClose }: { file: StashFile | null; onClose:
         </label>
         <div className="share-row">
           <input
+            ref={field}
             id="share-recipient"
             className="modal-input"
             placeholder="npub… or hex pubkey"

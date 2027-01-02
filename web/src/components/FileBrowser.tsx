@@ -7,6 +7,7 @@
 // menu (#context-menu) that mirrors the legacy vanilla-JS UI's showFileContextMenu /
 // showContextMenu behaviour.  Long-press (500ms) triggers the same menu on touch.
 
+import { useDialog } from './useDialog'
 import { plainError } from '@cloistr/stash-core/plainError'
 import { readViewMode, saveViewMode, type ViewMode } from './viewMode'
 import { downloadFile } from './downloadFile'
@@ -1087,6 +1088,8 @@ function TagsModal({
     setInput('')
   }, [file])
 
+  useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `Tags of ${file?.name ?? ''}`)
   if (!file) return null
 
   const addTag = () => {
@@ -1104,10 +1107,8 @@ function TagsModal({
 
   return (
     <div
-      className={`modal-overlay${file ? '' : ' hidden'}`}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit file tags"
+      {...dialog}
+      className="modal"
       onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
       <div className="modal-content modal-small">
@@ -1135,6 +1136,7 @@ function TagsModal({
           <div className="tags-input-row">
             <input
               className="modal-input"
+              aria-label="Add tags, separated by commas"
               placeholder="Add tag(s), comma-separated"
               value={input}
               onChange={(e) => setInput(e.target.value)}

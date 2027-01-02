@@ -20,6 +20,7 @@
 //   #folder-customize-save   → .btn-primary "Save"
 //   #folder-customize-reset  → "Reset"
 
+import { useDialog } from './useDialog'
 import { useCallback, useEffect, useState } from 'react'
 
 // ─── Data ────────────────────────────────────────────────────────────────────
@@ -141,6 +142,7 @@ export function FolderCustomizeModal({ folder, onClose, onSaved }: FolderCustomi
   }, [folder])
 
   // Close on Escape.
+  const dialog = useDialog(!!folder, `Customize ${folder?.name ?? 'folder'}`)
   useEffect(() => {
     if (!isOpen) return
     function onKeyDown(e: KeyboardEvent) {
@@ -175,7 +177,7 @@ export function FolderCustomizeModal({ folder, onClose, onSaved }: FolderCustomi
   // The modal is ALWAYS rendered so #folder-customize-modal is always attached to
   // the DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="folder-customize-modal" className={`modal${isOpen ? '' : ' hidden'}`} role="dialog" aria-modal="true" aria-labelledby="folder-customize-title">
+    <div id="folder-customize-modal" className={`modal${isOpen ? '' : ' hidden'}`} {...dialog}>
       <div className="modal-content">
         <div className="modal-header">
           <h2 id="folder-customize-title">Customize Folder</h2>

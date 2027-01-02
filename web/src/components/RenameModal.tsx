@@ -1,7 +1,8 @@
 // Rename dialog (ported from the rename-modal flow) using @cloistr/ui Modal.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Modal } from '@cloistr/ui/components'
+import { useFieldFocus } from './useFieldFocus'
 
 export function RenameModal({
   open,
@@ -17,6 +18,9 @@ export function RenameModal({
   onSave: (newName: string) => void
 }) {
   const [name, setName] = useState(initialName)
+  const field = useRef<HTMLInputElement>(null)
+  // Ready to type a new name, with the ending left as it is.
+  useFieldFocus(field, open, initialName.lastIndexOf('.') > 0 ? initialName.lastIndexOf('.') : initialName.length)
 
   useEffect(() => {
     if (open) setName(initialName)
@@ -32,6 +36,7 @@ export function RenameModal({
         }}
       >
         <input
+          ref={field}
           className="modal-input"
           value={name}
           onChange={(e) => setName(e.target.value)}

@@ -18,6 +18,7 @@
 // video/audio media controls (minor nice-to-have), full-screen. All are absent
 // in the React port generally and are independent of the markdown feature.
 
+import { useDialog } from './useDialog'
 import { plainError } from '@cloistr/stash-core/plainError'
 import { useEscapeToClose } from './useEscapeToClose'
 import { useState, useEffect, useRef } from 'react'
@@ -95,6 +96,7 @@ const IDLE: PreviewState = {
 
 export function PreviewModal({ file, onClose }: { file: StashFile | null; onClose: () => void }) {
   useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, `Preview: ${file?.name ?? ''}`)
   const [state, setState] = useState<PreviewState>(IDLE)
   const [mdTab, setMdTab] = useState<MdTab>('preview')
   const [copied, setCopied] = useState(false)
@@ -246,7 +248,7 @@ export function PreviewModal({ file, onClose }: { file: StashFile | null; onClos
   // The modal is ALWAYS rendered so #preview-modal is always attached to the
   // DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="preview-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="preview-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content modal-large">
         <div className="modal-header">
           <h2 id="preview-file-name">{isOpen && file?.name ? file.name : 'Preview'}</h2>

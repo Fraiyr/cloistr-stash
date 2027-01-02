@@ -160,14 +160,18 @@ describe('embed source guards', () => {
     expect(body.indexOf('if (!check.ok)')).toBeLessThan(body.indexOf('<SharedAuthProvider'))
   })
 
+  const answeredByWorker = (path: string) =>
+    workboxOptions.runtimeCaching.some((rule) =>
+      (rule.urlPattern as (o: object) => boolean)({ url: new URL(path, 'https://stash.cloistr.xyz'), sameOrigin: true, request: { mode: 'navigate' } }),
+    )
   it.each(['/embed', '/embed/', '/embed/files', '/embed/files?parent=x'])(
     'the service worker never answers the navigation %s',
     (path) => {
-      expect(workboxOptions.navigateFallbackDenylist.some((re) => re.test(path))).toBe(true)
+      expect(answeredByWorker(path)).toBe(false)
     },
   )
 
   it('the main app is still answered offline', () => {
-    expect(workboxOptions.navigateFallbackDenylist.some((re) => re.test('/embedded-folder'))).toBe(false)
+    expect(answeredByWorker('/embedded-folder')).toBe(true)
   })
 })

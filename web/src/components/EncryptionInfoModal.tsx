@@ -34,6 +34,7 @@
 //   .encryption-info-section (Key Derivation)  →  #key-hierarchy
 //   #encryption-info-done   →  "Done" button in footer
 
+import { useDialog } from './useDialog'
 import { useEscapeToClose } from './useEscapeToClose'
 import type { StashFile } from '../state/types'
 import { metadataNotice } from './metadataNotice'
@@ -99,13 +100,14 @@ export interface EncryptionInfoModalProps {
 
 export function EncryptionInfoModal({ file, onClose }: EncryptionInfoModalProps) {
   useEscapeToClose(!!file, onClose)
+  const dialog = useDialog(!!file, 'Encryption details')
   const isOpen = !!file
   const notice = metadataNotice(file ?? {})
 
   // The modal is ALWAYS rendered so #encryption-info-modal is always attached
   // to the DOM. Playwright spec checks toBeAttached() + toHaveClass(/hidden/).
   return (
-    <div id="encryption-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
+    <div {...dialog} id="encryption-info-modal" className={`modal${isOpen ? '' : ' hidden'}`}>
       <div className="modal-content modal-small">
         <div className="modal-header">
           <h2>Encryption Details</h2>
