@@ -138,6 +138,8 @@ export interface StashContextValue {
   moveSelected: (targetFolderId: string) => Promise<void>
   /** Restore a file from trash (re-publish without deletedAt). */
   restoreFile: (file: StashFile) => Promise<void>
+  /** In Trash: take back every selected file. */
+  restoreSelected: () => Promise<void>
   /** Permanently delete a file via NIP-09 kind:5 event. */
   permanentDeleteFile: (file: StashFile) => Promise<void>
   /** What My Files lists because its folder no longer exists (spec R52). */
@@ -646,6 +648,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const folderName = (id: string) => (id ? (treeRef.current.find((f) => f.id === id)?.name ?? 'folder') : 'My Stash')
+
   const clearSelection = useCallback(() => {
     setSelectedFiles(new Set())
     setSelectedFolders(new Set())
@@ -691,6 +695,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       try {
         await softDeleteFile(file)
         logActivity('delete', { name: file.name ?? 'file' })
+        toastRef.current.success(`“${file.name ?? 'File'}” is in Trash. You can restore it there.`)
         await reloadCurrentView()
       } catch (err) {
         console.error('deleteFile failed', err)
@@ -826,6 +831,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
           }
         }
         clearSelection()
+        toastRef.current.success(`Moved ${countFiles(shas.length)} to “${folderName(targetFolderId)}”.`)
         await reloadCurrentView()
       } catch (err) {
         console.error('moveSelected failed', err)
@@ -837,24 +843,35 @@ export function StashProvider({ children }: { children: ReactNode }) {
     [selectedFiles, files, specialFiles, clearSelection, reloadCurrentView],
   )
 
-  const restoreFile = useCallback(
-    async (file: StashFile) => {
+  const restoreFiles = useCallback(
+    async (list: StashFile[]) => {
+      if (list.length === 0) return
       setLoading(true)
       setError(null)
+      let done = 0
       try {
-        const inFolder = (file.folder_id as string | undefined) || ''
-        const folderGone = !!inFolder && !(await fetchDrive(authPort.pubkey ?? '')).folders.some((f) => f.id === inFolder)
-        await opRestoreFile(file, folderGone)
-        await reloadCurrentView()
+        const folders = new Map((await fetchDrive(authPort.pubkey ?? '')).folders.map((f) => [f.id, f.name]))
+        for (const file of list) {
+          if (done > 0) await delay(RELAY_THROTTLE_MS)
+          const inFolder = (file.folder_id as string | undefined) || ''
+          await opRestoreFile(file, !!inFolder && !folders.has(inFolder))
+          done++
+        }
+        clearSelection()
+        const to = new Set(list.map((f) => folders.get((f.folder_id as string | undefined) || '') ?? 'My Stash'))
+        toastRef.current.success(`Restored ${list.length === 1 ? `“${list[0].name ?? 'file'}”` : countFiles(list.length)} to ${to.size === 1 ? `“${[...to][0]}”` : 'the folders they were in'}.`)
       } catch (err) {
-        console.error('restoreFile failed', err)
-        failAction(editFailure(err, 'Failed to restore file'))
+        console.error('restoring failed', err)
+        failAction(`${editFailure(err, 'Failed to restore')}${list.length > 1 ? ` (${done} of ${list.length} files were restored.)` : ''}`)
       } finally {
+        await reloadCurrentView()
         setLoading(false)
       }
     },
-    [reloadCurrentView],
+    [reloadCurrentView, clearSelection],
   )
+  const restoreFile = useCallback((file: StashFile) => restoreFiles([file]), [restoreFiles])
+  const restoreSelected = useCallback(() => restoreFiles(specialFiles.filter((f) => selectedFiles.has(f.sha256))), [restoreFiles, specialFiles, selectedFiles])
 
   const permanentDeleteFile = useCallback(
     async (file: StashFile, agreed: readonly string[] = []) => {
@@ -938,6 +955,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
           ? (treeRef.current.find((f) => f.id === targetFolderId)?.name ?? 'folder')
           : 'My Files'
         logActivity('move', { name: file.name ?? 'file', destination })
+        toastRef.current.success(`Moved “${file.name ?? 'file'}” to “${folderName(targetFolderId)}”.`)
         await reloadCurrentView()
       } catch (err) {
         console.error('moveFile failed', err)
@@ -1438,6 +1456,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteFolder,
       deleteSelected: busyWhileRunning(deleteSelected),
       restoreFile,
+      restoreSelected,
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,
@@ -1515,6 +1534,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       deleteFolder,
       deleteSelected,
       restoreFile,
+      restoreSelected,
       permanentDeleteFile,
       strandedCount,
       strandedFolderIds,

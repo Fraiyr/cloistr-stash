@@ -10,7 +10,7 @@ import { MoveModal } from './MoveModal'
 import { useStash } from '../state/useStash'
 
 export function SelectionToolbar() {
-  const { selectedFiles, selectedFolders, selectedNames, clearSelection, deleteSelected, moveSelected } = useStash()
+  const { selectedFiles, selectedFolders, selectedNames, clearSelection, deleteSelected, moveSelected, restoreSelected, view } = useStash()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [moveOpen, setMoveOpen] = useState(false)
 
@@ -24,9 +24,23 @@ export function SelectionToolbar() {
   if (folderCount > 0) parts.push(`${folderCount} folder${folderCount > 1 ? "s" : ""}`)
   const description = parts.join(" and ")
 
+  // Moving and deleting mean nothing in Trash; taking back does.
+  if (view === 'trash')
+    return (
+      <div className="selection-toolbar" role="region" aria-label="Selection actions">
+        <span className="selection-count" role="status">{total} selected</span>
+        <button type="button" className="selection-btn" onClick={() => void restoreSelected()}>
+          Restore
+        </button>
+        <button type="button" className="selection-btn" onClick={clearSelection}>
+          Clear
+        </button>
+      </div>
+    )
+
   return (
     <div className="selection-toolbar" role="region" aria-label="Selection actions">
-      <span className="selection-count">{total} selected</span>
+      <span className="selection-count" role="status">{total} selected</span>
       {fileCount > 0 && (
         <button type="button" className="selection-btn" onClick={() => setMoveOpen(true)}>
           Move
@@ -40,6 +54,8 @@ export function SelectionToolbar() {
       </button>
 
       <MoveModal
+        title={`Move ${fileCount} file${fileCount > 1 ? 's' : ''} to`}
+        note={folderCount > 0 ? `The ${folderCount > 1 ? `${folderCount} folders` : 'folder'} you selected will stay here: folders cannot be moved yet.` : undefined}
         open={moveOpen}
         onClose={() => setMoveOpen(false)}
         onMove={(targetFolderId) => {
