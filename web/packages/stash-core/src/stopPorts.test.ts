@@ -12,7 +12,7 @@ const { ME, ROOT, relay, blobs, hook } = vi.hoisted(() => ({
   ROOT: new Uint8Array(32).fill(1),
   relay: { events: [] as SignedEvent[] },
   blobs: new Map<string, Uint8Array>(),
-  hook: { as: 'a'.repeat(64), after: null as null | (() => Promise<void>), seq: 0, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null as null | (() => Promise<void>), opensLeft: Infinity },
+  hook: { as: 'a'.repeat(64), after: null as null | (() => Promise<void>), seq: 0, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null as null | (() => Promise<void>), gap: null as null | (() => Promise<void>), opensLeft: Infinity },
 }))
 const ALICE = 'b'.repeat(64) // removed
 const BOB = 'c'.repeat(64) // stays
@@ -70,6 +70,9 @@ vi.mock('./authBridge', () => {
     createDeleteAuth: async () => 'Nostr x',
     signEvent: async (e: object) => sign(e),
     publishEvent: async (e: SignedEvent) => {
+      const then = e.kind === 30078 ? hook.gap : null
+      if (then) hook.gap = null
+      await then?.()
       store(e)
       await hook.after?.()
     },
@@ -187,7 +190,7 @@ async function opens(who: string): Promise<string[]> {
 
 beforeEach(async () => {
   await Crypto.init()
-  Object.assign(hook, { as: ME, after: null, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null, opensLeft: Infinity })
+  Object.assign(hook, { as: ME, after: null, no44: false, used04: 0, refuseDelete: false, noIndex: false, onUpload: null, gap: null, opensLeft: Infinity })
   vi.stubGlobal('localStorage', { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v) })
   vi.stubGlobal('fetch', async (url: string) => {
     const bytes = blobs.get(url.split('/').pop()!)
@@ -527,16 +530,18 @@ describe('two devices make the new copy of one file', () => {
     expect(await text('a2')).toBe('contents of a2')
   })
 
-  it('renamed by the other one in between, by a clock two minutes behind: the newer name stays', async () => {
+  it.each(['after the upload', 'after the last look'])('renamed by the other one %s, by a clock two minutes behind: the newer name stays', async (when) => {
     const a2 = named(await load(), 'a2')
-    meanwhile(async () => {
+    const then = async () => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 120_000 })
       hook.refuseDelete = true
       await replace('a2').catch(() => {})
       hook.refuseDelete = false
       await renameFile((await copies())[0], 'renamed')
       vi.useRealTimers()
-    })
+    }
+    if (when === 'after the upload') meanwhile(then)
+    else hook.gap = then
     await (await ports()).replaceFile(a2, [], SEED)
     expect((await storedForA()).length).toBe(2)
     expect((await copies()).map((f) => f.name)).toEqual(['renamed'])
@@ -566,7 +571,10 @@ describe('two devices make the new copy of one file', () => {
     await permanentDeleteFile((await copies())[0])
     otherDevice()
     await load()
+    let uploaded = false
+    meanwhile(async () => void (uploaded = true))
     await expect(replace('a2')).rejects.toThrow('You deleted the new copy of “a2”')
+    expect(uploaded).toBe(false)
     expect(await copies()).toEqual([])
     expect(await text('a2')).toBe('contents of a2')
   })
