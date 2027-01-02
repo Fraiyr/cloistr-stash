@@ -128,6 +128,8 @@ export interface StashContextValue {
   recordFileAccess: (sha256: string) => void
   toggleFileSelection: (sha256: string) => void
   toggleFolderSelection: (folderId: string) => void
+  /** Add to what is selected (Shift and a click: all in between). */
+  addToSelection: (sha256s: string[], folderIds: string[]) => void
   selectAll: () => void
   clearSelection: () => void
   setSelectionMode: (on: boolean) => void
@@ -652,7 +654,12 @@ export function StashProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  const folderName = (id: string) => (id ? (treeRef.current.find((f) => f.id === id)?.name ?? 'folder') : 'My Stash')
+  const addToSelection = useCallback((sha256s: string[], folderIds: string[]) => {
+    setSelectedFiles((prev) => new Set([...prev, ...sha256s]))
+    setSelectedFolders((prev) => new Set([...prev, ...folderIds]))
+  }, [])
+
+  const folderName = (id: string) => (id ? (treeRef.current.find((f) => f.id === id)?.name ?? 'folder') : 'My Files')
 
   const clearSelection = useCallback(() => {
     setSelectedFiles(new Set())
@@ -1472,6 +1479,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       recordFileAccess,
       toggleFileSelection,
       toggleFolderSelection,
+      addToSelection,
       selectAll,
       clearSelection,
       setSelectionMode,
@@ -1554,6 +1562,7 @@ export function StashProvider({ children }: { children: ReactNode }) {
       recordFileAccess,
       toggleFileSelection,
       toggleFolderSelection,
+      addToSelection,
       selectAll,
       clearSelection,
       deleteFile,

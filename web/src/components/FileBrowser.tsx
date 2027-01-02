@@ -83,6 +83,7 @@ export function FileBrowser({ account }: { account: string | null }) {
     navigateToFolder,
     toggleFileSelection,
     toggleFolderSelection,
+    addToSelection,
     toggleStar,
     recordFileAccess,
     deleteFile,
@@ -233,6 +234,19 @@ export function FileBrowser({ account }: { account: string | null }) {
 
   // With the tag, in the chosen order (folders are always shown first, unsorted)
   const shownFiles = useMemo(() => sortShown(rawFiles, activeTagFilter, sortPrefs), [rawFiles, activeTagFilter, sortPrefs])
+
+  // Ticking with Shift takes everything from the row ticked last to this one.
+  const tickedLast = useRef<string | null>(null)
+  const tick = (id: string, shift: boolean) => {
+    const order = [...shownFolders.map((f) => f.id), ...shownFiles.map((f) => f.sha256)]
+    const [from, to] = [tickedLast.current === null ? -1 : order.indexOf(tickedLast.current), order.indexOf(id)]
+    tickedLast.current = id
+    if (shift && from >= 0) {
+      const range = new Set(order.slice(Math.min(from, to), Math.max(from, to) + 1))
+      addToSelection(shownFiles.filter((f) => range.has(f.sha256)).map((f) => f.sha256), shownFolders.filter((f) => range.has(f.id)).map((f) => f.id))
+    } else if (to < shownFolders.length) toggleFolderSelection(id)
+    else toggleFileSelection(id)
+  }
 
   // Modals are always mounted so they render regardless of the early returns below.
   const modals = (
@@ -705,7 +719,7 @@ export function FileBrowser({ account }: { account: string | null }) {
               customization={getCustomization(folder.id)}
               selected={selectedFolders.has(folder.id)}
               onOpen={onOpen}
-              onToggleSelect={() => toggleFolderSelection(folder.id)}
+              onToggleSelect={(shift) => tick(folder.id, shift)}
               onCustomize={() => setCustomizeFolder({ id: folder.id, name: folder.name })}
               onRename={onRename}
               onDelete={onDelete}
@@ -719,7 +733,7 @@ export function FileBrowser({ account }: { account: string | null }) {
             file={file}
             selected={selectedFiles.has(file.sha256)}
             starred={starredFiles.has(file.sha256)}
-            onToggleSelect={() => toggleFileSelection(file.sha256)}
+            onToggleSelect={(shift) => tick(file.sha256, shift)}
             onToggleStar={() => toggleStar(file.sha256)}
             onOpen={() => openFile(file)}
             menuItems={fileMenuItems(file)}
@@ -853,7 +867,7 @@ function FolderRow({
   customization: FolderCustomization
   selected: boolean
   onOpen: () => void
-  onToggleSelect: () => void
+  onToggleSelect: (shift: boolean) => void
   onCustomize: () => void
   onRename: () => void
   onDelete: () => void
@@ -872,7 +886,7 @@ function FolderRow({
         type="checkbox"
         className="fb-checkbox"
         checked={selected}
-        onChange={onToggleSelect}
+        onChange={(e) => onToggleSelect((e.nativeEvent as MouseEvent).shiftKey === true)}
         aria-label={`Select ${folder.name}`}
       />
       <button type="button" className="fb-name fb-folder-open" onClick={onOpen}>
@@ -912,7 +926,7 @@ function FileRow({
   file: StashFile
   selected: boolean
   starred: boolean
-  onToggleSelect: () => void
+  onToggleSelect: (shift: boolean) => void
   onToggleStar: () => void
   onOpen: () => void
   menuItems: ContextMenuEntry[]
@@ -933,7 +947,7 @@ function FileRow({
         type="checkbox"
         className="fb-checkbox"
         checked={selected}
-        onChange={onToggleSelect}
+        onChange={(e) => onToggleSelect((e.nativeEvent as MouseEvent).shiftKey === true)}
         aria-label={`Select ${name}`}
       />
       <span className="fb-name">
